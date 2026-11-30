@@ -22,10 +22,14 @@
 	const MAX_PILE = 0.12;
 	/** Most grains the pointer can pour in one frame. */
 	const POUR = 14;
+	/** How far, in grains, the pointer shoves sand aside as it moves through a pile. */
+	const PUSH_RADIUS = 3;
 	/** A cell the page's content fills. Grains never enter it and it is never drawn. */
 	const SOLID = 255;
 	/** Boxes that are solid as a whole, beside the text, which is solid line by line. */
 	const SOLID_BOXES = '.home .actions a, .site-nav a';
+	/** Text that is solid in the shapes of its letters, so sand wraps around them and fills their gaps. */
+	const SOLID_GLYPHS = '.home h1';
 
 	let canvas: HTMLCanvasElement;
 
@@ -97,7 +101,7 @@
 				const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
 				const range = document.createRange();
 				for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-					if (!node.textContent?.trim()) continue;
+					if (!node.textContent?.trim() || node.parentElement?.closest(SOLID_GLYPHS)) continue;
 					range.selectNodeContents(node);
 					// A line's box runs from the font's ascent to its descent; trim it to the letters so
 					// sand rests on the tops of capitals rather than floating above them.
@@ -106,6 +110,67 @@
 			}
 			for (const el of document.querySelectorAll(SOLID_BOXES)) rects.push(el.getBoundingClientRect());
 			return rects;
+		};
+
+		/** Draws the letters of SOLID_GLYPHS at grain resolution; their opaque cells become solid. */
+		const glyphCanvas = document.createElement('canvas');
+		const glyphCtx = glyphCanvas.getContext('2d', { willReadFrequently: true });
+
+		const markGlyphs = (mask: Uint8Array) => {
+			if (!glyphCtx) return;
+			const els = document.querySelectorAll<HTMLElement>(SOLID_GLYPHS);
+			if (!els.length) return;
+			if (glyphCanvas.width !== cols || glyphCanvas.height !== rows) {
+				glyphCanvas.width = cols;
+				glyphCanvas.height = rows;
+			}
+			const g = glyphCtx;
+			g.setTransform(1, 0, 0, 1, 0, 0);
+			g.clearRect(0, 0, cols, rows);
+			g.scale(1 / GRAIN, 1 / GRAIN);
+			g.fillStyle = '#000';
+			g.textBaseline = 'alphabetic';
+			let drew = false;
+			const range = document.createRange();
+			for (const el of els) {
+				const box = el.getBoundingClientRect();
+				if (box.bottom < 0 || box.top > innerHeight) continue;
+				const style = getComputedStyle(el);
+				g.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+				if ('letterSpacing' in g) (g as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+				const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+					const text = node.textContent ?? '';
+					if (!text.trim()) continue;
+					// One line at a time: find where each line breaks by its rects, and draw its words there.
+					range.selectNodeContents(node);
+					const lines = [...range.getClientRects()];
+					if (lines.length === 1) {
+						const m = g.measureText(text);
+						g.fillText(text, lines[0].left, lines[0].top + m.fontBoundingBoxAscent);
+						drew = true;
+						continue;
+					}
+					for (let i = 0, start = 0; i < text.length; i++) {
+						range.setStart(node, start);
+						range.setEnd(node, i + 1);
+						const rs = range.getClientRects();
+						const last = i === text.length - 1;
+						if (rs.length > 1 || last) {
+							const end = rs.length > 1 ? i : i + 1;
+							range.setEnd(node, end);
+							const r = range.getBoundingClientRect();
+							const chunk = text.slice(start, end);
+							g.fillText(chunk, r.left, r.top + g.measureText(chunk).fontBoundingBoxAscent);
+							drew = true;
+							start = end;
+						}
+					}
+				}
+			}
+			if (!drew) return;
+			const alpha = g.getImageData(0, 0, cols, rows).data;
+			for (let i = 0; i < mask.length; i++) if (alpha[i * 4 + 3] >= 110) mask[i] = 1;
 		};
 
 		/**
@@ -124,6 +189,7 @@
 				const y1 = Math.min(rows, Math.round(r.bottom / GRAIN));
 				for (let y = y0; y < y1; y++) mask.fill(1, y * cols + x0, y * cols + x1);
 			}
+			markGlyphs(mask);
 			for (let i = 0; i < cells.length; i++) {
 				if (!mask[i]) continue;
 				const c = cells[i];
@@ -136,6 +202,48 @@
 					}
 				}
 			}
+		};
+
+		/**
+		 * Clear the grains within PUSH_RADIUS of (px, py), throwing each one outward and along the
+		 * pointer's heading to the nearest open cell. Says whether there was any sand to move.
+		 */
+		const push = (px: number, py: number, hx: number, hy: number) => {
+			const R = PUSH_RADIUS;
+			let moved = false;
+			for (let y = Math.floor(py - R); y <= Math.ceil(py + R); y++) {
+				if (y < 0 || y >= rows) continue;
+				for (let x = Math.floor(px - R); x <= Math.ceil(px + R); x++) {
+					if (x < 0 || x >= cols) continue;
+					const i = y * cols + x;
+					const c = cells[i];
+					if (!c || c === SOLID) continue;
+					const ox = x - px;
+					const oy = y - py;
+					const d = Math.hypot(ox, oy);
+					if (d > R) continue;
+					moved = true;
+					// Away from the pointer, leaning the way it is moving, and a little upward so it spills.
+					let vx = (d ? ox / d : 0) + hx * 0.8;
+					let vy = (d ? oy / d : 0) + hy * 0.8 - 0.35;
+					const len = Math.hypot(vx, vy) || 1;
+					vx /= len;
+					vy /= len;
+					for (let reach = R - d + 1; reach <= R * 3; reach++) {
+						const tx = Math.round(x + vx * reach);
+						const ty = Math.round(y + vy * reach);
+						if (tx < 0 || tx >= cols || ty < 0 || ty >= rows) break;
+						const j = ty * cols + tx;
+						if (cells[j] === SOLID) break;
+						if (!cells[j] && Math.hypot(tx - px, ty - py) > R) {
+							cells[j] = c;
+							cells[i] = 0;
+							break;
+						}
+					}
+				}
+			}
+			return moved;
 		};
 
 		const step = () => {
@@ -203,18 +311,29 @@
 				if (cells[i] !== SOLID) cells[i] = 0;
 			}
 
-			// Pour from the pointer along the path it moved this frame.
+			// The pointer shoves sand aside along the path it moved this frame, and pours more
+			// wherever it moves through open air.
 			if (pointer) {
 				const dx = pointer.x - pointer.px;
 				const dy = pointer.y - pointer.py;
 				const dist = Math.hypot(dx, dy);
-				const count = Math.min(POUR, Math.ceil(dist / 2));
-				for (let k = 0; k < count; k++) {
-					const t = Math.random();
-					drop(
-						Math.round(pointer.px + dx * t + (Math.random() * 3 - 1.5)),
-						Math.round(pointer.py + dy * t + (Math.random() * 3 - 1.5))
-					);
+				if (dist > 0) {
+					const steps = Math.ceil(dist);
+					let inSand = false;
+					for (let k = 1; k <= steps; k++) {
+						const t = k / steps;
+						if (push(pointer.px + dx * t, pointer.py + dy * t, dx / dist, dy / dist)) inSand = true;
+					}
+					if (!inSand) {
+						const count = Math.min(POUR, Math.ceil(dist / 2));
+						for (let k = 0; k < count; k++) {
+							const t = Math.random();
+							drop(
+								Math.round(pointer.px + dx * t + (Math.random() * 3 - 1.5)),
+								Math.round(pointer.py + dy * t + (Math.random() * 3 - 1.5))
+							);
+						}
+					}
 				}
 				pointer.px = pointer.x;
 				pointer.py = pointer.y;
