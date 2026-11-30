@@ -1,12 +1,15 @@
 <script lang="ts">
 	import Nav from '$lib/components/Nav.svelte';
 	import { Button, Page } from '$lib/components/ui';
+	import FallingSand from '$lib/components/home/FallingSand.svelte';
 </script>
 
 <svelte:head>
 	<title>Sandtable</title>
 	<meta name="description" content="Sandtable is a shared canvas for the things you’ve saved: pull from Are.na, Bluesky, Mastodon, Raindrop, your website and Readwise, arrange it together on a table, and talk it through on a call." />
 </svelte:head>
+
+<FallingSand />
 
 <Nav currentPage="home" />
 
@@ -42,6 +45,12 @@
 </Page>
 
 <style>
+	/* Above the sand, which sits fixed behind the page. */
+	:global(.home) {
+		position: relative;
+		z-index: 1;
+	}
+
 	.hero {
 		padding: var(--space-6, 3rem) 0 var(--space-5);
 	}

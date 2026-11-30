@@ -13,6 +13,8 @@
 	"main": "worker.mjs",
 	"compatibility_date": "2025-01-19",
 	"compatibility_flags": ["nodejs_als", "nodejs_compat"],
+	// Workers Builds runs `wrangler preview` for branches other than main, which needs this block; empty keeps the top-level settings.
+	"previews": {},
 	"durable_objects": {
 		"bindings": [
 			// Live cursors and cursor chat, one object per page (src/lib/server/cursors/room.ts). A table's page also holds its call's signalling here (docs/tables/calls.md);
