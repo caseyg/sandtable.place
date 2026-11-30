@@ -1,0 +1,65 @@
+/**
+ * Cloudflare Workers configuration for sandtable.place
+ * https://developers.cloudflare.com/workers/
+ *
+ * Before the first deploy (README.md, "Deploying"):
+ * - `npx wrangler d1 create sandtable`, put its id below, then `bun run db:migrate`.
+ * - `npx wrangler r2 bucket create sandtable`.
+ * - Turn on Email Sending for sandtable.place (`npx wrangler email sending enable sandtable.place`).
+ */
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "sandtable",
+	"main": "worker.mjs",
+	"compatibility_date": "2025-01-19",
+	"compatibility_flags": ["nodejs_als", "nodejs_compat"],
+	"durable_objects": {
+		"bindings": [
+			// Live cursors and cursor chat, one object per page (src/lib/server/cursors/room.ts). A table's page also holds its call's signalling here (docs/tables/calls.md);
+			// calls reach more networks with the secrets TURN_KEY_ID and TURN_KEY_API_TOKEN (a Cloudflare Realtime TURN key), and work without them.
+			{ "name": "CURSORS", "class_name": "CursorRoom" },
+			// A table changed by several people at once, during a call (tldraw sync, src/lib/server/tables/sync-room.ts). Held in memory; the owner's page saves.
+			{ "name": "TABLE_SYNC", "class_name": "TableRoom" },
+			// Each person's own copy of their linked sources, with full-text search and embeddings (src/lib/server/sources/store.ts), one object per person.
+			{ "name": "SOURCES", "class_name": "SourceStore" }
+		]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["CursorRoom", "TableRoom", "SourceStore"] }],
+	/** People, sessions, invites, passkeys and table summaries (migrations/). */
+	"d1_databases": [{ "binding": "DB", "database_name": "sandtable", "database_id": "2482a184-1607-4851-9368-b8f7a9b7fbcb", "migrations_dir": "migrations" }],
+	/**
+	 * Tables' canvases and history, files set down on tables, each person's part (`people/<id>/`),
+	 * the shared cache of public work (`commons/`), and screenshots (`screenshots/`) and drawn PDF pages.
+	 * SCREENSHOTS is the same bucket under the name the screenshot code reads.
+	 */
+	"r2_buckets": [
+		{ "binding": "STATE", "bucket_name": "sandtable" },
+		{ "binding": "SCREENSHOTS", "bucket_name": "sandtable" }
+	],
+	/** Sign-in emails, from hello@sandtable.place (Cloudflare Email Service). */
+	"send_email": [{ "name": "EMAIL" }],
+	/** Embeddings, reading pictures and speech for voice notes (src/lib/server/sources/embed.ts, src/lib/server/voice.ts). */
+	"ai": { "binding": "AI" },
+	/** Lighter copies of screenshots and kept pictures. */
+	"images": { "binding": "IMAGES" },
+	"triggers": { "crons": ["*/5 * * * *"] },
+	"vars": {
+		"EMAIL_FROM": "hello@sandtable.place",
+		/** Each person's copy keeps itself in sync once they press Start. */
+		"SOURCES_SYNC": "true"
+	},
+	"assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare" },
+	"observability": { "enabled": true },
+	/**
+	 * Per-address limits on the endpoints that cost money, fetch other sites or send email
+	 * (src/lib/server/rate-limit.ts). Counted at each Cloudflare location; not a spending cap.
+	 */
+	"ratelimits": [
+		{ "name": "AI_RATE_LIMITER", "namespace_id": "3001", "simple": { "limit": 12, "period": 60 } },
+		{ "name": "FETCH_RATE_LIMITER", "namespace_id": "3002", "simple": { "limit": 30, "period": 60 } },
+		{ "name": "SIGNIN_RATE_LIMITER", "namespace_id": "3003", "simple": { "limit": 5, "period": 60 } }
+	],
+	"workers_dev": true,
+	"preview_urls": true,
+	"routes": [{ "pattern": "sandtable.place", "custom_domain": true }]
+}

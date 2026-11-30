@@ -1,0 +1,678 @@
+<script module lang="ts">
+	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { blocks, blueskyRepost, clippingParagraphs, clippingPictures, mastodonLike } from '$lib/storybook/fixtures';
+	import { useClipContext, useClippingPictures } from '$lib/table-clipping';
+	import TableCanvas from './TableCanvas.svelte';
+	import TableControls from './TableControls.svelte';
+	import MindMapHelp from './MindMapHelp.svelte';
+	import { layoutOp } from '$lib/table-menus';
+	import type { TableApi, TableState, TableTool } from './canvas/TableEditor';
+	import { VoiceNotes } from '$lib/voice-session.svelte';
+	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
+	import { COMMANDS, CONVERT, DRAWER, MINDMAP, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource } from '$lib/storybook/voice';
+	import BlockPicker from './BlockPicker.svelte';
+	import Button from '../ui/Button.svelte';
+	import type { Block } from '$lib/tables';
+	import type { LikeThing } from '$lib/table-feed';
+
+	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
+	const sample = Object.values(blocks);
+</script>
+
+<script lang="ts">
+	let api: TableApi | undefined = $state();
+	let view: TableState = $state({ tool: 'select', mindMap: false, canUndo: false, canRedo: false, empty: true, placed: [], selection: [], taggable: [] });
+
+	function onready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.addBlocks(sample, undefined, { columns: 4, select: false });
+		ready.zoomToFit();
+	}
+
+	// A voice note that "hears" a script, corrected and placed by a stand-in for the model.
+	const voice = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource()], refine: scriptedRefine });
+	// On a call: Casey's voice note, and a guest's beside it, each heard apart and written down in turn.
+	const turn = inTurn();
+	const hosting = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['so the workshop is in march', 'we need a room for thirty people'], 110)], refine: scriptedRefine, turn, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	const guests = new CallVoices({
+		call: { joined: true, role: 'owner', people: [{ id: 'robin', name: 'Robin', role: 'guest', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] },
+		voice: hosting,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(['i can ask the library about their big room', 'and i will bring the projector'], 140),
+		log: (entry) => console.debug('voice log', JSON.stringify(entry))
+	});
+	$effect(() => guests.sync());
+	// The same, with requests among the thoughts: an arrow, an edit, a shape and a colour, asked for aloud.
+	const commanding = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(COMMANDS)], refine: scriptedRefine });
+	// A ramble, as Todoist's Ramble takes one: several things at once, some taken back, ended by saying so.
+	const rambling = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(RAMBLE)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	const mapping = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(MINDMAP)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	mapping.arrange = true;
+	// A ramble with the layout on: short branches under their topics.
+	const rambleMap = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(RAMBLE_MAP)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	rambleMap.arrange = true;
+	// What new notes are, changed aloud as the map grows.
+	const shaping = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(SHAPES)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	shaping.arrange = true;
+	// Shapes changed and steps taken back, aloud.
+	const converting = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(CONVERT)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	converting.arrange = true;
+	function onvoiceready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+	}
+
+	// The Add drawer by voice: "show similar items" and "get context" open it, and its lines are added by place or by name.
+	let adding = $state(false);
+	let like = $state<LikeThing[]>([]);
+	let source = $state<Block>();
+	let pickerTab = $state<'page' | 'similar' | 'recent' | 'site'>();
+	let listed: { blocks: Block[]; busy: boolean } = { blocks: [], busy: false };
+	const similar = async (): Promise<Block[]> => [blocks.arenaImage, blocks.arenaLink, blocks.raindrop, blocks.arenaText, blocks.note, blocks.article];
+	const pieces = async (): Promise<Block[]> => [blocks.image, blocks.socialPost, blocks.quote];
+	const asking = new VoiceNotes({
+		canvas: () => api?.voice,
+		sources: () => [scriptedSource(DRAWER, 110)],
+		refine: scriptedRefine,
+		log: (entry) => console.debug('voice log', JSON.stringify(entry)),
+		drawer: () => ({
+			show(list) {
+				const selected = api?.selectedThings() ?? [];
+				if (list === 'similar' ? !selected.length : !view.selected) return false;
+				source = view.selected;
+				like = selected;
+				pickerTab = list === 'pieces' ? 'page' : 'similar';
+				listed = { blocks: [], busy: true };
+				adding = true;
+				return true;
+			},
+			open: () => adding,
+			async listed() {
+				for (let waited = 0; adding && listed.busy && waited < 5000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
+				return listed.blocks.map((block) => block.title);
+			},
+			loaded: () => (adding && !listed.busy ? listed.blocks.map((block) => block.title) : undefined),
+			add(places) {
+				const picked = places.map((at) => listed.blocks[at]).filter(Boolean);
+				api?.addBlocks(picked, undefined, { near: source, select: false, columns: Math.min(picked.length, 4) });
+				return picked.length;
+			},
+			close: () => (adding = false)
+		})
+	});
+	// The Add menu opened on a selected block: the pieces of its page are joined to it as they are added.
+	let pieceIds = $state<string[]>([]);
+	function onpiecesready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.addBlocks([blocks.wiki]);
+		source = blocks.wiki;
+		pieceIds = ready.selectedIds();
+	}
+
+	// Three ways things are joined: a page the block links to, something like it, and two notes joined by hand.
+	async function onlinesready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const [page] = ready.addBlocks([blocks.wiki], { x: 0, y: 0 }, { page: true, select: false });
+		ready.addBlocks([blocks.arenaLink], { x: 420, y: -160 }, { page: true, select: false, linkFrom: [page.replace(/^shape:/, '')], linkAs: 'piece' });
+		ready.addBlocks([blocks.raindrop], { x: 420, y: 200 }, { page: true, select: false, linkFrom: [page.replace(/^shape:/, '')], linkAs: 'alike' });
+		const notes = (await ready.perform({ op: 'add_notes', notes: [{ text: 'Kettles' }, { text: 'Steam' }], at: { x: 0, y: 520 }, layout: 'row' })) as { added: string[] };
+		await ready.perform({ op: 'connect', links: [{ from: notes.added[0], to: notes.added[1] }] });
+		ready.zoomToFit();
+	}
+
+	// A table with one block on it twice, far apart: the Add menu's gray lines go to them.
+	let going = $state(true);
+	function ongoingready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.addBlocks(sample, undefined, { columns: 4, select: false });
+		ready.addBlocks([sample[0]], { x: 2400, y: 1600 }, { select: false });
+		ready.zoomToFit();
+	}
+
+	function ondrawerready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.addBlocks([blocks.wiki], undefined, { select: false });
+	}
+
+	// Markdown as it might be pasted from notes: headings, a list with a list inside it, and formatted text.
+	const MARKDOWN = `# Workshop plan
+
+A two-day workshop on **publishing your own site**. Notes from the [planning call](https://example.com/call).
+
+## Before
+
+- Send the invitation
+  - Ask what people *already* publish
+  - Share the reading list
+- Book the room
+
+## During
+
+Each morning starts with a short demo, then people work on their own sites.
+
+### Day one
+
+1. Set up a domain
+2. Write a first post
+
+### Day two
+
+- Add \`h-entry\` markup
+- Send a webmention
+
+## After
+
+- ~~Print handouts~~ Post the notes
+- Ask for feedback`;
+
+	async function onmarkdown(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		await ready.addMarkdown(MARKDOWN, { x: 0, y: 0 });
+		ready.zoomToFit();
+	}
+
+	// Mind map mode on a small tree, its root selected and the canvas holding the keys.
+	async function onmindmap(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = await ready.addMarkdown('# Garden\n\n- Beds\n  - Tomatoes\n  - Beans\n- Paths\n- Shed', { x: 0, y: 0 });
+		ready.zoomToFit();
+		ready.setMindMap(true);
+		await ready.perform({ op: 'select', ids: made.slice(0, 1), zoom: false });
+	}
+
+	// Text blocks, each made to wrap at 360: the short ones are only as wide as their words.
+	async function ontext(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made: string[] = [];
+		for (const [index, text] of ['Short', 'A line of a few words', 'A longer thought, long enough to reach the place where its lines wrap, and then to go on for a line or two more below that.'].entries()) {
+			const result = (await ready.perform({ op: 'add_note', text, style: 'text', w: 360, at: { x: 0, y: index * 100 } })) as { added?: { id: string }[] };
+			if (result.added?.[0]) made.push(result.added[0].id);
+		}
+		ready.zoomToFit();
+		await ready.perform({ op: 'select', ids: made.slice(1, 2), zoom: false });
+	}
+
+	const short = (id: string) => id.replace(/^shape:/, '');
+	// A page's block, a quote taken from it (plain), a clipping of one of its sentences, and a text block of its words.
+	async function onclippings(ready: TableApi) {
+		useClippingPictures(clippingPictures);
+		useClipContext(async () => clippingParagraphs);
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const [page] = ready.addBlocks([{ kind: 'post', url: '/2026/11/06/changelog/', title: 'Changelog', meta: 'article · 2026-11-06', icon: '📄' }], { x: 0, y: 0 }, { page: true, select: false });
+		const [quote] = ready.addBlocks([{ ...blocks.clipping, form: undefined }], { x: 320, y: 0 }, { page: true, select: false, linkFrom: [short(page)] });
+		ready.addBlocks([blocks.clippingLine], { x: 700, y: 0 }, { page: true, select: false, linkFrom: [short(quote)] });
+		// Words of the page written into a text block joined to it clip the same way.
+		const text = (await ready.perform({ op: 'add_note', text: blocks.clippingLine.excerpt, style: 'text', w: 300, at: { x: 0, y: 320 } })) as { added: { id: string }[] };
+		await ready.perform({ op: 'connect', links: [{ from: short(page), to: text.added[0].id }] });
+		ready.zoomToFit();
+		await ready.perform({ op: 'select', ids: [short(quote)], zoom: false });
+	}
+
+	async function onareas(ready: TableApi) {
+		const ids = ready.addBlocks(sample.slice(0, 8), undefined, { columns: 4, select: false });
+		await ready.perform({ op: 'frame', name: 'Reading', ids: ids.slice(0, 4) });
+		ready.zoomToFit();
+	}
+
+	// A horizontal area holding two notes and a vertical area of three; a loose note and a block below it to drag in.
+	async function onstacks(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = async (text: string, x: number, y: number) => ((await ready.perform({ op: 'add_note', text, at: { x, y } })) as { added: { id: string }[] }).added[0].id;
+		const framed = async (name: string, ids: string[]) => ((await ready.perform({ op: 'frame', name, ids })) as { added: string[] }).added[0];
+		const layout = async (id: string, as: 'row' | 'column') => { await ready.perform({ op: 'select', ids: [id], zoom: false }); ready.setAreaLayout(as); };
+		// (Made first: a note made once the areas are there would start inside one.)
+		await made('Drag me in', 0, 760);
+		const sources = [await made('Books', 700, 0), await made('Wiki', 700, 260), await made('Saves', 700, 520)];
+		const column = await framed('Sources', sources);
+		await layout(column, 'column');
+		const row = await framed('Reading', [await made('Now', 0, 0), await made('Next', 300, 60), column]);
+		await layout(row, 'row');
+		ready.addBlocks([blocks.book], { x: 300, y: 760 }, { page: true, select: false, plain: true });
+		ready.deselect();
+		ready.zoomToFit();
+	}
+
+	// Two stickies and a picture to drop on one another; two text blocks with an arrow each from the same sticky, to combine.
+	// Two pictures taken out of a page, one with its details and one without; the first is selected, ready to crop.
+	// New blocks of each kind, some with a starting size far from what they draw: a like whose search
+	// result carries a picture its card doesn't show (too tall), a repost with a link card (too short),
+	// a picture and a cover in boxes of other proportions. The posts' pages are stood in for here.
+	function onfit(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const posts: Record<string, unknown> = { '/2026/11/24/storybook-like/source.json': mastodonLike, '/2026/11/24/storybook-repost/source.json': blueskyRepost };
+		const real = window.fetch;
+		window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const post = typeof input === 'string' ? posts[input] : undefined;
+			return post ? Promise.resolve(new Response(JSON.stringify(post), { headers: { 'content-type': 'application/json' } })) : real(input, init);
+		}) as typeof fetch;
+		ready.addBlocks([{ ...blocks.like, image: '/library/img/0822359383.jpg' }, blocks.repost, blocks.socialPost, blocks.image, blocks.book, blocks.arenaImage, blocks.wiki, blocks.quote], { x: 0, y: 0 }, { page: true, columns: 4, select: false });
+		ready.zoomToFit();
+	}
+
+	async function oncrop(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const [first] = ready.addBlocks([blocks.image], { x: 0, y: 0 }, { page: true, select: false });
+		ready.addBlocks([{ ...blocks.image, image: '/library/img/0321918622.jpg', title: 'A second picture' }], { x: 360, y: 0 }, { page: true, select: false, plain: true });
+		ready.zoomToFit();
+		await ready.perform({ op: 'select', ids: [first], zoom: false });
+	}
+
+	// One sticky, selected: Duplicate (or ⌘D) opens the copy with its words selected.
+	async function onduplicate(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = (await ready.perform({ op: 'add_note', text: 'Listening', at: { x: 0, y: 0 } })) as { added: { id: string }[] };
+		ready.zoomToFit();
+		await ready.perform({ op: 'select', ids: [made.added[0].id], zoom: false });
+	}
+
+	async function ondrops(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = async (text: string, x: number, y: number, style: 'note' | 'text' = 'note') => ((await ready.perform({ op: 'add_note', text, style, at: { x, y } })) as { added: { id: string }[] }).added[0].id;
+		const theme = await made('Listening', 0, 0);
+		await made('Drop me on Listening', 0, 320);
+		ready.addBlocks([blocks.book], { x: 320, y: 320 }, { page: true, select: false, plain: true });
+		const first = await made('Deep listening', 520, 0, 'text'), second = await made('Sonic meditations', 520, 120, 'text');
+		await ready.perform({ op: 'connect', links: [{ from: theme, to: first }, { from: theme, to: second }] });
+		ready.deselect();
+		ready.zoomToFit();
+	}
+
+	async function onautoarrows(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = async (text: string, x: number, y: number) => ((await ready.perform({ op: 'add_note', text, style: 'note', at: { x, y } })) as { added: { id: string }[] }).added[0].id;
+		const theme = await made('Listening', 0, 0);
+		const first = await made('Deep listening', 320, -160), second = await made('Sonic meditations', 320, 160);
+		await made('Join me to Listening', -120, 520);
+		await ready.perform({ op: 'connect', links: [{ from: theme, to: first }, { from: theme, to: second }] });
+		ready.setAutoLayout('tree');
+		const op = layoutOp('tree', 'table', []);
+		if (op) await ready.perform(op);
+		ready.deselect();
+		ready.zoomToFit();
+	}
+</script>
+
+<!-- The owner's table: drag blocks around, draw, write notes; double-click a block to open it. -->
+<Story asChild name="Editable">
+	<div class="frame">
+		<TableCanvas document={null} editable {onready} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onmedia={(files) => void api?.addMedia(files)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!-- What visitors see: pan, zoom and open blocks, but nothing moves. -->
+<Story asChild name="Read-only">
+	<div class="frame">
+		<TableCanvas document={null} {onready} />
+		<TableControls onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Text blocks are as wide as their words until they reach the width they wrap at. A selected block
+	has a handle on its right edge: drag it to set where the lines wrap (a dashed line shows the wrap
+	when it is past the end of the words), and double-click it to take the wrap away, so the block is
+	as wide as its text.
+-->
+<Story asChild name="Text blocks">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={ontext} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Mind map mode: the toolbar's Mind map switch hands the keyboard to the tree. Arrow keys walk it,
+	Tab adds a child, ⌘Enter a sibling, ⇧Tab a parent, ⌥ with an arrow moves a node, Backspace removes
+	one, and ? lists every key. Each change sets the tree out again as an outline.
+	A sticky note made from another's edge (in any mode) is joined to it by an arrow.
+-->
+<Story asChild name="Mind map mode">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onmindmap} />
+		<div class="keys"><MindMapHelp active={view.mindMap} /></div>
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} mindMap={view.mindMap} onmindmap={(on) => api?.setMindMap(on)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Dropping onto a block: drag a sticky, a picture or a card onto another and let go, and the one
+	dropped on becomes an area with the dropped thing inside it, stacked in a column. A sticky or a
+	text block becomes the area itself (its words are the name, its arrows stay tied to the area);
+	a card or a picture stays as the first thing in the new area. In mind map mode a drop on a sticky
+	joins by an arrow instead. Combining the two text blocks leaves one arrow from "Listening", and
+	deleting a sticky takes the arrows tied to it along.
+-->
+<Story asChild name="Dropping onto a block">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={ondrops} />
+	</div>
+</Story>
+
+<!--
+	Auto layout follows arrows: with Auto layout on (the Layout menu's switch), drawing an arrow from
+	one block to another, or moving an arrow's end onto another block, sets the whole table out
+	again in the kept layout once the arrow is let go. Draw one from "Listening" to the loose note.
+-->
+<Story asChild name="Auto layout follows arrows">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onautoarrows} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Cropping: with one picture selected, Crop (above the tools, and in the right-click menu) takes up
+	tldraw's crop tool. Drag the handles to cut the picture, drag the picture to move it under its
+	frame, and press Crop again, Enter or anywhere else to finish; Escape leaves the picture as it was.
+	Double-click a handle while cropping, or Reset crop in the right-click menu, to show the whole
+	picture again. A picture set down from this device also crops with a double-click, as tldraw's
+	images do (a block's double-click opens it).
+-->
+<Story asChild name="Cropping a picture">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={oncrop} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onmedia={(files) => void api?.addMedia(files)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} crop={view.crop} oncrop={(on) => api?.setCrop(on)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	A block is set down at a guessed size, then takes the size of what it draws once that has drawn:
+	what a corner's double-click gives it. However it is added (the Add menu, a drag, the chat, aloud).
+-->
+<Story asChild name="New blocks fit what they draw">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onfit} />
+	</div>
+</Story>
+
+<!-- Areas (frames) group blocks on a lighter patch of the ground. -->
+<Story asChild name="Areas">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onareas} />
+	</div>
+</Story>
+
+<!--
+	Areas that stack: with an area selected (or anything inside one), the selection bar leads with
+	its layout: Freeform, Horizontal or Vertical. A stacked area keeps what it holds in a line, evenly
+	apart, and is exactly as large as the line. Drag a note or a block over it and a bar marks
+	the place it would take; let go and it drops into that place. Drag one along the line to reorder it, or
+	off the area to take it out. Areas inside areas each keep their own layout: add to the vertical
+	one here and the horizontal one around it grows. Freeform is an ordinary area again, with things
+	left where they stood. The right-click menu has the same three under Area layout.
+-->
+<Story asChild name="Stacking areas">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onstacks} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} area={view.area} onarea={(layout) => api?.setAreaLayout(layout)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!-- Duplicate a sticky (the bar's button, or ⌘D) and its copy opens with what it says selected: typing replaces it. -->
+<Story asChild name="Duplicating a sticky">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onduplicate} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} arrange={view.arrange} onselection={(action) => api?.selectionAction(action)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	A voice note: press the microphone and the words arrive in a text block, a new one after each pause.
+	With "Lay out and connect" on, each finished block is tied to the one it follows and the note becomes a tree.
+	Drop one text block on another to combine them; press Enter inside one to split it at the caret.
+-->
+<Story asChild name="Voice note">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, commands: voice.commands, did: voice.did, thinking: voice.thinking > 0 }}
+			onvoice={voice.toggle} onvoicecorrect={(on) => (voice.correct = on)} onvoicearrange={(on) => (voice.arrange = on)} onvoicecommands={(on) => (voice.commands = on)}
+		/>
+	</div>
+</Story>
+
+<!-- A voice note while on a call: what the guest says is written down too, under their name, with their words kept apart from Casey's. -->
+<Story asChild name="Voice note on a call">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: hosting.status, level: hosting.level, notice: hosting.notice, correct: hosting.correct, arrange: hosting.arrange, commands: hosting.commands, did: hosting.did, thinking: hosting.thinking > 0, guests: { commands: guests.guestCommands, set: (on) => (guests.guestCommands = on) } }}
+			onvoice={hosting.toggle} onvoicecorrect={(on) => (hosting.correct = on)} onvoicearrange={(on) => (hosting.arrange = on)} onvoicecommands={(on) => (hosting.commands = on)}
+		/>
+	</div>
+</Story>
+
+<!--
+	Spoken commands: among the thoughts, "connect these two blocks with an arrow", "turn one two three into
+	numbers", "draw a circle next to that" and "make the first one blue" are carried out, not written down.
+	What each did shows over the microphone; undo takes it back.
+-->
+<Story asChild name="Voice commands">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: commanding.status, level: commanding.level, notice: commanding.notice, correct: commanding.correct, arrange: commanding.arrange, commands: commanding.commands, did: commanding.did, thinking: commanding.thinking > 0, usage: commanding.usageView, words: commanding.words }}
+			onvoice={commanding.toggle} onvoicecorrect={(on) => (commanding.correct = on)} onvoicearrange={(on) => (commanding.arrange = on)} onvoicecommands={(on) => (commanding.commands = on)} onvoicemeter={(on) => (commanding.meter = on)} onvoicewords={(words) => (commanding.words = words)}
+		/>
+	</div>
+</Story>
+
+<!--
+	A ramble: "I need to book the room and email the speakers and print the name tags" becomes three notes;
+	"actually scratch the name tags" removes the last; "actually make that Friday" changes the one before;
+	"that's all" ends the voice note and selects what it added.
+-->
+<Story asChild name="Voice ramble">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: rambling.status, level: rambling.level, notice: rambling.notice, correct: rambling.correct, arrange: rambling.arrange, commands: rambling.commands, did: rambling.did, thinking: rambling.thinking > 0, usage: rambling.usageView, words: rambling.words }}
+			onvoice={rambling.toggle} onvoicecorrect={(on) => (rambling.correct = on)} onvoicearrange={(on) => (rambling.arrange = on)} onvoicecommands={(on) => (rambling.commands = on)} onvoicemeter={(on) => (rambling.meter = on)} onvoicewords={(words) => (rambling.words = words)}
+		/>
+	</div>
+</Story>
+
+<!--
+	Thinking aloud as a mind map, with "Lay out and connect" on: "add a sticky" makes an empty one and
+	the next thing said is written in it; once "select planning the workshop" has chosen the topic,
+	what is said branches from it, side by side, not in a line.
+-->
+<Story asChild name="Voice mind map">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: mapping.status, level: mapping.level, notice: mapping.notice, correct: mapping.correct, arrange: mapping.arrange, commands: mapping.commands, did: mapping.did, thinking: mapping.thinking > 0, usage: mapping.usageView, words: mapping.words }}
+			onvoice={mapping.toggle} onvoicecorrect={(on) => (mapping.correct = on)} onvoicearrange={(on) => (mapping.arrange = on)} onvoicecommands={(on) => (mapping.commands = on)} onvoicemeter={(on) => (mapping.meter = on)} onvoicewords={(words) => (mapping.words = words)}
+		/>
+	</div>
+</Story>
+
+<!--
+	Rambling with "Lay out and connect" on: each passage comes back as short branches of a mind map (a
+	topic, and the points made about it side by side), not as sentences one after another.
+-->
+<Story asChild name="Voice ramble map">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: rambleMap.status, level: rambleMap.level, notice: rambleMap.notice, correct: rambleMap.correct, arrange: rambleMap.arrange, commands: rambleMap.commands, did: rambleMap.did, thinking: rambleMap.thinking > 0, usage: rambleMap.usageView, words: rambleMap.words, shape: rambleMap.shape }}
+			onvoice={rambleMap.toggle} onvoicecorrect={(on) => (rambleMap.correct = on)} onvoicearrange={(on) => (rambleMap.arrange = on)} onvoicecommands={(on) => (rambleMap.commands = on)} onvoicemeter={(on) => (rambleMap.meter = on)} onvoicewords={(words) => (rambleMap.words = words)} onvoiceshape={(shape) => (rambleMap.shape = shape)}
+		/>
+	</div>
+</Story>
+
+<!--
+	What new notes are: "use stickies" makes each note a sticky, "switch to text" a text block, and "match
+	what I'm adding from" makes a note said about a sticky a sticky and one said about text text. The same
+	choice is in the microphone's menu, and it is remembered.
+-->
+<Story asChild name="Voice shapes">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: shaping.status, level: shaping.level, notice: shaping.notice, correct: shaping.correct, arrange: shaping.arrange, commands: shaping.commands, did: shaping.did, thinking: shaping.thinking > 0, usage: shaping.usageView, words: shaping.words, shape: shaping.shape }}
+			onvoice={shaping.toggle} onvoicecorrect={(on) => (shaping.correct = on)} onvoicearrange={(on) => (shaping.arrange = on)} onvoicecommands={(on) => (shaping.commands = on)} onvoicemeter={(on) => (shaping.meter = on)} onvoicewords={(words) => (shaping.words = words)} onvoiceshape={(shape) => (shaping.shape = shape)}
+		/>
+	</div>
+</Story>
+
+<!--
+	Shapes changed and steps taken back aloud: "make everything stickies" and "turn all of the sticky
+	notes into text boxes" change every one on the table, arrows kept; "make that a sticky" changes what
+	is selected, or the note just spoken; "undo" and "redo" step through the table's history.
+-->
+<Story asChild name="Voice convert and undo">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: converting.status, level: converting.level, notice: converting.notice, correct: converting.correct, arrange: converting.arrange, commands: converting.commands, did: converting.did, thinking: converting.thinking > 0, usage: converting.usageView, words: converting.words, shape: converting.shape }}
+			onvoice={converting.toggle} onvoicecorrect={(on) => (converting.correct = on)} onvoicearrange={(on) => (converting.arrange = on)} onvoicecommands={(on) => (converting.commands = on)} onvoicemeter={(on) => (converting.meter = on)} onvoicewords={(words) => (converting.words = words)} onvoiceshape={(shape) => (converting.shape = shape)}
+		/>
+	</div>
+</Story>
+
+<!--
+	The Add drawer by voice: "show similar items" opens it on what is like the note just spoken (or the
+	selection), and "get context" on the selected block's page in pieces. While it is listening the lines
+	are numbered: "add the second one", "add the first two" and "add new avenues" add from the list, a tap
+	still adds one, and "close the drawer" puts it away.
+-->
+<Story asChild name="Voice drawer">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={ondrawerready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} {adding} onadd={() => (adding = !adding)}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: asking.status, level: asking.level, notice: asking.notice, correct: asking.correct, arrange: asking.arrange, commands: asking.commands, did: asking.did, thinking: asking.thinking > 0, usage: asking.usageView, words: asking.words }}
+			onvoice={asking.toggle} onvoicecorrect={(on) => (asking.correct = on)} onvoicearrange={(on) => (asking.arrange = on)} onvoicecommands={(on) => (asking.commands = on)} onvoicemeter={(on) => (asking.meter = on)} onvoicewords={(words) => (asking.words = words)}
+		/>
+		{#if adding}
+			<div class="picker">
+				<BlockPicker
+					search={async () => []} {similar} {pieces} {source} {like} placed={view.placed} prefer={pickerTab === 'similar' ? 'similar' : 'page'} bind:tab={pickerTab}
+					numbered={asking.listening && asking.commands} onlisted={(found, busy) => (listed = { blocks: found, busy })}
+					onadd={(added) => api?.addBlocks(added, undefined, { near: source })} onclose={() => (adding = false)}
+				/>
+			</div>
+		{/if}
+	</div>
+</Story>
+
+<!--
+	Pieces from a block: Add with a block selected lists its page in pieces (pictures, posts, passages).
+	Each one added, by a tap or dragged out to a place, is joined to the block it came from by a line (🔗 on it for a page the block links to).
+-->
+<Story asChild name="Pieces joined to their block">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onpiecesready} />
+		<div class="picker">
+			<BlockPicker
+				search={async () => []} {pieces} {source} sourceFrom={pieceIds} placed={view.placed}
+				onadd={(added) => api?.addBlocks(added, undefined, { near: source })}
+				onaddlinked={(added, from, as) => api?.addBlocks(added, undefined, { near: source, linkFrom: from, linkAs: as })}
+			/>
+		</div>
+	</div>
+</Story>
+
+<!--
+	Lines: things are joined by plain lines. A page the block links to (added from its pieces) gets a
+	solid line with 🔗 on it; something like it (added from Similar) gets a dashed line. With a line
+	selected, the bar above it sets its arrowheads and whether it is solid, dashed or dotted.
+-->
+<Story asChild name="Lines and their settings">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onlinesready} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} line={view.line} online={(change) => api?.setLine(change)} arrange={view.arrange} onselection={(action) => api?.selectionAction(action)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Going to what is on the table: the Add menu's gray lines are the blocks on the table already. A
+	click on one closes the menu, selects the block and brings it to the middle of the view. The first
+	block is on the table twice: going to it again goes to the other one.
+-->
+<Story asChild name="Going to a block on the table">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={ongoingready} />
+		{#if going}
+			<div class="picker">
+				<BlockPicker
+					search={async () => [...sample, blocks.wiki]} placed={view.placed}
+					onadd={(added) => api?.addBlocks(added)}
+					ongoto={(block) => { going = false; api?.goToBlock(block); }}
+					onclose={() => (going = false)}
+				/>
+			</div>
+		{:else}
+			<div class="keys"><Button variant="secondary" size="sm" icon="plus" onclick={() => (going = true)}>Add</Button></div>
+		{/if}
+	</div>
+</Story>
+
+<!--
+	Clippings: a quote can be drawn as plain text or as its page prints it (Clipping, in the bar over
+	the tools while a quote is selected). Double-click the plain quote to select some of its words,
+	with the device's own selection handles, and Clip sets just those down as a clipping joined to it.
+	Double-clicking a clipping opens its page at the passage. Words selected in a text block clip
+	too, when an arrow joins it to the block of the page they are from.
+-->
+<Story asChild name="Clippings">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onclippings} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} clipping={view.clipping} onclipping={(on) => api?.setClipping(on)} clip={view.clip} onclip={() => api?.clipSelection()} onclipwords={(words) => api?.chooseClipWords(words)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Markdown pasted on the table, or a .md file dropped on it, is set down as a tree: a text block per
+	heading and list item, an arrow to each from the heading or item it sits under. Paragraphs stay
+	together under their heading, and bold, italics, code and links are kept. Paste your own to try it.
+-->
+<Story asChild name="Markdown tree">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onmarkdown} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<style>
+	.frame { position: relative; width: 100%; height: 36rem; }
+	.frame.tall { height: 44rem; }
+	.keys { position: absolute; left: var(--space-4); bottom: calc(var(--space-4) + 4rem); }
+	.picker { position: absolute; top: var(--space-4); right: var(--space-4); bottom: 5rem; width: 22rem; }
+</style>

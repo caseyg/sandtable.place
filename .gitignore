@@ -1,0 +1,52 @@
+# Dependencies
+node_modules
+
+# SvelteKit
+.svelte-kit
+/build
+
+# Cloudflare
+.wrangler
+.dev.vars
+
+# Legacy/Archive (from Eleventy migration)
+.cache
+_site
+archive
+my-svelte-app
+src/content
+
+# Other build outputs
+.output
+.vercel
+.netlify
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+.worktrees/
+
+# Local agent workspaces and browser artifacts
+.conductor/
+.playwright-mcp/
+
+# Downloaded research repository snapshots (keep local)
+/docs/indieweb-publishing/research/repos/
+
+# Generated search index
+static/pagefind/
+
+# Storybook Worker output (wrangler.storybook.jsonc)
+dist-storybook/
+.sources/
+.map-cache/

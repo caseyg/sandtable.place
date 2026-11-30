@@ -1,0 +1,433 @@
+/**
+ * One person's private copy of the sources they linked: one Durable Object each (named by their
+ * user id), holding one SQLite database with the index (`index.ts`), their links and what they
+ * chose to include, and the only thing that runs their sync (`sync.ts`), so two syncs never run at
+ * once. Nothing is copied until they press Start; after that the Worker's cron calls `tick()`, and
+ * while a first sync is under way the object wakes itself with an alarm until it is done.
+ *
+ * It has no `fetch` handler and no route: nothing outside the Worker's own code can reach it, and
+ * the Worker reaches it only by the signed-in person's own id (`sourceBackend` in `access.ts`).
+ * What it writes to the bucket goes under `people/<id>/` (`person-bucket.ts`).
+ */
+import { DurableObject } from 'cloudflare:workers';
+import { readableMarkdown } from '../net/fetch-page';
+import { alike, embedPending, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
+import { keepPending, type KeptPicture } from './pictures';
+import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument } from './index';
+import { readPageText } from './page';
+import { recoverPending } from './recover';
+import { SOURCE_PLUGINS, sourcePlugin } from './registry';
+import { deletePerson, personBucket } from './person-bucket';
+import { commons } from '../commons';
+import { cleanScope, inScope, isSourceId, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
+import { estimateFor, type SourceEstimate } from '../../source-estimate';
+import type { SourceSurvey } from './types';
+import type { PictureFailures, PictureReading } from '../../source-status';
+import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
+
+export interface SourceStoreEnv extends EmbedEnv {
+	STATE?: R2Bucket;
+	/** `true` where the cache keeps itself in sync (production). */
+	SOURCES_SYNC?: string;
+	[key: string]: unknown;
+}
+
+/** Seconds until the object wakes itself while a pass is under way. */
+const CONTINUE_AFTER = 12;
+/** Set while a sync the owner asked for is under way. */
+const MANUAL = 'sync:manual';
+/** Set until the round a forced sync asked for has begun. */
+const FORCED = 'sync:forced';
+/** How many more pictures the owner asked to have read for their words; none are read in bulk without it. */
+const READ_BUDGET = 'read:budget';
+/** A trial's worth of pictures; a larger ask is for them all. */
+const READ_TRIAL = 20;
+/** As many batches running with nothing read as stop a pass. */
+const READ_DEAD = 6;
+/** How many pictures were last read at once. */
+const READ_AT_ONCE = 'read:at-once';
+/** As long as one round spends reading pictures. */
+const READ_MS = 45_000;
+/** Why the last pass over the pictures stopped by itself, for the owner's settings. */
+const READ_ERROR = 'read:error';
+/** As long as one round spends keeping copies of pictures: less while pictures are also being read, so reading keeps its pace. */
+const KEEP_MS = 40_000;
+const KEEP_MS_READING = 10_000;
+/** As long as one round spends looking again for pictures that couldn't be fetched. */
+const RECOVER_MS = 30_000;
+/** Where nothing syncs by itself (a preview), as many pictures as are kept in all: enough to try it, not a second copy of everything. */
+const KEEP_TRIAL = 200;
+/** Seconds between rounds of a pass that has more to fetch and isn't being asked to wait. */
+const NEXT_AFTER = 1;
+/** What the round under way is doing, so a round that never finished (out of memory, most likely) says where it stopped. */
+const DOING = 'round:doing';
+/** Seconds between rounds that only read pages and work out likeness: unhurried, so memory is given back in between. */
+const ENRICH_AFTER = 4;
+
+/** The person's links, by source. */
+const LINKS = 'links';
+/** Whose copy this is: set the first time they link something, and never changed. */
+const OWNER = 'owner';
+/** Set once the person has pressed Start: until then nothing is copied. */
+const INDEXING = 'indexing';
+/** The last survey of each source, for the estimate. */
+const SURVEYS = 'surveys';
+
+export class SourceStore extends DurableObject<SourceStoreEnv> {
+	private readonly index: SourceIndex;
+	private readonly raw: SourceStoreEnv;
+
+	constructor(ctx: DurableObjectState, env: SourceStoreEnv) {
+		super(ctx, env);
+		this.index = new SourceIndex({ all: (query, ...params) => ctx.storage.sql.exec(query, ...(params as never[])).toArray() as never });
+		this.index.migrate();
+		this.raw = env;
+		// Everything below reads `this.env`, so it sees only this person's part of the bucket.
+		const owner = this.index.state<string>(OWNER);
+		this.env = { ...env, STATE: owner && env.STATE ? (personBucket(env.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(env.STATE) };
+	}
+
+	private links(): Partial<Record<SourceId, SourceLink>> { return this.index.state<Partial<Record<SourceId, SourceLink>>>(LINKS) ?? {}; }
+	private context(source?: SourceId) {
+		return { env: this.env as Record<string, unknown>, link: source ? this.links()[source] : undefined, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown };
+	}
+	private claim(owner: string): void {
+		const had = this.index.state<string>(OWNER);
+		if (had && had !== owner) throw new Error('This copy belongs to someone else.');
+		if (!had) {
+			this.index.setState(OWNER, owner);
+			this.env = { ...this.raw, STATE: this.raw.STATE ? (personBucket(this.raw.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(this.raw.STATE) };
+		}
+	}
+
+	/** The person's links as their page shows them: never a token. */
+	linked(): SourceLinkView[] {
+		return Object.values(this.links()).map(({ token, ...link }) => ({ ...link, ...(token ? { hasToken: true } : {}) }));
+	}
+
+	/** Whether copying has been started, and the estimate from the last surveys. */
+	overview(): { indexing: boolean; links: SourceLinkView[]; estimate: SourceEstimate; surveys: Partial<Record<SourceId, SourceSurvey>> } {
+		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+		return { indexing: this.index.state<boolean>(INDEXING) === true, links: this.linked(), surveys, estimate: estimateFor(this.links(), surveys, this.index.stats()) };
+	}
+
+	/**
+	 * Links a source, or changes what is included from it. A token, once saved, is kept unless a new
+	 * one is given. Something that no longer fits the person's choice is taken out of the copy now.
+	 */
+	async link(owner: string, given: { source: SourceId; account?: string; urls?: string[]; token?: string; scope?: unknown }): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		if (!isSourceId(given.source)) throw new Error('No such source.');
+		const links = this.links();
+		const had = links[given.source];
+		const link: SourceLink = {
+			source: given.source, scope: cleanScope(given.scope), linked: had?.linked ?? new Date().toISOString(),
+			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
+			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
+			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {})
+		};
+		// A different account, or different addresses, is a different source: what was copied from the old one goes.
+		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
+		links[given.source] = link;
+		this.index.setState(LINKS, links);
+		this.rescope(link);
+		await this.survey(given.source).catch(() => null);
+		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
+		return this.overview();
+	}
+
+	/** Takes out of the copy what no longer fits a link's choice. */
+	private rescope(link: SourceLink): void {
+		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
+		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
+		if (out.length) this.index.remove(link.source, out);
+		// Choosing fewer places: a whole pass is needed to know what is in the rest, so the next one lists everything.
+		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
+		if (kept && link.scope.places?.length) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+	}
+
+	/** Unlinks a source: its link, token and everything copied from it go now. */
+	async unlink(owner: string, source: SourceId): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		delete links[source];
+		this.index.setState(LINKS, links);
+		const surveys = this.index.state<Record<string, unknown>>(SURVEYS) ?? {};
+		delete surveys[source];
+		this.index.setState(SURVEYS, surveys);
+		this.index.removeSource(source);
+		if (this.env.STATE) {
+			const bucket = this.env.STATE as unknown as Pick<R2Bucket, 'list' | 'delete'>;
+			let cursor: string | undefined;
+			do {
+				const listed = await bucket.list({ prefix: `private/sources/${source}/`, cursor });
+				if (listed.objects.length) await bucket.delete(listed.objects.map((object) => object.key));
+				cursor = listed.truncated ? listed.cursor : undefined;
+			} while (cursor);
+		}
+		return this.overview();
+	}
+
+	/** Looks at a linked source without copying it: how much there is, and what can be chosen. */
+	async survey(source: SourceId): Promise<SourceSurvey | null> {
+		const plugin = sourcePlugin(source);
+		const context = this.context(source);
+		if (!plugin?.survey || !plugin.configured(context.link)) return null;
+		const found = await plugin.survey(context);
+		const surveys = this.index.state<Record<string, SourceSurvey>>(SURVEYS) ?? {};
+		surveys[source] = found;
+		this.index.setState(SURVEYS, surveys);
+		return found;
+	}
+
+	/** Starts copying and indexing: the person agreed to the estimate. */
+	async start(owner: string): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		this.index.setState(INDEXING, true);
+		// Words in pictures are read along with everything else, unless a source said not to.
+		if (Object.values(this.links()).some((link) => link.scope.pictures !== false)) this.index.setState(READ_BUDGET, 1_000_000);
+		await this.tick({ force: true });
+		return this.overview();
+	}
+
+	/** Stops copying. What is kept stays until it is deleted. */
+	async pause(owner: string): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		this.index.setState(INDEXING, false);
+		this.index.setState(READ_BUDGET, 0);
+		this.index.setState(MANUAL, false);
+		await this.ctx.storage.deleteAlarm();
+		return this.overview();
+	}
+
+	/** A page of everything kept, for the person's download. */
+	exportPage(after: number) { return this.index.exportPage(after); }
+	/** The kept picture files, by hash, for the download. */
+	keptHashes(): string[] { return this.index.keptHashes(); }
+
+	/**
+	 * Deletes everything: the index, the links and tokens, every raw record and kept picture under
+	 * the person's prefix. The object is left empty, as if it had never been made.
+	 */
+	async deleteEverything(owner: string): Promise<{ objects: number }> {
+		const had = this.index.state<string>(OWNER);
+		if (had && had !== owner) throw new Error('This copy belongs to someone else.');
+		await this.ctx.storage.deleteAlarm();
+		const objects = this.raw.STATE ? await deletePerson(this.raw.STATE, owner) : 0;
+		await this.ctx.storage.deleteAll();
+		return { objects };
+	}
+
+	search(options: SearchOptions): SearchResult { return this.index.search(options); }
+	get(wanted: string, options: { owner: boolean; source?: string; from?: number; limit?: number }): StoredDocument | null { return this.index.get(wanted, options); }
+	places(options: { owner: boolean; source?: string }) { return this.index.places(options); }
+	status() {
+		// A sync just asked for hasn't begun its first step yet: say so, so the settings page keeps watching.
+		const asked = this.index.state<boolean>(FORCED) === true;
+		return syncStatus(this.index, SOURCE_PLUGINS, this.links()).map((entry) => (asked && entry.configured ? { ...entry, syncing: true } : entry));
+	}
+
+	/** Documents like one already here, like some words, or like a picture, nearest first. */
+	async similar(options: SimilarOptions): Promise<(SourceHit & { score: number })[]> { return similar(this.index, this.env, options); }
+	/** Documents like several things at once (blocks, words, pictures), what is near more of them first. */
+	async alike(options: AlikeOptions, onpart?: AlikePart): Promise<(SourceHit & { score: number })[]> { return alike(this.index, this.env, options, onpart); }
+
+	/**
+	 * Has the words read in up to `count` more stored pictures (0 stops). Like syncing, the reading
+	 * itself is done in the alarm, a few batches a round, until the count is used up or none are left.
+	 */
+	async readPictures(count: number): Promise<PictureReading> {
+		// Asked for them all: the ones that couldn't be read before are tried once more with the rest.
+		if (count > READ_TRIAL) { count += this.index.pictureCounts().failed; this.index.forgetFailedPictures(); }
+		this.index.setState(READ_BUDGET, Math.max(0, Math.floor(count)));
+		if (count > 0) this.index.setState(READ_ERROR, '');
+		if (count > 0) await this.ctx.storage.setAlarm(Date.now() + 100);
+		return this.pictures();
+	}
+
+	/** How far reading the words in pictures has got, what it has cost in tokens, and the latest read. */
+	pictures(): PictureReading {
+		const vectors = this.index.vectorCounts(), spent = this.index.state<EmbedUsage>(EMBED_USAGE);
+		return { ...this.index.pictureCounts(), kept: this.index.keptCounts(), likeness: { text: { ...vectors.text, counted: spent?.text.count ?? 0, tokens: spent?.text.tokens ?? 0 }, images: { ...vectors.images, counted: spent?.images.count ?? 0, tokens: spent?.images.tokens ?? 0, shrunk: spent?.images.shrunk ?? 0 } }, asked: this.index.state<number>(READ_BUDGET) ?? 0, usage: this.index.state<ReadUsage>(READ_USAGE) ?? { pictures: 0, input: 0, output: 0 }, recent: this.index.recentImageText(20), ...(this.index.state<string>(READ_ERROR) ? { error: this.index.state<string>(READ_ERROR) } : {}) };
+	}
+
+	/** The file kept for the picture at an address (its key in the bucket is `pictureFile(hash)`), for the owner's own pages. */
+	keptPicture(url: string): KeptPicture | null { return this.index.keptPicture(url) ?? null; }
+
+	/** The pictures that couldn't be fetched, counted by why, source, year and host, for the owner's settings. */
+	pictureFailures(): PictureFailures { return this.index.pictureFailures(); }
+
+	/**
+	 * Asks for syncing to carry on. The work itself is done in the object's alarm, never in this
+	 * call: a caller that goes away (a request that has answered, a cron run that has ended) takes
+	 * its call's work with it, which once left a first copy stuck after one page.
+	 * `force` starts a pass even when one finished a moment ago.
+	 */
+	async tick(options: { force?: boolean } = {}): Promise<SyncReport[]> {
+		// Only production syncs by itself (`SOURCES_SYNC`). Anywhere else, such as a branch preview, a sync runs
+		// when the owner asks for one, and then carries on until that pass is done: every copy of the
+		// site syncing on its own would spend the services' rate limits many times over.
+		if (options.force) { this.index.setState(MANUAL, true); this.index.setState(FORCED, true); }
+		if (this.index.state<boolean>(INDEXING) !== true) return [];
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) return [];
+		const due = await this.ctx.storage.getAlarm();
+		if (options.force || due === null) await this.ctx.storage.setAlarm(Date.now() + 100);
+		return [];
+	}
+
+	/** A thin link's page: from the shared cache when it is public and someone's copy read it lately, else fetched (and shared, if public). */
+	private async pageText(url: string, isPublic: boolean) {
+		const shared = isPublic ? this.env.COMMONS : undefined;
+		const had = await shared?.page(url);
+		if (had) return had;
+		const page = await readPageText(url);
+		if (page?.text && shared) await shared.keepPage(url, page);
+		return page;
+	}
+
+	private async round(force: boolean): Promise<SyncReport[]> {
+		const raw = this.env.STATE as RawStore | undefined;
+		const reports: SyncReport[] = [];
+		for (const plugin of SOURCE_PLUGINS) {
+			const context = this.context(plugin.id as SourceId);
+			if (!plugin.configured(context.link)) continue;
+			this.index.setState(DOING, `sync:${plugin.id}`);
+			// One source's trouble is its own: the others still get their turn.
+			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
+				console.error(JSON.stringify({ event: 'source_sync_failed', source: plugin.id, error: (error as Error)?.name, message: String((error as Error)?.message ?? '').slice(0, 160) }));
+				return { source: plugin.id, steps: 0, added: 0, changed: 0, removed: 0, done: false, failed: true };
+			});
+			reports.push(report);
+			// Counts only: a title or an address in a log would be Casey's private reading.
+			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...report }));
+		}
+		const fetching = reports.some((report) => !report.done && !report.failed && !report.busy);
+		// Pages and likeness wait until every source has what it can fetch for now: the copy itself comes first, and
+		// the two kinds of work never share the Worker's memory in one round.
+		this.index.setState(DOING, 'pages');
+		const filled = fetching ? { read: 0, filled: 0 } : await fillThin(this.index, (url, isPublic) => this.pageText(url, isPublic)).catch(() => ({ read: 0, filled: 0 }));
+		this.index.setState(DOING, 'likeness');
+		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.env).catch(() => ({ text: 0, images: 0, left: false }));
+		if (filled.read || embedded.text || embedded.images) console.log(JSON.stringify({ event: 'source_enrich', pages: filled.read, filled: filled.filled, embedded: embedded.text, images: embedded.images }));
+		const reading = fetching ? false : await this.readRound();
+		const keeping = fetching ? false : await this.keepRound(reading);
+		// Looking again for pictures that couldn't be fetched waits until nothing else is being read or kept.
+		const recovering = fetching || reading || keeping ? false : await this.recoverRound();
+		// Carry on at once while any source has more to fetch and isn't waiting on its service; otherwise when the shortest wait is over.
+		const enriching = filled.read > 0 || embedded.left || reading || keeping || recovering;
+		const waits = reports.filter((report) => !report.done).map((report) => report.busy ?? (report.failed ? 60 : 0)).filter((seconds) => seconds > 0);
+		if (fetching) await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
+		else if (enriching) await this.ctx.storage.setAlarm(Date.now() + ENRICH_AFTER * 1000);
+		else if (waits.length) await this.ctx.storage.setAlarm(Date.now() + Math.max(Math.min(...waits), CONTINUE_AFTER) * 1000);
+		else this.index.setState(MANUAL, false);
+		return reports;
+	}
+
+	/**
+	 * Keeps copies of pictures that have none yet, for a part of the round. Unasked: a copy costs a fetch and a
+	 * little storage, and nothing is resized. Answers whether there are more.
+	 */
+	private async keepRound(reading: boolean): Promise<boolean> {
+		const most = this.env.SOURCES_SYNC === 'true' ? Infinity : KEEP_TRIAL - this.index.keptCounts().kept;
+		if (!this.env.STATE || most < 1) return false;
+		this.index.setState(DOING, 'keeping');
+		const began = Date.now();
+		const kept = await keepPending(this.index, this.env, { ms: reading ? KEEP_MS_READING : KEEP_MS, most }).catch((error) => ({ kept: 0, failed: 0, bytes: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 160) }));
+		// Counts only: never an address.
+		if (kept.kept || kept.failed || kept.error) console.log(JSON.stringify({ event: 'source_pictures_kept', ...kept, ms: Date.now() - began }));
+		return kept.left && kept.kept + kept.failed > 0 && kept.kept < most;
+	}
+
+	/** Looks again for pictures that couldn't be fetched, for a part of the round; only where the cache keeps itself (production). Answers whether there are more. */
+	private async recoverRound(): Promise<boolean> {
+		if (!this.env.STATE || this.env.SOURCES_SYNC !== 'true') return false;
+		this.index.setState(DOING, 'recovering');
+		const began = Date.now();
+		const found = await recoverPending(this.index, this.env, { ms: RECOVER_MS }).catch((error) => ({ sought: 0, back: 0, moved: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 160) }));
+		// Counts only: never an address.
+		if (found.sought || found.error) console.log(JSON.stringify({ event: 'source_pictures_recovered', ...found, ms: Date.now() - began }));
+		return found.left && found.sought > 0;
+	}
+
+	/** How many pictures are read at once just now; kept under `READ_AT_ONCE`, so a new build carries on where the last left off. */
+	private atOnce = 0;
+	/** Batches running in which the model read nothing. */
+	private dead = 0;
+
+	/** Reads pictures for as long as a round allows, out of what the owner asked for. Answers whether there is more to do. */
+	private async readRound(): Promise<boolean> {
+		let budget = this.index.state<number>(READ_BUDGET) ?? 0;
+		if (budget <= 0) return false;
+		this.atOnce ||= Math.min(READ_BATCH_MOST, Math.max(2, this.index.state<number>(READ_AT_ONCE) ?? READ_BATCH));
+		this.index.setState(DOING, 'pictures');
+		const began = Date.now();
+		let read = 0, failed = 0, gone = 0, busy = 0, answered = false, probe = 1, error: string | undefined;
+		const why: Record<string, number> = {};
+		while (budget > 0 && Date.now() - began < READ_MS) {
+			// One picture first: if the model isn't answering, that is found out on one and not on ten at once.
+			const batch = Math.min(budget, answered ? this.atOnce : probe);
+			const result: Awaited<ReturnType<typeof readPending>> = await readPending(this.index, this.env, batch).catch((error) => ({ read: 0, failed: 1, gone: 0, busy: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 240) }));
+			read += result.read;
+			answered ||= result.read > 0;
+			// Pictures that are gone say nothing about the model: the next try takes twice as many, so a run of them
+			// (those marked before, tried again) is passed quickly and not one at a time.
+			if (!answered) probe = result.failed > result.gone || result.busy ? 1 : Math.min(this.atOnce, probe * 2);
+			failed += result.failed;
+			gone += result.gone;
+			busy += result.busy;
+			error ??= result.error;
+			for (const [kind, count] of Object.entries(result.why ?? {})) why[kind] = (why[kind] ?? 0) + count;
+			// As many at once as the model takes without saying it has too much to do: a few more after each batch
+			// that went through, half as many after one that didn't.
+			if (result.busy) this.atOnce = Math.max(2, Math.floor(this.atOnce / 2));
+			else if (answered && batch === this.atOnce && result.read) this.atOnce = Math.min(READ_BATCH_MOST, this.atOnce + 8);
+			// Those left for later are still to be read.
+			budget = result.left ? budget - batch + result.busy : 0;
+			// A stop asked for meanwhile wins over the count kept here.
+			if ((this.index.state<number>(READ_BUDGET) ?? 0) <= 0) budget = 0;
+			this.index.setState(READ_BUDGET, budget);
+			// Only told to wait: the round ends here and the next one tries again.
+			if (!result.read && !result.failed && result.busy) break;
+			if (result.read) this.dead = 0;
+			// Nothing came back, and not because the pictures were gone. One picture the model won't take ("Invalid input")
+			// is that picture's trouble: it stays marked and the pass goes on, one picture at a time until one is read.
+			// Several running is the model not answering, and the pass stops rather than mark every picture.
+			else if (result.failed > result.gone) { this.dead++; answered = false; }
+			if (this.dead >= READ_DEAD) {
+				this.dead = 0;
+				this.index.setState(READ_BUDGET, 0);
+				this.index.setState(READ_ERROR, result.error ?? 'The model didn’t answer.');
+				console.error(JSON.stringify({ event: 'source_pictures_failed', message: result.error }));
+				budget = 0;
+			}
+		}
+		this.index.setState(READ_AT_ONCE, this.atOnce);
+		// Counts, and the first trouble as the model or the fetch said it: never an address or a picture's words.
+		if (read || failed || busy) console.log(JSON.stringify({ event: 'source_pictures_read', read, failed, gone, busy, left: budget, atOnce: this.atOnce, ms: Date.now() - began, ...(error ? { error: error.slice(0, 160) } : {}), ...(gone ? { why } : {}) }));
+		return budget > 0;
+	}
+
+	/** A round of syncing: each source a few steps, then a few thin links' pages, then a batch of embeddings. Alarms never overlap, so neither do rounds. */
+	async alarm(): Promise<void> {
+		if (this.index.state<boolean>(INDEXING) !== true) return;
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) {
+			// Where nothing syncs by itself (a preview), pictures asked for are still read, and nothing else is set off.
+			const more = await this.readRound().catch(() => false);
+			this.index.setState(DOING, '');
+			if (more) await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
+			return;
+		}
+		const force = this.index.state<boolean>(FORCED) === true;
+		if (force) this.index.setState(FORCED, false);
+		const died = this.index.state<string>(DOING);
+		if (died) console.error(JSON.stringify({ event: 'source_round_died', during: died }));
+		try {
+			await this.round(force);
+			this.index.setState(DOING, '');
+		} catch (error) {
+			// Never the words of a document: the kind of error, and its opening.
+			console.error(JSON.stringify({ event: 'source_round_failed', error: (error as Error)?.name, message: String((error as Error)?.message ?? '').slice(0, 160) }));
+			await this.ctx.storage.setAlarm(Date.now() + 60_000);
+		}
+	}
+}

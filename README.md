@@ -1,2 +1,87 @@
 # sandtable.place
-A place to gather, model, think, play, and study. 
+
+A place to gather, model, think, play, and study.
+
+Sandtable is a shared canvas for the things people have saved. Anyone with an invite signs in with an
+emailed link (and, optionally, a passkey), links their own Are.na, Bluesky, Mastodon, public Raindrop
+collections, websites and, if they choose, Readwise and Reader, and then searches all of it from any
+table. Tables are drawn with tldraw, changed by several people at once, with live cursors, a video
+call and voice notes.
+
+What each person links is copied into a private store of their own, readable only by them. Only
+public data is read, except Readwise, which is an opt-in exception with the person's own token.
+`/about/data/` explains this to people in plain words, and `/account/` is where they link, narrow,
+download and delete it.
+
+## How it fits together
+
+- **SvelteKit 2 and Svelte 5**, built with Bun, served by one Cloudflare Worker (`worker.mjs`), which
+  also answers the WebSockets SvelteKit can't and runs the scheduled pass every five minutes.
+- **D1 (`DB`)**: people, sessions, emailed links, passkeys, invites, settings, the tables list, and who
+  is indexing. The schema is in `migrations/`.
+- **R2 (`STATE`, and the same bucket as `SCREENSHOTS`)**: table canvases and history (`tables/`), each
+  person's raw source records and kept pictures (`people/<id>/`), screenshots and drawn PDF pages,
+  and the shared cache of public work (`commons/`).
+- **Durable Objects**: `CursorRoom` (cursors and calls, one per page), `TableRoom` (tldraw sync, one
+  per table) and `SourceStore` (one per person, holding their links, index and vectors in SQLite).
+- **Workers AI**: EmbeddingGemma for likeness, Moondream for reading pictures, Deepgram for voice, and
+  Llama 3.3 70B for tidying voice notes and naming tables.
+- **Email Service (`EMAIL`)**: the sign-in links.
+
+### The shared cache
+
+The same public page or picture is processed once however many people save it. Entries under
+`commons/` are keyed by a hash of the content (and model), and hold nothing about who saved it.
+Readwise and anything else that isn't public never feeds it, and estimates are worked out as if it
+were empty, so they never reveal what others saved. See `src/lib/server/commons.ts`.
+
+## Deploying
+
+You need a Cloudflare account with `sandtable.place` on it.
+
+1. The D1 database `sandtable` (its id is in `wrangler.jsonc`) and the R2 bucket `sandtable` are made,
+   and the first migration is applied. Later migrations go out with `bun run db:migrate`.
+
+2. Turn on email sending for the domain, so sign-in links can be sent from `hello@sandtable.place`:
+
+   ```sh
+   bunx wrangler email sending enable sandtable.place
+   ```
+
+3. Set the address allowed to make the first account. That account is the admin, who makes invites
+   at `/admin/`:
+
+   ```sh
+   bunx wrangler secret put ADMIN_EMAIL
+   ```
+
+4. Optional secrets:
+   - `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`: a Cloudflare Realtime TURN key, so calls work between
+     networks that block direct connections.
+   - `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`: Browser Rendering, for screenshots of pages.
+   - Voice notes are tidied and untitled tables named by Workers AI (Llama 3.3 70B) with no key.
+     To use another provider instead, set `VOICE_TEXT_MODEL` (such as `anthropic:claude-haiku-5-5`)
+     and that provider's key (`ANTHROPIC_API_KEY`, `CEREBRAS_API_KEY` or `INFERENCE_COOP_API_KEY`).
+
+5. Set the build variable `PUBLIC_TLDRAW_LICENSE_KEY` to a tldraw licence key for `sandtable.place`.
+   Without it the canvas hides itself after five seconds everywhere but localhost.
+
+6. Deploy, or connect the repository to Workers Builds with `bun run build` as the build command
+   and `bunx wrangler deploy` as the deploy command:
+
+   ```sh
+   bun install
+   bun run build
+   bunx wrangler deploy
+   ```
+
+## Developing
+
+```sh
+bun install
+bun run db:migrate:local
+bun run dev
+```
+
+Without the `EMAIL` binding, sign-in links for localhost are written to the log (never elsewhere). `bun run test` runs the tests,
+and `bun run check` the type check.
