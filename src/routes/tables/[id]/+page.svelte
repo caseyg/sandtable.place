@@ -1021,6 +1021,11 @@
 				/>
 			</div>
 		{/if}
+		{#if data.pass?.callNeedsSignIn}
+			<div class="dock dock--call call-sign-in">
+				<p>You’re invited to this table’s call. <a href="/signin/?return={encodeURIComponent(`/tables/${id}`)}">Sign in to join it</a>.</p>
+			</div>
+		{/if}
 		{#if callAs && call.status !== 'closed'}
 			<div class="dock dock--call">
 				<CallDock
@@ -1098,6 +1103,14 @@
 		top: calc(var(--nav-lane) + 2 * var(--nav-inset) + var(--floating-bar-height));
 		right: var(--nav-inset);
 		max-width: calc(100% - 2 * var(--nav-inset));
+	}
+
+	.call-sign-in p {
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md, 10px);
+		background: var(--bg-primary);
 	}
 
 	/* The Add menu has the corner while it is open; the call goes on unseen. */

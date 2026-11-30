@@ -153,3 +153,28 @@ describe('reading with a sign-in still keeps only public things', () => {
 		expect(step.documents.map((record) => record.document.id)).toEqual(['1']);
 	});
 });
+
+describe('joining a call', () => {
+	test('a guest with an invitation joins only once signed in, and becomes a member of the table', async () => {
+		const { callRole } = await import('../src/lib/server/call');
+		const { inviteLink, keepPass, PASS_COOKIE } = await import('../src/lib/server/table-pass');
+		const { startSession, SESSION_COOKIE } = await import('../src/lib/server/accounts/store');
+		const db = memoryD1();
+		await person(db, 'owner');
+		await person(db, 'guest');
+		await db.prepare("INSERT INTO tables (id, owner, name, created, updated) VALUES ('calm1234', 'owner', 'T', '2026-11-30', '2026-11-30')").run();
+		const files: Record<string, string> = {};
+		const STATE = { get: async (key: string) => (key in files ? { json: async () => JSON.parse(files[key]) } : null), put: async (key: string, value: string) => void (files[key] = value), delete: async (key: string) => void delete files[key] } as never as R2Bucket;
+		const origin = 'https://sandtable.place';
+		const link = await inviteLink(STATE, origin, 'calm1234', false);
+		const kept = (await keepPass(STATE, new Request(origin), 'calm1234', new URL(link).searchParams.get('pass')))!;
+		const notOwner = async () => false;
+		const anonymous = new Request(`${origin}/x`, { headers: { cookie: `${PASS_COOKIE}=${kept}` } });
+		expect(await callRole(anonymous, { STATE, DB: db }, 'calm1234', notOwner)).toBeNull();
+		const { token } = await startSession(db, 'guest');
+		const signedIn = new Request(`${origin}/x`, { headers: { cookie: `${PASS_COOKIE}=${kept}; ${SESSION_COOKIE}=${token}` } });
+		expect(await callRole(signedIn, { STATE, DB: db }, 'calm1234', notOwner)).toBe('viewer');
+		const { results } = await db.prepare('SELECT user_id FROM table_members WHERE table_id = ?').bind('calm1234').all();
+		expect(results).toEqual([{ user_id: 'guest' }]);
+	});
+});

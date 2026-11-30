@@ -29,7 +29,8 @@ export const load: PageServerLoad = async ({ params, platform, url, setHeaders, 
 	const owner = !!locals.viewer && locals.viewer.id === table.owner;
 	// A pass lets this browser see the table, and change it where the pass says so; the owner needs none.
 	const held = !owner ? await passFor(request, state, table.id) : null;
-	const pass = held ? { edit: held.edit, call: held.call, ...(held.edit ? { csrf: held.csrf } : {}) } : null;
+	// Joining a call needs signing in, so the guest's own AI choice applies (`server/call.ts`).
+	const pass = held ? { edit: held.edit, call: held.call && !!locals.viewer, ...(held.call && !locals.viewer ? { callNeedsSignIn: true } : {}), ...(held.edit ? { csrf: held.csrf } : {}) } : null;
 	// Someone signed in who reached it by an invitation has joined it: from now on, what AI may do here needs their yes too.
 	if (held && locals.viewer) await joinTable(env?.DB, table.id, locals.viewer.id);
 	// Which AI features work here: those the owner and everyone who has joined have on.
