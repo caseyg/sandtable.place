@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { TLDRAW_PREVIEW_LICENSE_KEY, tldrawLicenseKey, tldrawLicensed } from '../src/lib/tldraw-license';
+import { siteLicenseKey, TLDRAW_PREVIEW_LICENSE_KEY, tldrawLicenseKey, tldrawLicensed } from '../src/lib/tldraw-license';
 
 const SITE = 'tldraw-sandtable-2027-12-01/abc.def';
 const PREVIEW = 'tldraw-2026-12-10/abc.def';
@@ -26,5 +26,11 @@ describe('tldraw licence', () => {
 		expect(tldrawLicenseKey(HOST, PREVIEW, SITE)).toBe(PREVIEW);
 		expect(tldrawLicensed(HOST, PREVIEW, new Date('2026-12-10T12:00:00Z'))).toBe(true);
 		expect(tldrawLicensed(HOST, PREVIEW, new Date('2026-12-11T00:00:01Z'))).toBe(false);
+	});
+
+	test("the Worker's own key reaches the canvas, so a key set as a secret works", () => {
+		expect(siteLicenseKey({ PUBLIC_TLDRAW_LICENSE_KEY: ` ${SITE}\n` })).toBe(SITE);
+		expect(siteLicenseKey({})).toBe('');
+		expect(siteLicenseKey(undefined)).toBe('');
 	});
 });

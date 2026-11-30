@@ -1,9 +1,16 @@
 /**
  * tldraw's SDK licence for sandtable.place. tldraw's keys are meant to be public, but this one is
- * not in the repository yet: builds get it from the variable `PUBLIC_TLDRAW_LICENSE_KEY`. Without a
- * key, outside localhost, tldraw shows the canvas for five seconds and then hides it.
+ * not in the repository. It can come two ways: as a build variable `PUBLIC_TLDRAW_LICENSE_KEY`, baked
+ * in here, or as the Worker's secret or variable of the same name, which the table's page reads when
+ * it is served and hands to the canvas (`siteLicenseKey`). Without either, outside localhost, tldraw
+ * shows the canvas for five seconds and then hides it.
  */
 export const TLDRAW_LICENSE_KEY: string = typeof __TLDRAW_LICENSE_KEY__ === 'string' ? __TLDRAW_LICENSE_KEY__ : '';
+
+/** The site's key for the canvas: the one the Worker was given, else the one the build baked in. */
+export function siteLicenseKey(env?: { PUBLIC_TLDRAW_LICENSE_KEY?: string }): string {
+	return env?.PUBLIC_TLDRAW_LICENSE_KEY?.trim() || TLDRAW_LICENSE_KEY;
+}
 
 /**
  * A second key for hosts the site's licence doesn't cover (workers.dev branch previews). Preview
