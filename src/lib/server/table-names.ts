@@ -9,11 +9,10 @@
  */
 import { isUntitled, nameLines, namePrompt, parseName } from '../table-names';
 import type { TableSummary } from '../tables';
-import { fastTextModel } from './voice';
-import type { ChatModelEnv } from './net/model-provider';
+import { textModel as fastTextModel, type TextModelEnv } from './text-model';
 import { listTables, readTable, renameUntitled, tablesStore, type TablesStore } from './tables';
 
-export interface TableNamesEnv extends ChatModelEnv {
+export interface TableNamesEnv extends TextModelEnv {
 	DB?: D1Database;
 	STATE?: R2Bucket;
 }
@@ -21,22 +20,17 @@ export interface TableNamesEnv extends ChatModelEnv {
 /** A model's name for these lines; null when its answer isn't a name. Throws when no model answers. */
 export type AskName = (lines: string[], signal?: AbortSignal) => Promise<string | null>;
 
-/** The chat's fast model as a namer, or undefined where no model can answer. */
-export function namer(env: ChatModelEnv): AskName | undefined {
+/** The text model as a namer (Workers AI by default), or undefined where no model can answer. */
+export function namer(env: TextModelEnv): AskName | undefined {
 	const found = fastTextModel(env);
 	if (!found) return undefined;
 	return async (lines, signal) => {
 		const { system, user } = namePrompt(lines);
 		const began = Date.now();
-		const reply = await found.models.completeSimple(
-			found.model,
-			{ systemPrompt: system, messages: [{ role: 'user', content: user, timestamp: Date.now() }] },
-			// The answer is a few words; the room is for a thinking model's thoughts, which `low` keeps short.
-			{ maxTokens: 600, reasoning: 'low', signal: signal ?? AbortSignal.timeout(15_000) }
-		);
-		if (reply.stopReason === 'error' || reply.stopReason === 'aborted') throw new Error(reply.errorMessage || 'The model stopped with an error');
-		const name = parseName(reply.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join(''));
-		console.log(JSON.stringify({ event: 'table_name', model: `${found.model.provider}:${found.model.id}`, ms: Date.now() - began, lines: lines.length, named: !!name }));
+		// The answer is a few words.
+		const reply = await found.complete(system, user, { maxTokens: 600, signal: signal ?? AbortSignal.timeout(15_000) });
+		const name = parseName(reply.text);
+		console.log(JSON.stringify({ event: 'table_name', model: `${found.provider}:${found.model}`, ms: Date.now() - began, lines: lines.length, named: !!name }));
 		return name;
 	};
 }

@@ -26,7 +26,7 @@
 	},
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["CursorRoom", "TableRoom", "SourceStore"] }],
 	/** People, sessions, invites, passkeys and table summaries (migrations/). */
-	"d1_databases": [{ "binding": "DB", "database_name": "sandtable", "database_id": "REPLACE_WITH_D1_DATABASE_ID", "migrations_dir": "migrations" }],
+	"d1_databases": [{ "binding": "DB", "database_name": "sandtable", "database_id": "2482a184-1607-4851-9368-b8f7a9b7fbcb", "migrations_dir": "migrations" }],
 	/**
 	 * Tables' canvases and history, files set down on tables, each person's part (`people/<id>/`),
 	 * the shared cache of public work (`commons/`), and screenshots (`screenshots/`) and drawn PDF pages.

@@ -44,7 +44,7 @@ declare global {
 				/** A Cloudflare TURN key, for calls between networks that block direct connections. Without it calls use STUN alone. */
 				TURN_KEY_ID?: string;
 				TURN_KEY_API_TOKEN?: string;
-				/** Optional text model for tidying voice notes and naming tables. Without one, voice notes are kept as heard and tables stay untitled until renamed. */
+				/** Optional: a keyed provider for tidying voice notes and naming tables, used only when VOICE_TEXT_MODEL names it. Workers AI answers otherwise. */
 				ANTHROPIC_API_KEY?: string;
 				INFERENCE_COOP_API_KEY?: string;
 				CEREBRAS_API_KEY?: string;

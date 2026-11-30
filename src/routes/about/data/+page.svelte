@@ -57,7 +57,8 @@
 			also on Workers AI, unless you turn pictures off. Nothing is sent to any other AI company, and none of it trains anyone’s model.
 		</p>
 		<p>
-			Voice notes on tables are transcribed by Deepgram’s model on Workers AI as you speak. The audio is not kept. The words become a block on your table.
+			Voice notes on tables are transcribed by Deepgram’s model on Workers AI as you speak, and tidied into blocks by Meta’s Llama model, also on
+			Workers AI. The audio is not kept. The words become a block on your table. Untitled tables are named the same way, from what is on them.
 		</p>
 
 		<h2>The shared cache</h2>

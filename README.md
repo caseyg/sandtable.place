@@ -24,7 +24,8 @@ download and delete it.
   and the shared cache of public work (`commons/`).
 - **Durable Objects**: `CursorRoom` (cursors and calls, one per page), `TableRoom` (tldraw sync, one
   per table) and `SourceStore` (one per person, holding their links, index and vectors in SQLite).
-- **Workers AI**: EmbeddingGemma for likeness, Moondream for reading pictures, Deepgram for voice.
+- **Workers AI**: EmbeddingGemma for likeness, Moondream for reading pictures, Deepgram for voice, and
+  Llama 3.3 70B for tidying voice notes and naming tables.
 - **Email Service (`EMAIL`)**: the sign-in links.
 
 ### The shared cache
@@ -38,14 +39,8 @@ were empty, so they never reveal what others saved. See `src/lib/server/commons.
 
 You need a Cloudflare account with `sandtable.place` on it.
 
-1. Make the database and bucket, and put the database's id into `wrangler.jsonc` (in place of
-   `REPLACE_WITH_D1_DATABASE_ID`):
-
-   ```sh
-   bunx wrangler d1 create sandtable
-   bunx wrangler r2 bucket create sandtable
-   bun run db:migrate
-   ```
+1. The D1 database `sandtable` (its id is in `wrangler.jsonc`) and the R2 bucket `sandtable` are made,
+   and the first migration is applied. Later migrations go out with `bun run db:migrate`.
 
 2. Turn on email sending for the domain, so sign-in links can be sent from `hello@sandtable.place`:
 
@@ -64,8 +59,9 @@ You need a Cloudflare account with `sandtable.place` on it.
    - `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`: a Cloudflare Realtime TURN key, so calls work between
      networks that block direct connections.
    - `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`: Browser Rendering, for screenshots of pages.
-   - One of `ANTHROPIC_API_KEY`, `CEREBRAS_API_KEY` or `INFERENCE_COOP_API_KEY`: a text model for
-     tidying voice notes and naming untitled tables. Without one those two features are off.
+   - Voice notes are tidied and untitled tables named by Workers AI (Llama 3.3 70B) with no key.
+     To use another provider instead, set `VOICE_TEXT_MODEL` (such as `anthropic:claude-haiku-5-5`)
+     and that provider's key (`ANTHROPIC_API_KEY`, `CEREBRAS_API_KEY` or `INFERENCE_COOP_API_KEY`).
 
 5. Set the build variable `PUBLIC_TLDRAW_LICENSE_KEY` to a tldraw licence key for `sandtable.place`.
    Without it the canvas hides itself after five seconds everywhere but localhost.

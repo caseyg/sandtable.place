@@ -7,11 +7,11 @@
  * speech, which is where one block ends and the next begins. No audio is kept anywhere.
  *
  * Refining: one small completion about a finished block (fix what was misheard, name the block
- * it follows), answered by whichever of the chat's providers can answer here.
+ * it follows), answered by Workers AI unless `VOICE_TEXT_MODEL` names a keyed provider (`./text-model`).
  */
 import { VOICE_MODEL, VOICE_TERMS_MAX, cleanWords, parseRefine, readable, refineLog, withoutWords, refinePrompt, shortIds, type VoiceRefineAnswer, type VoiceRefineRequest } from '../voice-notes';
-import { CHAT_PROVIDERS } from '../chat-models';
-import { chatModels, type ChatModelEnv } from './net/model-provider';
+import type { ChatModelEnv } from './net/model-provider';
+import { textModel } from './text-model';
 
 export interface VoiceEnv extends ChatModelEnv {
 	AI?: { run(model: string, input: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown> };
@@ -76,18 +76,8 @@ export async function voiceListen(request: Request, env: VoiceEnv, owner: () => 
 	}
 }
 
-/** The fast model a voice note prefers: an answer in under half a second is what makes a spoken command feel heard (Casey chose it, 2026-11-28). */
-export const VOICE_FAST_MODEL = 'cerebras:qwen-3.8-27b';
-
-/** The model that answers: `VOICE_TEXT_MODEL` if it can answer here, else the fast one, else the chat's own, else any provider with a key. */
-export function fastTextModel(env: ChatModelEnv & Pick<VoiceEnv, 'VOICE_TEXT_MODEL'>) {
-	const chat = chatModels(env);
-	const keyed = (provider: string) => !!env[CHAT_PROVIDERS.find((one) => one.id === provider)?.secret ?? 'INFERENCE_COOP_API_KEY'];
-	const refs = [chat.resolve(env.VOICE_TEXT_MODEL), chat.resolve(VOICE_FAST_MODEL), chat.model, chat.resolve(chat.options[0]?.key)];
-	const ref = refs.find((one) => one && keyed(one.provider));
-	const model = ref && chat.models.getModel(ref.provider, ref.id);
-	return model ? { models: chat.models, model } : undefined;
-}
+/** The model that answers here (`./text-model`). */
+export const fastTextModel = textModel;
 
 export const canRefine = (env: VoiceEnv) => !!fastTextModel(env);
 
@@ -99,29 +89,15 @@ export async function refineSpeech(env: VoiceEnv, request: VoiceRefineRequest, s
 	const brief = shortIds(request);
 	const { system, user } = refinePrompt(brief.request);
 	const began = Date.now();
-	const ask = async () => {
-		const reply = await found.models.completeSimple(
-			found.model,
-			{ systemPrompt: system, messages: [{ role: 'user', content: user, timestamp: Date.now() }] },
-			// The passage comes back whole, so the answer is about as long as the passage; `low` keeps a thinking model brief.
-			{ maxTokens: 2000, reasoning: 'low', signal: signal ?? AbortSignal.timeout(20_000) }
-		);
-		if (reply.stopReason === 'error' || reply.stopReason === 'aborted') throw new Error(reply.errorMessage || 'The model stopped with an error');
-		return reply;
-	};
-	const said = (one: Awaited<ReturnType<typeof ask>>) => one.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+	// The passage comes back whole, so the answer is about as long as the passage.
+	const ask = () => found.complete(system, user, { maxTokens: 2000, signal: signal ?? AbortSignal.timeout(20_000) });
 	let reply = await ask();
 	// An answer that can't be read (cut off at its limit, or not JSON) is asked for once more: a fast model's slip is rarely repeated.
-	const retried = !readable(said(reply));
+	const retried = !readable(reply.text);
 	if (retried) reply = await ask();
-	const text = said(reply);
-	const used = reply.usage as { input?: number; output?: number; cacheRead?: number; cost?: { total?: number } } | undefined;
-	const input = (used?.input ?? 0) + (used?.cacheRead ?? 0), output = used?.output ?? 0;
-	// pi-ai prices an answer from the provider's rates; where it has none, the model's own listed rates do.
-	const rates = found.model.cost as { input?: number; output?: number } | undefined;
-	const usd = used?.cost?.total ?? (input * (rates?.input ?? 0) + output * (rates?.output ?? 0)) / 1_000_000;
+	const { text, input, output, usd } = reply;
 	const answer = brief.back(parseRefine(text, brief.request));
 	// One line per answer (`voice_refine`): what was heard, what came back, how long it took.
-	console.log(JSON.stringify({ event: 'voice_refine', ...withoutWords(refineLog(request, text, answer, { ms: Date.now() - began, model: `${found.model.provider}:${found.model.id}`, input, output })), ...(retried ? { retried: true } : {}) }));
-	return { ...answer, usage: { provider: found.model.provider, model: found.model.id, input, output, usd, speech: env.VOICE_MODEL || VOICE_MODEL } };
+	console.log(JSON.stringify({ event: 'voice_refine', ...withoutWords(refineLog(request, text, answer, { ms: Date.now() - began, model: `${found.provider}:${found.model}`, input, output })), ...(retried ? { retried: true } : {}) }));
+	return { ...answer, usage: { provider: found.provider, model: found.model, input, output, usd, speech: env.VOICE_MODEL || VOICE_MODEL } };
 }
