@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { watchKeyboardGhost } from '$lib/keyboard-ghost';
+	import { blockOrigin } from '$lib/block-origin';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
 	import { BlockPicker, MindMapHelp, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
@@ -744,6 +745,8 @@
 	}
 
 	/** A whole-page screenshot can be taken of the block selected on its own, by someone signed in: it runs a browser and keeps a file. */
+	// Where the one selected block came from, for Open on Are.na and the like.
+	const origin = $derived(view.selection.length === 1 ? blockOrigin(view.selected) : null);
 	const canShoot = $derived(editable && !!session?.user && canRender(view.selected));
 	let shooting = $state(false);
 	// Which addresses are PDFs: one named `.pdf` is known at once, the rest are asked of the site once each.
@@ -888,6 +891,7 @@
 					arrange: selectionArrange,
 					screenshot: canShoot ? (shooting ? 'busy' : 'ready') : undefined,
 					pdf: isPdf(view.selected),
+					origin: origin ?? undefined,
 					media: true,
 					voice: !limited ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
@@ -900,6 +904,7 @@
 				onmindmap={(on) => api?.setMindMap(on)}
 				onmindmapkeys={() => (mindKeys = !mindKeys)}
 				onadd={add}
+				onorigin={() => { if (origin) window.open(origin.url, '_blank', 'noopener,noreferrer'); }}
 				ondetails={(shown) => api?.setDetails(shown)}
 				oncrop={(on) => api?.setCrop(on)}
 				onresetcrop={() => api?.resetCrop()}

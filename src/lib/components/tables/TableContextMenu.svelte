@@ -16,6 +16,8 @@
 		onmindmapkeys?: () => void;
 		onadd?: () => void;
 		ondetails?: (shown: boolean) => void;
+		/** Opens the selected block where it came from. */
+		onorigin?: () => void;
 		oncrop?: (on: boolean) => void;
 		onarea?: (layout: AreaLayout) => void;
 		online?: (change: LineChange) => void;
@@ -33,7 +35,7 @@
 		onhistory?: () => void;
 	}
 
-	let { state: table, ontool, onmedia, onlayout, onautolayout, onmindmap, onmindmapkeys, onadd, ondetails, oncrop, onresetcrop, onarea, online, onselection, onscreenshot, onundo, onredo, onfit, onvoice, onvoicechoice, onpublish, onhistory }: Props = $props();
+	let { state: table, ontool, onmedia, onlayout, onautolayout, onmindmap, onmindmapkeys, onadd, onorigin, ondetails, oncrop, onresetcrop, onarea, online, onselection, onscreenshot, onundo, onredo, onfit, onvoice, onvoicechoice, onpublish, onhistory }: Props = $props();
 
 	let menu = $state<ContextMenu>();
 	let picker = $state<HTMLInputElement>();
@@ -69,6 +71,7 @@
 			else if (table.voice) onvoicechoice?.(arg as 'correct' | 'arrange' | 'commands', !table.voice[arg as 'correct' | 'arrange' | 'commands']);
 		} else if (kind === 'publish') onpublish?.(!table.published);
 		else if (kind === 'history') onhistory?.();
+		else if (kind === 'origin') onorigin?.();
 		else if (kind === 'details') ondetails?.(table.details !== 'shown');
 		else if (kind === 'crop') oncrop?.(table.crop !== 'on');
 		else if (kind === 'crop-reset') onresetcrop?.();
