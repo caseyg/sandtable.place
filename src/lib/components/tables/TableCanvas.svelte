@@ -293,8 +293,8 @@
 
 	/* Something not in any of the viewer's places yet, while they ask to see what isn't. */
 	.table-canvas :global(.site-block--unplaced) {
-		outline: 2px dashed var(--accent);
-		outline-offset: 4px;
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 5px;
 		border-radius: 4px;
 	}
 
