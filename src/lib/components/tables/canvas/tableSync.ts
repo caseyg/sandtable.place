@@ -37,7 +37,7 @@ export function tableSync(editor: Editor, options: TableSyncOptions): () => void
 	const client = new TLSyncClient({
 		store: editor.store,
 		socket,
-		// Where people are pointing is already shown by the page's live cursors.
+		// Who is here, where they point and what they see come from the page's room (`./follow`), not sync.
 		presence: atom('table sync presence', null),
 		onLoad: () => {},
 		onAfterConnect: () => { if (!stopped) options.onstatus?.('live'); },

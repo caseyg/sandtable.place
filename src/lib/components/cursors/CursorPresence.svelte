@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { useShortcut } from '@ui-sdk/svelte/shortcuts';
 	import PartySocket from 'partysocket';
@@ -36,6 +36,8 @@
 	let scrollY = $state(0);
 	/** Where your mouse is, in viewport pixels; unset on a touch screen or outside the window. */
 	let pointer = $state<{ x: number; y: number } | null>(null);
+	/** On a table: the pointer is in the window but off the canvas, so the others see no cursor. */
+	let offCanvas = $state(false);
 	let chatting = $state(false);
 	let draft = $state('');
 	/** What you last said, kept up by your pointer until it lapses. */
@@ -130,7 +132,18 @@
 		}
 		if (!pointer || !width) return;
 		lastMove = Date.now();
-		send({ type: 'move', x: pointer.x / width, y: pointer.y + window.scrollY });
+		// On a table the pointer is placed on the canvas itself, in its own space, so it lands on
+		// the same spot of the table however each person has the view; off the canvas it isn't shown.
+		const toTable = here.toTable;
+		if (!toTable) {
+			offCanvas = false;
+			send({ type: 'move', x: pointer.x / width, y: pointer.y + window.scrollY });
+			return;
+		}
+		const point = toTable(pointer.x, pointer.y);
+		if (point) send({ type: 'point', x: point.x, y: point.y });
+		else if (!offCanvas) send({ type: 'leave' });
+		offCanvas = !point;
 	}
 
 	/** Sends what this page sees of its table, at most every `VIEW_INTERVAL_MS`, always ending on the latest. */
@@ -149,6 +162,8 @@
 
 	$effect(() => {
 		if (here.view && connected) sendView();
+		// Panning or zooming moves the table under a still pointer.
+		if (here.view && connected && pointer && here.toTable) untrack(() => sendMove());
 	});
 
 	function onpointermove(event: PointerEvent) {
@@ -162,6 +177,7 @@
 	function leave() {
 		if (!pointer || chatting) return;
 		pointer = null;
+		offCanvas = false;
 		clearTimeout(pendingMove);
 		send({ type: 'leave' });
 	}
@@ -176,7 +192,7 @@
 	}
 
 	function startChat() {
-		if (!connected || !pointer) return;
+		if (!connected || !pointer || offCanvas) return;
 		clearTimeout(lapse);
 		chatting = true;
 		draft = said;
@@ -229,12 +245,12 @@
 		}
 	}
 
-	useShortcut(() => (connected && pointer && !chatting ? CHAT_KEY : null), startChat, { description: 'Chat by your cursor' });
+	useShortcut(() => (connected && pointer && !offCanvas && !chatting ? CHAT_KEY : null), startChat, { description: 'Chat by your cursor' });
 
 	usePageCommands(() => {
 		if (!mounted || !cursorsAllowed(page.url.pathname)) return [];
 		const items = [];
-		if (connected && pointer) items.push({ value: 'cursors:chat', label: 'Chat by your cursor', icon: '💬', keywords: ['cursor', 'chat', 'say', 'message', 'live'] });
+		if (connected && pointer && !offCanvas) items.push({ value: 'cursors:chat', label: 'Chat by your cursor', icon: '💬', keywords: ['cursor', 'chat', 'say', 'message', 'live'] });
 		items.push(
 			hidden
 				? { value: 'cursors:show', label: 'Show live cursors', icon: '👀', keywords: ['cursor', 'live', 'visitors', 'presence', 'multiplayer'] }
@@ -260,5 +276,5 @@
 
 {#if active && connected}
 	<CursorLayer {cursors} {width} {scrollY} self={pointer ? { ...pointer, color, message: said } : undefined} selfField={chatting ? chatField : undefined} />
-	{#if others > 0}<PresenceButton {others} {people} onfollow={(id) => here.follow?.(id)} canChat={!!pointer} onclick={startChat} corner={onTable ? 'top-right' : 'bottom-right'} />{/if}
+	{#if others > 0}<PresenceButton {others} {people} onfollow={(id) => here.follow?.(id)} canChat={!!pointer && !offCanvas} onclick={startChat} corner={onTable ? 'top-right' : 'bottom-right'} />{/if}
 {/if}

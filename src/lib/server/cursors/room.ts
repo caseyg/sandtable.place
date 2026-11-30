@@ -74,8 +74,9 @@ export class CursorRoom extends Server {
 		if (!message || !current) return;
 
 		let next: Cursor;
-		if (message.type === 'move') next = { ...current, position: { x: message.x, y: message.y } };
-		else if (message.type === 'leave') next = { ...current, position: undefined };
+		if (message.type === 'move') next = { ...current, position: { x: message.x, y: message.y }, point: undefined };
+		else if (message.type === 'point') next = { ...current, point: { x: message.x, y: message.y }, position: undefined };
+		else if (message.type === 'leave') next = { ...current, position: undefined, point: undefined };
 		else if (message.type === 'view') next = { ...current, view: message.view };
 		else next = { ...current, message: message.message || undefined };
 

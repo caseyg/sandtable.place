@@ -8,6 +8,12 @@ describe('cursor messages', () => {
 		expect(parseClientMessage(JSON.stringify({ type: 'move', x: 4, y: -10 }))).toEqual({ type: 'move', x: 1, y: 0 });
 	});
 
+	test('reads points on a table in page space, negative ones too, within reach', () => {
+		expect(parseClientMessage(JSON.stringify({ type: 'point', x: -120.5, y: 840 }))).toEqual({ type: 'point', x: -120.5, y: 840 });
+		expect(parseClientMessage(JSON.stringify({ type: 'point', x: 1e12, y: -1e12 }))).toEqual({ type: 'point', x: 10_000_000, y: -10_000_000 });
+		expect(parseClientMessage(JSON.stringify({ type: 'point', x: 'a', y: 1 }))).toBeNull();
+	});
+
 	test('drops anything malformed', () => {
 		for (const raw of ['nope', '{}', '[]', 'null', JSON.stringify({ type: 'move', x: 'a', y: 1 }), JSON.stringify({ type: 'chat', message: 3 }), 'x'.repeat(600), 42]) {
 			expect(parseClientMessage(raw)).toBeNull();
