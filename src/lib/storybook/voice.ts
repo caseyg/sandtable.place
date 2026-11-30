@@ -28,6 +28,27 @@ export const MINDMAP = [
 	'and print name tags'
 ];
 
+/**
+ * Steering a mind map aloud: a topic and two points under it, "right" onto the first point and one
+ * under that, "go deeper" for a chain, then "left" back out and "new topic".
+ */
+export const STEER = [
+	'planning the workshop',
+	'the venue',
+	'the speakers',
+	'right',
+	'it needs a projector',
+	'go deeper',
+	'borrow one from the library',
+	'ask robin about it',
+	'left',
+	'left',
+	'stay here',
+	'the budget',
+	'new topic',
+	'next newsletter'
+];
+
 /** A ramble with "Lay out and connect" on: each passage becomes short branches hung from their topic, not sentences in a row. */
 export const RAMBLE_MAP = [
 	'i have a bunch of things i\'m working on but i\'m mostly procrastinating',

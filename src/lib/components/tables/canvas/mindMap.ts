@@ -63,6 +63,29 @@ export function setOutTreeOf(editor: Editor, id: TLShapeId, layOut: MindMapDeps[
 	return true;
 }
 
+/** Where an arrow key would go from a node (`mindStep`), as a voice note's "up", "left"… do. */
+export function mindNeighbour(editor: Editor, id: string, direction: MindDirection): string | undefined {
+	const shape = editor.getShape(long(id));
+	return isNode(shape) ? mindStep(read(editor, shape.parentId), short(shape.id), direction) : undefined;
+}
+
+/**
+ * Where a new node hung from this one would first stand, on the page: right of it when nothing
+ * hangs from it yet, otherwise under the last of what does. A voice note writes its words there
+ * while they arrive, and shows the place before they do.
+ */
+export function childSlot(editor: Editor, id: string, size: { w: number; h: number }): { x: number; y: number } | undefined {
+	const shape = editor.getShape(long(id));
+	const bounds = isNode(shape) ? editor.getShapePageBounds(shape) : undefined;
+	if (!shape || !bounds) return undefined;
+	const children = read(editor, shape.parentId).children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []);
+	// Children set out to the left of their parent (a mind map's other side) keep the new one on that side too.
+	const left = children.length > 0 && children.every((child) => child.maxX <= bounds.minX);
+	if (!children.length) return { x: bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 };
+	const x = left ? Math.max(...children.map((child) => child.maxX)) - size.w : Math.min(...children.map((child) => child.minX));
+	return { x, y: Math.max(...children.map((child) => child.maxY)) + GRID };
+}
+
 /** An arrow's end tied to another block instead. */
 function retie(editor: Editor, arrowId: string, terminal: 'start' | 'end', to: string) {
 	const arrow = editor.getShape(long(arrowId));

@@ -52,6 +52,7 @@ import { clipSource, installClipSelection, type ClipChoice } from './clipSelecti
 import { SiteBlockShapeUtil, TableImageShapeUtil, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
 import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
 import { installMindMap, setOutTreeOf } from './mindMap';
+import { VoiceSteerOverlayUtil } from './voiceSteer';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
 import { homeArrows, installArrowHomes } from './arrowHomes';
 import { tableChanged } from './tableChanges';
@@ -257,7 +258,7 @@ export interface TableEditorProps {
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
-const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil];
+const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil];
 /** The dot grid's spacing; blocks snap to it, and are set out a grid step apart. */
 export { GRID };
 const GAP = GRID;

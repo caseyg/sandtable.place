@@ -4,7 +4,7 @@
 
 <script lang="ts">
 	import { layoutLabel, layoutScopes, moreToolFor, TABLE_LAYOUTS, toolbarTools, toolChoice, type LayoutScope, type ToolId } from '$lib/table-menus';
-	import type { VoiceShape } from '$lib/voice-notes';
+	import type { VoiceGrow, VoiceShape } from '$lib/voice-notes';
 	import ActionMenu from '../ui/ActionMenu.svelte';
 	import Button from '../ui/Button.svelte';
 	import FloatingBar from '../ui/FloatingBar.svelte';
@@ -55,11 +55,12 @@
 		onvoicemeter?: (on: boolean) => void;
 		/** What new notes are written as, changed from the voice menu. */
 		onvoiceshape?: (shape: VoiceShape) => void;
+		onvoicegrow?: (grow: VoiceGrow) => void;
 		/** The known words, changed from the voice menu. */
 		onvoicewords?: (words: string[]) => void;
 	}
 
-	let { tool = 'select', geo, compact = false, fill = false, ontool, onmedia, selection = [], onlayout, autoLayout, onautolayout, mindMap = false, onmindmap, menuSide = 'top', voice, onvoice, onvoicecorrect, onvoicearrange, onvoicecommands, onvoicemeter, onvoiceshape, onvoicewords }: Props = $props();
+	let { tool = 'select', geo, compact = false, fill = false, ontool, onmedia, selection = [], onlayout, autoLayout, onautolayout, mindMap = false, onmindmap, menuSide = 'top', voice, onvoice, onvoicecorrect, onvoicearrange, onvoicecommands, onvoicemeter, onvoiceshape, onvoicegrow, onvoicewords }: Props = $props();
 
 	let picker = $state<HTMLInputElement>();
 	const tools = $derived(toolbarTools(compact, !!onmedia));
@@ -114,7 +115,7 @@
 	{/if}
 	{#if voice && onvoice}
 		<span class="floating-bar-divider" aria-hidden="true"></span>
-		<VoiceControl {voice} ontoggle={onvoice} oncorrect={onvoicecorrect} onarrange={onvoicearrange} oncommands={onvoicecommands} onmeter={onvoicemeter} onshape={onvoiceshape} onwords={onvoicewords} />
+		<VoiceControl {voice} ontoggle={onvoice} oncorrect={onvoicecorrect} onarrange={onvoicearrange} oncommands={onvoicecommands} onmeter={onvoicemeter} onshape={onvoiceshape} ongrow={onvoicegrow} onwords={onvoicewords} />
 	{/if}
 	{#if onlayout}
 		<span class="floating-bar-divider" aria-hidden="true"></span>

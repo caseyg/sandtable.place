@@ -16,7 +16,9 @@ import { BLOCK_SHAPE } from '$lib/tables';
 import { bring, cameraOf, worked } from './camera';
 import type { TableOp } from '$lib/table-agent';
 import { autoLayoutOf, layoutOp } from '$lib/table-menus';
-import { mindMapOf } from '$lib/table-mindmap';
+import { mindMapOf, type MindDirection } from '$lib/table-mindmap';
+import { childSlot, mindNeighbour } from './mindMap';
+import { SLOT, steerState, type SteerState } from './voiceSteer';
 import { GRID, freeSpot, onGrid, upToGrid, type Box } from '$lib/table-layout';
 import { markdownTree } from '$lib/markdown-tree';
 import { VOICE_BLOCK_WIDTH, mergeRich, resolveRefs, trimRich, type RichDoc, type VoiceItem, type VoiceOp } from '$lib/voice-notes';
@@ -25,7 +27,8 @@ import { VOICE_BLOCK_WIDTH, mergeRich, resolveRefs, trimRich, type RichDoc, type
 export interface VoiceCanvas {
 	/** A block's words as they are heard: made on the first call (below `after`, or in the nearest open place), rewritten after. */
 	/** `by`: who said it, when it wasn't the owner (a guest on a call); kept on the block. */
-	write(id: string | undefined, text: string, after?: string, by?: string): string;
+	/** `under`: a node it will hang from in a mind map; it is written in the place a new child of that node takes (`childSlot`), not below `after`. */
+	write(id: string | undefined, text: string, after?: string, by?: string, under?: string): string;
 	/** A correction, kept only if the block still reads as it was heard: an edit made meanwhile wins. */
 	rewrite(id: string, text: string, heard: string): boolean;
 	remove(id: string): void;
@@ -58,6 +61,12 @@ export interface VoiceCanvas {
 	show(ids: string[], zoom: boolean): void;
 	/** What is on the table and what is selected, for a spoken command to act on. */
 	read(): Promise<{ items: VoiceItem[]; selected: string[] }>;
+	/** Where "up", "down", "left" or "right" go from a node of a mind map, as the arrow keys do. */
+	step(id: string, direction: MindDirection): string | undefined;
+	/** Whether the table is in mind map mode, where a voice note always builds a tree. */
+	mindMap(): boolean;
+	/** Shows where the next words will land while listening (`./voiceSteer`), or stops showing it. */
+	steer(state: SteerState | undefined): void;
 	/** Carries out a spoken command, an operation at a time as the chat's are; resolves with those that were done. */
 	run(ops: VoiceOp[]): Promise<(VoiceOp & { made?: string })[]>;
 	/** Tells of each edit made by hand to something's words, once the editing ends: what it read before and after. Returns how to stop. */
@@ -269,7 +278,7 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 			}
 			return taken;
 		},
-		write(id, words, after, by) {
+		write(id, words, after, by, under) {
 			const current = id ? text(id) : undefined;
 			if (current) {
 				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', props: { richText: toRichText(words) } });
@@ -283,7 +292,9 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				const above = after ? editor.getShapePageBounds(long(after)) : undefined;
 				// Under the block before it, in the nearest place nothing else stands; the first goes where there is room in view.
 				const room = { w: size.w, h: Math.max(size.h, GRID * 4) };
-				const spot = above ? freeSpot(boxes(editor, [made]), room, { x: onGrid(above.x), y: upToGrid(above.maxY + GAP) }) : deps.openSpot(editor, room);
+				// In a mind map, where the node it will hang from shows the next note going.
+				const slot = under ? childSlot(editor, under, { w: size.w, h: SLOT.h }) : undefined;
+				const spot = slot ? freeSpot(boxes(editor, [made]), room, { x: onGrid(slot.x), y: onGrid(slot.y) }) : above ? freeSpot(boxes(editor, [made]), room, { x: onGrid(above.x), y: upToGrid(above.maxY + GAP) }) : deps.openSpot(editor, room);
 				editor.updateShape({ id: made, type: 'text', x: spot.x, y: spot.y });
 			});
 			reveal(editor, made);
@@ -340,7 +351,9 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		show(ids, zoom) {
 			const found = ids.map(long).filter((id) => editor.getShape(id));
 			// Words being typed by hand are not interrupted by a selection.
-			if (!found.length || editor.getEditingShapeId()) return;
+			if (editor.getEditingShapeId()) return;
+			// Nothing to show: the selection is let go ("new topic").
+			if (!found.length) return void (ids.length ? undefined : editor.selectNone());
 			editor.select(...found);
 			if (zoom) editor.zoomToSelection({ animation: { duration: 320 } });
 			else revealAll(editor, found);
@@ -348,6 +361,15 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		async read() {
 			const table = (await deps.perform({ op: 'read' })) as { items?: (VoiceItem & { title?: string })[]; selected?: string[] } | undefined;
 			return { items: (table?.items ?? []).filter((item) => !['draw', 'line', 'highlight'].includes(item.type)).map(({ id, type, title, text, x, y, w, h, from, to, parent }) => ({ id, type, ...(title || text ? { text: title || text } : {}), x, y, w, h, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(parent ? { parent } : {}) })), selected: table?.selected ?? [] };
+		},
+		step(id, direction) {
+			return mindNeighbour(editor, id, direction);
+		},
+		mindMap() {
+			return mindMapOf(editor.getDocumentSettings().meta);
+		},
+		steer(state) {
+			steerState(editor).set(state);
 		},
 		async run(ops) {
 			const done: (VoiceOp & { made?: string })[] = [];
