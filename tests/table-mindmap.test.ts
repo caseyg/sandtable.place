@@ -146,8 +146,9 @@ describe('the list of keys', () => {
 		const mac = mindMapKeys(true), other = mindMapKeys(false);
 		expect(mac.length).toBe(other.length);
 		expect(new Set(mac.map((key) => key.label)).size).toBe(mac.length);
-		expect(mac.find((key) => key.label === 'Add a sibling')?.keys).toEqual(['⌘', 'Enter']);
-		expect(other.find((key) => key.label === 'Add a sibling')?.keys).toEqual(['Ctrl', 'Enter']);
+		expect(mac.find((key) => key.label.startsWith('Add a sibling'))?.keys).toEqual(['Enter']);
+		expect(mac.find((key) => key.label.startsWith('Edit the node'))?.keys).toEqual(['⌘', 'Enter']);
+		expect(other.find((key) => key.label.startsWith('Edit the node'))?.keys).toEqual(['Ctrl', 'Enter']);
 		for (const label of ['Add a child', 'Add a parent (over all the siblings selected)', 'Undo', 'Redo', 'Show or hide these']) expect(mac.some((key) => key.label === label)).toBe(true);
 	});
 });

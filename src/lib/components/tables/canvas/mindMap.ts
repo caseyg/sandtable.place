@@ -279,8 +279,9 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 			} else if (event.altKey) { if (node) move(node, direction); }
 			else step(direction, event.shiftKey);
 		} else if (event.key === 'Enter' && !event.altKey && !event.shiftKey) {
-			if (command) { if (node) { take(event); addSibling(node); } }
-			else if (!editor.getSelectedShapeIds().length) { take(event); change(() => make(undefined)); }
+			// As in MindNode: Enter adds a sibling, ⌘Enter edits the node. With nothing selected, Enter starts one.
+			if (!editor.getSelectedShapeIds().length) { if (!command) { take(event); change(() => make(undefined)); } }
+			else if (!command) { if (node) { take(event); addSibling(node); } }
 			else if (node && 'richText' in node.props) { take(event); lead = node.id; editor.select(node.id); startEditingShapeWithRichText(editor, node.id); }
 		} else if (event.key === 'Tab' && !command && !event.altKey) {
 			// With nothing selected Tab is the browser's, so the keyboard can still leave the canvas.
