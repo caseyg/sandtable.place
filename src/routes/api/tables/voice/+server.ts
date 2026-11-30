@@ -1,6 +1,5 @@
 import type { RequestHandler } from './$types';
-import { ProtocolError } from '$lib/server/publishing/auth';
-import { editorSession, validateEditorSubmission } from '$lib/server/publishing/syndication-editor';
+import { userRequest } from '$lib/server/accounts/session';
 import { PRIVATE } from '$lib/server/tables-api';
 import { refineSpeech } from '$lib/server/voice';
 import { cleanRefine } from '$lib/voice-notes';
@@ -12,22 +11,13 @@ const refuse = (error: string, status: number) => Response.json({ error }, { sta
 /**
  * A finished voice note block, for a model to correct and place:
  * `{ text, correct, connect, before?, items? }` answers `{ text, follows? }`.
- * Only the signed-in owner may ask, previews included, since every call is paid for; a local run
- * is open so the table demo can be tried with a key in `.dev.vars`. (The microphone itself goes
+ * Only someone signed in may ask, since every call is paid for. (The microphone itself goes
  * to `/api/tables/voice/listen`, a WebSocket the Worker answers before SvelteKit: `worker.mjs`.)
  */
-export const POST: RequestHandler = async ({ request, platform, url }) => {
+export const POST: RequestHandler = async ({ request, platform }) => {
 	const env = platform?.env;
-	const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-	if (!local) {
-		const session = await editorSession(request, env ?? {}).catch(() => null);
-		try {
-			await validateEditorSubmission(request, session, request.headers.get('x-csrf-token'));
-		} catch (cause) {
-			if (cause instanceof ProtocolError) return refuse(cause.status === 401 ? 'Only the owner can do that.' : cause.message, cause.status);
-			throw cause;
-		}
-	}
+	const viewer = await userRequest(request, env, { write: true });
+	if (viewer instanceof Response) return viewer;
 	const asked = cleanRefine(await request.json().catch(() => null));
 	if (!asked) return refuse('Send the words of a block, and what to do with them.', 400);
 	try {

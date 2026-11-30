@@ -1,53 +1,116 @@
-import { byUpdated, isPublished, toSummary, validId, type Table, type TableSummary } from '../tables';
+import { byUpdated, isPublished, toSummary, validId, type Block, type Table, type TableSummary } from '../tables';
 import { isUntitled } from '../table-names';
 import { keepVersion, versionDue, type HistorySegment, type HistoryStore, type HistoryVersion, historySegmentKey, listVersions } from '../table-history';
 import { searchTableTexts, tableTexts, type TableSearchResult, type TableText } from '../table-search';
 
 /*
- * Tables live in the publishing-state bucket beside the graph curation: one object per table, and
- * an index of their summaries so the browse page reads a single object.
+ * Each table's summary is a row in D1 (`tables`, with its owner), so the browse page and a person's
+ * own list are one query. The canvas itself is one object in the STATE bucket, `tables/<id>.json`,
+ * and its history sits beside it under `tables/history/<id>/`.
  */
-const INDEX = 'tables/index.json';
-const SEARCH = 'tables/search.json';
-const tableKey = (id: string) => `tables/${id}.json`;
-const JSON_TYPE = { httpMetadata: { contentType: 'application/json' } };
+export interface TablesStore { db: D1Database; bucket: R2Bucket }
 
-/** Published tables, for visitors. */
-export async function listPublishedTables(bucket: R2Bucket | undefined): Promise<TableSummary[]> {
-	return (await listTables(bucket)).filter(isPublished);
+/** Both bindings, or null where tables can't be kept (a plain `vite dev`). */
+export function tablesStore(env: { DB?: D1Database; STATE?: R2Bucket } | undefined): TablesStore | null {
+	return env?.DB && env.STATE ? { db: env.DB, bucket: env.STATE } : null;
 }
 
-/** Every table, drafts included: the owner's view, and what writes keep the index of. */
-export async function listTables(bucket: R2Bucket | undefined): Promise<TableSummary[]> {
-	if (!bucket) return [];
+const tableKey = (id: string) => `tables/${id}.json`;
+const searchKey = (owner: string) => `tables/search/${owner}.json`;
+const JSON_TYPE = { httpMetadata: { contentType: 'application/json' } };
+
+interface Row { id: string; owner: string; name: string; published: number; created: string; updated: string; count: number; preview: string; owner_name?: string; owner_handle?: string | null }
+
+const toRow = (row: Row): TableSummary => ({
+	id: row.id,
+	owner: row.owner,
+	name: row.name,
+	published: !!row.published,
+	created: row.created,
+	updated: row.updated,
+	count: row.count,
+	preview: safePreview(row.preview),
+	...(row.owner_name !== undefined ? { ownerName: row.owner_name, ownerHandle: row.owner_handle ?? null } : {})
+});
+
+function safePreview(value: string): Block[] {
 	try {
-		const object = await bucket.get(INDEX);
-		const list = object ? ((await object.json()) as unknown) : [];
-		return Array.isArray(list) ? (list as TableSummary[]).filter((entry) => validId(entry?.id)).sort(byUpdated) : [];
-	} catch (e) {
-		console.error('Tables index read error:', e);
+		const list = JSON.parse(value) as unknown;
+		return Array.isArray(list) ? (list as Block[]) : [];
+	} catch {
 		return [];
 	}
 }
 
-export async function readTable(bucket: R2Bucket | undefined, id: string): Promise<Table | null> {
-	if (!bucket || !validId(id)) return null;
+const WITH_OWNER = 'SELECT tables.*, users.name AS owner_name, users.handle AS owner_handle FROM tables JOIN users ON users.id = tables.owner';
+
+/** Everyone's published tables, newest change first: the browse page. */
+export async function listPublishedTables(store: TablesStore | null, limit = 200): Promise<TableSummary[]> {
+	if (!store) return [];
+	const { results } = await store.db.prepare(`${WITH_OWNER} WHERE tables.published = 1 ORDER BY tables.updated DESC LIMIT ?`).bind(limit).all<Row>();
+	return results.map(toRow);
+}
+
+/** One person's tables, drafts included when they are the one asking. */
+export async function listTables(store: TablesStore | null, owner: string, options: { drafts?: boolean } = {}): Promise<TableSummary[]> {
+	if (!store) return [];
+	const { results } = await store.db
+		.prepare(`${WITH_OWNER} WHERE tables.owner = ?${options.drafts ? '' : ' AND tables.published = 1'} ORDER BY tables.updated DESC`)
+		.bind(owner)
+		.all<Row>();
+	return results.map(toRow);
+}
+
+export async function countTables(store: TablesStore, owner: string): Promise<number> {
+	return (await store.db.prepare('SELECT COUNT(*) AS n FROM tables WHERE owner = ?').bind(owner).first<{ n: number }>())?.n ?? 0;
+}
+
+/** A table's summary alone, without reading its canvas. */
+export async function tableSummary(store: TablesStore | null, id: string): Promise<TableSummary | null> {
+	if (!store || !validId(id)) return null;
+	const row = await store.db.prepare(`${WITH_OWNER} WHERE tables.id = ?`).bind(id).first<Row>();
+	return row ? toRow(row) : null;
+}
+
+export async function readTable(store: TablesStore | null, id: string): Promise<Table | null> {
+	const summary = await tableSummary(store, id);
+	if (!store || !summary) return null;
 	try {
-		const object = await bucket.get(tableKey(id));
-		return object ? ((await object.json()) as Table) : null;
+		const object = await store.bucket.get(tableKey(id));
+		const kept = object ? ((await object.json()) as Partial<Table>) : {};
+		return { ...summary, document: kept.document ?? null, ...(kept.versioned ? { versioned: kept.versioned } : {}) };
 	} catch (e) {
 		console.error('Table read error:', e);
 		return null;
 	}
 }
 
-/** Writes the table, then its line in the index. */
-export async function writeTable(bucket: R2Bucket, table: Table): Promise<TableSummary[]> {
-	await bucket.put(tableKey(table.id), JSON.stringify(table), JSON_TYPE);
-	const list = (await listTables(bucket)).filter((entry) => entry.id !== table.id);
-	const next = [toSummary(table), ...list].sort(byUpdated);
-	await bucket.put(INDEX, JSON.stringify(next), JSON_TYPE);
-	return next;
+/** Writes the canvas, then the summary row. The owner never changes once a table is made. */
+export async function writeTable(store: TablesStore, table: Table): Promise<TableSummary> {
+	if (!table.owner) throw new Error('A table needs an owner.');
+	await store.bucket.put(tableKey(table.id), JSON.stringify({ id: table.id, document: table.document, versioned: table.versioned }), JSON_TYPE);
+	const summary = toSummary(table);
+	await store.db
+		.prepare(
+			`INSERT INTO tables (id, owner, name, published, created, updated, count, preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(id) DO UPDATE SET name = excluded.name, published = excluded.published, updated = excluded.updated, count = excluded.count, preview = excluded.preview`
+		)
+		.bind(summary.id, summary.owner, summary.name, isPublished(summary) ? 1 : 0, summary.created, summary.updated, summary.count, JSON.stringify(summary.preview ?? []))
+		.run();
+	return summary;
+}
+
+/** Takes a table away for good: its canvas, its history and its row. */
+export async function deleteTable(store: TablesStore, id: string): Promise<void> {
+	const keys: string[] = [tableKey(id)];
+	let cursor: string | undefined;
+	do {
+		const listed = await store.bucket.list({ prefix: `tables/history/${id}/`, cursor });
+		keys.push(...listed.objects.map((object) => object.key));
+		cursor = listed.truncated ? listed.cursor : undefined;
+	} while (cursor);
+	for (let i = 0; i < keys.length; i += 1000) await store.bucket.delete(keys.slice(i, i + 1000));
+	await store.db.prepare('DELETE FROM tables WHERE id = ?').bind(id).run();
 }
 
 /** A table's history, kept in the bucket beside it (`tables/history/<id>/`). */
@@ -65,72 +128,62 @@ export function historyStore(bucket: R2Bucket): HistoryStore {
  * `keep` keeps one whatever the time, for a change that replaces the whole canvas (bringing an old
  * version back). History never stands in the way of a save.
  */
-export async function writeTableDocument(bucket: R2Bucket, table: Table, prior: Table | null, options: { keep?: boolean; now?: Date } = {}): Promise<TableSummary[]> {
+export async function writeTableDocument(store: TablesStore, table: Table, prior: Table | null, options: { keep?: boolean; now?: Date } = {}): Promise<TableSummary> {
 	const next: Table = { ...table, versioned: prior?.versioned };
 	const now = options.now ?? new Date();
 	if (prior?.document && (options.keep || versionDue(prior.versioned, now))) {
 		try {
-			await keepVersion(historyStore(bucket), prior.id, prior.document, prior.updated);
+			await keepVersion(historyStore(store.bucket), prior.id, prior.document, prior.updated);
 			next.versioned = now.toISOString();
 		} catch (e) {
 			console.error('Table history write error:', e);
 		}
 	}
 	if (!next.versioned) delete next.versioned;
-	return writeTable(bucket, next);
+	return writeTable(store, next);
 }
 
 /** The versions kept of a table, oldest first. */
-export async function tableVersions(bucket: R2Bucket | undefined, id: string): Promise<HistoryVersion[]> {
-	if (!bucket || !validId(id)) return [];
-	return listVersions(historyStore(bucket), id).catch((e) => (console.error('Table history read error:', e), []));
+export async function tableVersions(store: TablesStore | null, id: string): Promise<HistoryVersion[]> {
+	if (!store || !validId(id)) return [];
+	return listVersions(historyStore(store.bucket), id).catch((e) => (console.error('Table history read error:', e), []));
 }
 
 /** One segment of a table's history; null when there is none. */
-export async function tableHistorySegment(bucket: R2Bucket | undefined, id: string, seg: number): Promise<HistorySegment | null> {
-	if (!bucket || !validId(id) || !Number.isInteger(seg) || seg < 0) return null;
-	return (await historyStore(bucket).get(historySegmentKey(id, seg))) as HistorySegment | null;
+export async function tableHistorySegment(store: TablesStore | null, id: string, seg: number): Promise<HistorySegment | null> {
+	if (!store || !validId(id) || !Number.isInteger(seg) || seg < 0) return null;
+	return (await historyStore(store.bucket).get(historySegmentKey(id, seg))) as HistorySegment | null;
 }
 
 /**
  * Gives a table a name if it still has none, and returns it as it now is; null when it is gone.
- * Nothing else about it changes (not even when it was last changed), and it is only written if
- * nobody saved it in between: a canvas or a name saved meanwhile wins, and the name is tried again
- * on what was saved.
+ * Nothing else about it changes (not even when it was last changed), and only if nobody named it
+ * meanwhile.
  */
-export async function renameUntitled(bucket: R2Bucket, id: string, name: string): Promise<TableSummary | null> {
-	if (!validId(id)) return null;
-	for (let attempt = 0; attempt < 3; attempt++) {
-		const object = await bucket.get(tableKey(id));
-		if (!object) return null;
-		const table = (await object.json()) as Table;
-		if (!isUntitled(table)) return toSummary(table);
-		const next: Table = { ...table, name };
-		const put = await bucket.put(tableKey(id), JSON.stringify(next), { ...JSON_TYPE, onlyIf: { etagMatches: object.etag } });
-		if (!put) continue;
-		const list = (await listTables(bucket)).map((entry) => (entry.id === id ? toSummary(next) : entry));
-		await bucket.put(INDEX, JSON.stringify(list), JSON_TYPE);
-		return toSummary(next);
-	}
-	return null;
+export async function renameUntitled(store: TablesStore, id: string, name: string): Promise<TableSummary | null> {
+	const summary = await tableSummary(store, id);
+	if (!summary) return null;
+	if (!isUntitled(summary)) return summary;
+	await store.db.prepare('UPDATE tables SET name = ? WHERE id = ? AND name = ?').bind(name, id, summary.name).run();
+	return tableSummary(store, id);
 }
 
-/** What each table says, kept beside the index so a search reads one object, not every table. */
+/** What each table says, kept per person so a search reads one object, not every table. */
 type SearchIndex = Record<string, { updated: string; texts: TableText[] }>;
 /** How many changed tables one search reads again; the rest wait for the next. */
 const SEARCH_REFRESH = 25;
 
 /**
- * The things on tables that hold the typed words. The words kept for a table are read again once
- * it has changed, so nothing has to be done when a table is saved. Visitors search published
- * tables only; `drafts` adds the owner's.
+ * The things on one person's tables that hold the typed words. The words kept for a table are read
+ * again once it has changed, so nothing has to be done when a table is saved. Others search that
+ * person's published tables only; `drafts` adds the rest, for the person themselves.
  */
-export async function searchTables(bucket: R2Bucket | undefined, query: string, drafts = false): Promise<TableSearchResult[]> {
-	if (!bucket) return [];
-	const tables = await listTables(bucket);
+export async function searchTables(store: TablesStore | null, owner: string, query: string, drafts = false): Promise<TableSearchResult[]> {
+	if (!store) return [];
+	const tables = await listTables(store, owner, { drafts: true });
 	let kept: SearchIndex = {};
 	try {
-		const object = await bucket.get(SEARCH);
+		const object = await store.bucket.get(searchKey(owner));
 		const value = object ? ((await object.json()) as unknown) : null;
 		if (value && typeof value === 'object' && !Array.isArray(value)) kept = value as SearchIndex;
 	} catch (e) {
@@ -139,13 +192,15 @@ export async function searchTables(bucket: R2Bucket | undefined, query: string, 
 	const stale = tables.filter((table) => kept[table.id]?.updated !== table.updated).slice(0, SEARCH_REFRESH);
 	const gone = Object.keys(kept).filter((id) => !tables.some((table) => table.id === id));
 	if (stale.length || gone.length) {
-		const read = await Promise.all(stale.map(async (table) => [table, await readTable(bucket, table.id)] as const));
+		const read = await Promise.all(stale.map(async (table) => [table, await readTable(store, table.id)] as const));
 		const next: SearchIndex = { ...kept };
 		for (const id of gone) delete next[id];
 		for (const [table, full] of read) if (full) next[table.id] = { updated: table.updated, texts: tableTexts(full.document) };
 		kept = next;
-		await bucket.put(SEARCH, JSON.stringify(next), JSON_TYPE).catch((e) => console.error('Tables search index write error:', e));
+		await store.bucket.put(searchKey(owner), JSON.stringify(next), JSON_TYPE).catch((e) => console.error('Tables search index write error:', e));
 	}
 	const searched = tables.filter((table) => drafts || isPublished(table)).map((table) => ({ table, texts: kept[table.id]?.texts ?? [] }));
 	return searchTableTexts(searched, query);
 }
+
+export { byUpdated };

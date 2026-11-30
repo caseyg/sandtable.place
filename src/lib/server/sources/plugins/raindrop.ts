@@ -1,74 +1,79 @@
 /**
- * Raindrop.io: every bookmark outside the trash, with its note, tags, collection and the
- * highlights Casey made on the page. Raindrop keeps a link and an excerpt, not the page: the sync
- * reads thin links' pages afterwards (`fillThin` in `sync.ts`).
- *
- * The first pass, and one a week, lists everything, which is also how a deleted bookmark is
- * noticed. In between, a pass asks Raindrop's search for what changed since the day before the
- * last one (its `lastUpdate:` filter works by day).
+ * Raindrop: only the collections a person has made public and pasted the address of, read from
+ * each collection's public feed. No token is asked for, so private collections can't be reached.
  */
-import { flat, getJson, host, iso, secret, wantsFull, webUrl } from './http';
-import type { SourceDocument, SourcePlugin, SyncStep } from '../types';
+import { inScope } from '../../../source-links';
+import { host, iso, USER_AGENT } from './http';
+import { parseFeed, type FeedItem } from './feed';
+import type { SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncContext, SyncStep } from '../types';
 
-const API = 'https://api.raindrop.io/rest/v1';
-const PAGE = 50;
-
-interface Cursor { page: number; full: boolean; collections: Record<string, string> }
-
-export interface RaindropRecord {
-	_id: number; title?: string | null; excerpt?: string | null; note?: string | null; link?: string | null; domain?: string | null; cover?: string | null; created?: string | null;
-	lastUpdate?: string | null; type?: string | null; tags?: string[] | null; important?: boolean | null; collection?: { $id?: number } | null;
-	highlights?: { _id?: string; text?: string | null; note?: string | null; created?: string | null }[] | null;
-}
-interface Collection { _id: number; title?: string; parent?: { $id?: number } | null }
-
-/** Collections by id, nested ones named with their parents. */
-async function collections(context: Parameters<SourcePlugin['sync']>[0], headers: Record<string, string>): Promise<Record<string, string>> {
-	const [roots, children] = await Promise.all([
-		getJson<{ items?: Collection[] }>(context, 'Raindrop', `${API}/collections`, headers),
-		getJson<{ items?: Collection[] }>(context, 'Raindrop', `${API}/collections/childrens`, headers)
-	]);
-	const all = [...(roots.items ?? []), ...(children.items ?? [])];
-	const byId = new Map(all.map((collection) => [collection._id, collection]));
-	const name = (collection: Collection, depth = 0): string => {
-		const parent = collection.parent?.$id && depth < 8 ? byId.get(collection.parent.$id) : undefined;
-		return parent ? `${name(parent, depth + 1)} / ${collection.title ?? ''}` : (collection.title ?? 'Untitled');
-	};
-	return { ...Object.fromEntries(all.map((collection) => [String(collection._id), name(collection)])), '-1': 'Unsorted' };
+/** A public collection's id, from its address (`https://raindrop.io/<user>/<name>-<id>`). */
+export function collectionId(url: string): string | null {
+	try {
+		const parsed = new URL(url);
+		if (!/(^|\.)raindrop\.io$/.test(parsed.hostname)) return null;
+		return parsed.pathname.match(/-(\d+)(?:\/|$)/)?.[1] ?? parsed.pathname.match(/\/(\d+)(?:\/|$)/)?.[1] ?? null;
+	} catch {
+		return null;
+	}
 }
 
-export function raindropDocument(record: RaindropRecord, names: Record<string, string>): SourceDocument | null {
-	const url = webUrl(record.link);
-	if (!url) return null;
-	const place = names[String(record.collection?.$id ?? '')];
+const feedUrl = (id: string) => `https://bg.raindrop.io/rss/public/${id}`;
+
+async function readCollection(context: SyncContext, id: string): Promise<{ title: string; items: FeedItem[] }> {
+	const fetcher = context.fetcher;
+	const response = await fetcher(feedUrl(id), { headers: { 'user-agent': USER_AGENT, accept: 'application/rss+xml, application/xml' }, signal: AbortSignal.timeout(30_000) });
+	if (!response.ok) throw new Error(`Raindrop: ${response.status}`);
+	const xml = await response.text();
+	const title = xml.match(/<channel>[\s\S]*?<title>([\s\S]*?)<\/title>/i)?.[1]?.replace(/^<!\[CDATA\[|\]\]>$/g, '').trim() || `Collection ${id}`;
+	return { title, items: parseFeed(xml) };
+}
+
+function raindropDocument(item: FeedItem, place: string): SourceDocument {
 	return {
-		source: 'raindrop', id: String(record._id), kind: flat(record.type) || 'link', title: flat(record.title) || host(url), url,
-		...(flat(record.excerpt) ? { summary: flat(record.excerpt) } : {}), site: flat(record.domain).replace(/^www\./, '') || host(url),
-		...(webUrl(record.cover) ? { image: webUrl(record.cover) } : {}), tags: (record.tags ?? []).filter((tag) => typeof tag === 'string' && tag.trim()), places: place ? [place] : [],
-		created: iso(record.created), updated: iso(record.lastUpdate), private: true, ...(flat(record.note) ? { note: String(record.note).trim() } : {}),
-		highlights: (record.highlights ?? []).filter((highlight) => flat(highlight.text)).map((highlight, index) => ({
-			id: highlight._id ?? `${record._id}:${index}`, text: String(highlight.text).trim(), ...(flat(highlight.note) ? { note: flat(highlight.note) } : {}), ...(iso(highlight.created) ? { created: iso(highlight.created) } : {})
-		})),
-		ref: `raindrop:${record._id}`, ...(record.important ? { extra: { favorite: true } } : {})
+		source: 'raindrop', id: item.link, kind: 'link', title: item.title, url: item.link, ...(item.description ? { summary: item.description } : {}),
+		site: host(item.link), ...(item.image ? { image: item.image } : {}), tags: item.categories, places: [place], created: iso(item.date), private: false
 	};
 }
+
+const collections = (context: SyncContext) => (context.link?.urls ?? []).map(collectionId).filter((id): id is string => !!id);
 
 export const raindrop: SourcePlugin = {
 	id: 'raindrop',
 	name: 'Raindrop',
 	icon: '💧',
-	configured: (env) => !!secret(env, 'RAINDROP_TOKEN'),
+	configured: (link) => !!link?.urls?.some((url) => collectionId(url)),
+	async survey(context): Promise<SourceSurvey> {
+		const ids = collections(context);
+		if (!ids.length) return { items: 0, pictures: 0, problem: 'None of those are public Raindrop collection links.' };
+		const places: { id: string; name: string; count: number }[] = [];
+		const tags = new Map<string, number>();
+		let items = 0, pictures = 0, earliest: string | undefined;
+		for (const id of ids) {
+			try {
+				const read = await readCollection(context, id);
+				places.push({ id, name: read.title, count: read.items.length });
+				items += read.items.length;
+				for (const item of read.items) {
+					if (item.image) pictures++;
+					for (const tag of item.categories) tags.set(tag, (tags.get(tag) ?? 0) + 1);
+					const when = iso(item.date);
+					if (when && (!earliest || when < earliest)) earliest = when;
+				}
+			} catch {
+				return { items, pictures, problem: `Collection ${id} isn’t public, or Raindrop couldn’t be reached.` };
+			}
+		}
+		return { items, pictures, places, tags: [...tags].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count), ...(earliest ? { earliest } : {}) };
+	},
 	async sync(context, state): Promise<SyncStep> {
-		const headers = { authorization: `Bearer ${secret(context.env, 'RAINDROP_TOKEN')}` };
-		const cursor = (state.cursor as Cursor | undefined) ?? { page: 0, full: wantsFull(state, context.now()), collections: await collections(context, headers) };
-		const params = new URLSearchParams({ perpage: String(PAGE), page: String(cursor.page), sort: '-created' });
-		// A day early: the filter compares days, and a bookmark listed twice is only written twice.
-		if (!cursor.full && state.since) params.set('search', `lastUpdate:>${new Date(Date.parse(state.since) - 86_400_000).toISOString().slice(0, 10)}`);
-		const data = await getJson<{ count?: number; items?: RaindropRecord[] }>(context, 'Raindrop', `${API}/raindrops/0?${params}`, headers);
-		const items = data.items ?? [];
-		const documents = items.flatMap((record) => { const document = raindropDocument(record, cursor.collections); return document ? [{ document, raw: record }] : []; });
-		const done = cursor.page * PAGE + items.length;
-		const progress = { label: 'Bookmarks', part: 0, parts: 1, done, ...(typeof data.count === 'number' ? { total: Math.max(data.count, done) } : {}) };
-		return items.length === PAGE ? { documents, cursor: { ...cursor, page: cursor.page + 1 }, done: false, progress } : { documents, done: true, complete: cursor.full };
+		const scope = context.link?.scope ?? {};
+		const ids = collections(context).filter((id) => !scope.places?.length || scope.places.includes(id));
+		const at = (state.cursor as number | undefined) ?? 0;
+		if (at >= ids.length) return { documents: [], done: true, complete: true };
+		const read = await readCollection(context, ids[at]);
+		const documents: SourceRecord[] = read.items.map((item) => ({ document: raindropDocument(item, read.title), raw: item })).filter(({ document }) => inScope({ ...scope, places: undefined }, document));
+		const progress = { label: read.title, part: 0, parts: 1, done: at + 1, total: ids.length };
+		return at + 1 < ids.length ? { documents, cursor: at + 1, done: false, progress } : { documents, done: true, complete: true };
 	}
 };

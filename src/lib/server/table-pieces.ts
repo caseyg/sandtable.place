@@ -3,8 +3,8 @@ import { parseHTML } from 'linkedom';
 import { piecesIn, socialLinks, type Passage } from '$lib/table-pieces';
 import { renderSocialSnapshotBody, type SocialSnapshot } from '$lib/social-snapshots';
 import type { Block } from '$lib/tables';
-import { safePublicFetch } from './publishing/public-fetch';
-import { readSocialPost } from './publishing/social-snapshots';
+import { safePublicFetch } from './net/public-fetch';
+import { readSocialPost } from './social/social-snapshots';
 import { marked } from 'marked';
 import { arenaBlock, savedAll, type SavesDeps } from './saves';
 import { sourceBlock, type Sources } from './sources/access';
@@ -158,7 +158,7 @@ const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
 async function readKey(address: string): Promise<string> {
 	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(address));
-	return `private/tables/pieces/${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}.json`;
+	return `commons/pieces/${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}.json`;
 }
 
 /**

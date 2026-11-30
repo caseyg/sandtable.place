@@ -33,7 +33,7 @@ describe('keeping copies of saved pictures', () => {
 		const a = 'https://one.example/image.jpg', b = 'https://two.example/image.jpg', again = 'https://cdn.example/copies/image.jpg?w=600';
 		pictured(index, [a, b, again]);
 		const { fetchPicture } = web({ [a]: { body: 'a kettle' }, [b]: { body: 'a teapot', type: 'image/png' }, [again]: { body: 'a kettle' } });
-		expect(await keepPending(index, { PUBLISHING_STATE: store, fetchPicture }, { ms: 5000 })).toEqual({ kept: 3, failed: 0, bytes: 24, left: false });
+		expect(await keepPending(index, { STATE: store, fetchPicture }, { ms: 5000 })).toEqual({ kept: 3, failed: 0, bytes: 24, left: false });
 		expect(store.files.size).toBe(2);
 		expect(store.puts).toBe(2);
 		const kettle = index.keptPicture(a)!, teapot = index.keptPicture(b)!;
@@ -52,7 +52,7 @@ describe('keeping copies of saved pictures', () => {
 		expect(file.options.sha256).toBe(teapot.hash);
 		// The size counts each file once.
 		expect(index.keptCounts()).toEqual({ kept: 3, bytes: 16, failed: 0 });
-		expect(await keepPending(index, { PUBLISHING_STATE: store, fetchPicture }, { ms: 5000 })).toEqual({ kept: 0, failed: 0, bytes: 0, left: false });
+		expect(await keepPending(index, { STATE: store, fetchPicture }, { ms: 5000 })).toEqual({ kept: 0, failed: 0, bytes: 0, left: false });
 	});
 
 	test('a picture that is gone is recorded, passed over, and tried again a week later', async () => {
@@ -60,7 +60,7 @@ describe('keeping copies of saved pictures', () => {
 		const good = 'http://old.example/photo.jpg', gone = 'https://gone.example/a.jpg', page = 'https://site.example/login', dead = 'https://dead.example/b.png';
 		pictured(index, [good, gone, page, dead]);
 		const { fetchPicture, fetches } = web({ 'https://old.example/photo.jpg': { body: 'photo' }, [gone]: { status: 404 }, [page]: { type: 'text/html', body: '<html>' } });
-		const env = { PUBLISHING_STATE: store, fetchPicture };
+		const env = { STATE: store, fetchPicture };
 		expect(await keepPending(index, env, { ms: 5000 })).toEqual({ kept: 1, failed: 3, bytes: 5, left: false, why: { '(host) answered 404.': 1, '(host) sent text/html rather than a picture.': 1, 'Public fetch failed': 1 } });
 		// A plain http address is asked for over https, and kept under the address it was saved with.
 		expect(index.keptPicture(good)).toBeDefined();
@@ -77,9 +77,9 @@ describe('keeping copies of saved pictures', () => {
 		const all = Array.from({ length: 6 }, (_, at) => `https://images.example/${at}.jpg`);
 		pictured(index, all);
 		const { fetchPicture } = web(Object.fromEntries(all.map((address, at) => [address, { body: `picture ${at}` }])));
-		expect(await keepPending(index, { PUBLISHING_STATE: store, fetchPicture }, { ms: 5000, most: 2 })).toMatchObject({ kept: 2, left: true });
+		expect(await keepPending(index, { STATE: store, fetchPicture }, { ms: 5000, most: 2 })).toMatchObject({ kept: 2, left: true });
 		const broken = { ...store, put: async () => { throw new Error('The bucket is away'); } } as never;
-		const report = await keepPending(index, { PUBLISHING_STATE: broken, fetchPicture }, { ms: 5000 });
+		const report = await keepPending(index, { STATE: broken, fetchPicture }, { ms: 5000 });
 		expect(report).toMatchObject({ kept: 0, failed: 0, left: false, error: 'Error: The bucket is away' });
 		expect(index.keptCounts()).toEqual({ kept: 2, bytes: 18, failed: 0 });
 		expect(await keepPending(index, {}, { ms: 5000 })).toEqual({ kept: 0, failed: 0, bytes: 0, left: false });
@@ -99,7 +99,7 @@ describe('keeping copies of saved pictures', () => {
 		const body = 'a very large picture';
 		let streams = 0;
 		const env = {
-			PUBLISHING_STATE: store,
+			STATE: store,
 			fetchPicture: async () => { throw new Error('Response exceeds body limit'); },
 			streamPicture: async (url: string) => { streams++; if (url === huge) throw new Error('Response exceeds body limit'); return new Response(bytes(body), { headers: { 'content-type': 'image/png', 'content-length': String(body.length) } }); }
 		};
@@ -135,7 +135,7 @@ describe('keeping copies of saved pictures', () => {
 			seen.push(input.image);
 			return input.task === 'caption' ? { caption: 'A poster on a wall.' } : { answer: 'MOSS GARDEN OPEN DAY' };
 		} };
-		const env = { AI, PUBLISHING_STATE: store, fetchPicture };
+		const env = { AI, STATE: store, fetchPicture };
 		expect(await imageWords(index, env, poster)).toBe('MOSS GARDEN OPEN DAY\nA poster on a wall.');
 		// Kept in passing, as it was fetched, and handed over without being resized.
 		expect(index.keptPicture(poster)).toMatchObject({ type: 'image/jpeg', bytes: 12 });

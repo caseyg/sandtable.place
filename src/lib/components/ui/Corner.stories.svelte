@@ -11,7 +11,7 @@
 	<Corner side="start">
 		<SegmentedPill size="md" tone="quiet" compact segments={[{ label: 'Posts', href: '/posts/', icon: '📡' }, { label: '2026', href: '/2026/', current: true, count: 42 }]} />
 	</Corner>
-	<Nav currentPage="posts" />
+	<Nav currentPage="tables" />
 </Story>
 
 <!-- A corner can hold more than one group, as the library does with its view switch and sort control. -->
@@ -29,7 +29,7 @@
 		/>
 		<SegmentedPill size="md" compact segments={[{ label: 'Recently acquired', icon: '📅', onclick: () => {} }]} />
 	</Corner>
-	<Nav currentPage="library" />
+	<Nav currentPage="tables" />
 </Story>
 
 <!--
@@ -48,5 +48,5 @@
 			]}
 		/>
 	</Corner>
-	<Nav currentPage="wiki" />
+	<Nav currentPage="data" />
 </Story>

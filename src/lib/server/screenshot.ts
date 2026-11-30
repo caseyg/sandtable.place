@@ -1,7 +1,19 @@
 /** Screenshots of cited pages, captured with Browser Rendering and kept in R2 without expiry. */
-import { httpUrl } from '../graph-curation';
-import { publicUrl } from './publishing/public-fetch';
+import { publicUrl } from './net/public-fetch';
 import { SCREENSHOT_COPIES } from '../table-render';
+/** A web address as typed, if it is one: http or https, with no sign-in in it. */
+export function httpUrl(value: unknown): string | null {
+	if (typeof value !== 'string' || value.length > 2048) return null;
+	try {
+		const url = new URL(value.trim());
+		if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+		if (url.username || url.password) return null;
+		return url.href;
+	} catch {
+		return null;
+	}
+}
+
 export interface ScreenshotEnvironment {
 	SCREENSHOTS?: R2Bucket;
 	/** Makes a whole-page screenshot's lighter copies; without it the capture itself is served. */

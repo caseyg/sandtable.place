@@ -1,13 +1,12 @@
 /**
- * Everything Casey has saved elsewhere, read in full for Casey's own chat: Are.na channels and their
- * blocks, Raindrop collections and their bookmarks, Readwise (Reader's shelves and tags, and the
- * books and articles Casey highlighted). Site search only finds what matches some words; this
- * lists what a channel, collection or book holds, a page at a time, and reads one item whole.
+ * Reading Are.na channels and blocks as the public sees them, for a table's Add menu and renders
+ * (from caseyagollan.com, where it also read Raindrop and Readwise with the site owner's tokens).
  *
- * Owner-only: it reads with the Worker secrets `ARENA_PAT`, `RAINDROP_TOKEN` and
- * `READWISE_ACCESS_TOKEN`, so private items come back too. Nothing here is cached in or copied to
- * anything public; callers must only hand results to the signed-in owner.
+ * On Sandtable it never reads with a token: `NO_TOKEN` stands where each one was read, so only what
+ * anyone could see comes back, and the Raindrop and Readwise paths refuse. A person's own Raindrop and
+ * Readwise are read only by their own copy (`sources/plugins/`), with what they linked.
  */
+const NO_TOKEN = undefined as string | undefined;
 import { ARENA_USER, arenaDocument, isVisible, type ArenaDocument, type ArenaItem } from '$lib/arena';
 import { ARENA_ICON, type Block } from '$lib/tables';
 import { privateArena, privateBlock, searchArena, type ArenaEnv } from './arena';
@@ -140,7 +139,7 @@ const ARENA = 'https://api.are.na/v3';
 type ArenaPage = { data: ArenaItem[]; meta: { total_count?: number; has_more_pages?: boolean; next_page?: number | null } };
 type ArenaChannel = ArenaItem & { counts?: { contents?: number } | null };
 
-const arenaGet = <T>(deps: SavesDeps, path: string) => getJson<T>(deps, 'Are.na', `${ARENA}${path}`, deps.env.ARENA_PAT ? { headers: { authorization: `Bearer ${deps.env.ARENA_PAT}` } } : {});
+const arenaGet = <T>(deps: SavesDeps, path: string) => getJson<T>(deps, 'Are.na', `${ARENA}${path}`, NO_TOKEN ? { headers: { authorization: `Bearer ${NO_TOKEN}` } } : {});
 
 /** Where a channel lives on Are.na: under its owner, who isn't always Casey. */
 const channelUrl = (item: ArenaItem) => `https://www.are.na/${item.owner?.slug ?? ARENA_USER}/${item.slug ?? item.id}`;
@@ -205,7 +204,7 @@ async function arenaList(deps: SavesDeps, options: ListOptions): Promise<SavedPa
 		// All of Casey's Are.na: what anyone can see comes from the site's index, the rest from the private copy.
 		const [open, hidden] = await Promise.all([
 			deps.publicArena?.(query, per) ?? [],
-			deps.env.ARENA_PAT ? privateArena(deps.env, deps.waitUntil, deps.fetcher).then((documents) => searchArena(documents, query, per).map((document) => arenaSaved(document, true))) : []
+			NO_TOKEN ? privateArena(deps.env, deps.waitUntil, deps.fetcher).then((documents) => searchArena(documents, query, per).map((document) => arenaSaved(document, true))) : []
 		]);
 		const items = [...open, ...hidden].slice(0, per);
 		return { items, total: items.length };
@@ -277,8 +276,8 @@ interface RaindropCollection { _id: number; title?: string; count?: number; pare
 type RaindropFull = Raindrop & { highlights?: { text?: string; note?: string }[] | null; collection?: { $id?: number } | null };
 
 function raindropGet<T>(deps: SavesDeps, path: string): Promise<T> {
-	if (!deps.env.RAINDROP_TOKEN) throw new SavesError('Raindrop isn’t connected here (the site has no RAINDROP_TOKEN).');
-	return getJson<T>(deps, 'Raindrop', `${RAINDROP}${path}`, { headers: { authorization: `Bearer ${deps.env.RAINDROP_TOKEN}` } });
+	if (!NO_TOKEN) throw new SavesError('Raindrop isn’t connected here (the site has no RAINDROP_TOKEN).');
+	return getJson<T>(deps, 'Raindrop', `${RAINDROP}${path}`, { headers: { authorization: `Bearer ${NO_TOKEN}` } });
 }
 
 /** Casey's collections, nested ones named with their parent, then the two Raindrop keeps itself. */
@@ -346,8 +345,8 @@ interface ReadwiseBook { id: number; title?: string; author?: string | null; cat
 interface ReadwiseHighlight { id: number; text?: string; note?: string | null; highlighted_at?: string | null; url?: string | null; readwise_url?: string | null; book_id?: number }
 
 function readwiseGet<T>(deps: SavesDeps, path: string, init: RequestInit = {}): Promise<T> {
-	if (!deps.env.READWISE_ACCESS_TOKEN) throw new SavesError('Readwise isn’t connected here (the site has no READWISE_ACCESS_TOKEN).');
-	return getJson<T>(deps, 'Readwise', `${READWISE}${path}`, { ...init, headers: { authorization: `Token ${deps.env.READWISE_ACCESS_TOKEN}`, ...(init.headers as Record<string, string> | undefined) } });
+	if (!NO_TOKEN) throw new SavesError('Readwise isn’t connected here (the site has no READWISE_ACCESS_TOKEN).');
+	return getJson<T>(deps, 'Readwise', `${READWISE}${path}`, { ...init, headers: { authorization: `Token ${NO_TOKEN}`, ...(init.headers as Record<string, string> | undefined) } });
 }
 
 const webUrl = (value: unknown) => (typeof value === 'string' && /^https?:\/\//i.test(value) ? value : undefined);
@@ -571,12 +570,12 @@ export class RateLimited extends SavesError {
 const limited = (error: unknown) => error instanceof RateLimited || (error instanceof SavesError && /rate-limiting/.test(error.message));
 
 const raindropAuth = (deps: SavesDeps) => {
-	if (!deps.env.RAINDROP_TOKEN) throw new SavesError('Raindrop isn’t connected here (the site has no RAINDROP_TOKEN).');
-	return `Bearer ${deps.env.RAINDROP_TOKEN}`;
+	if (!NO_TOKEN) throw new SavesError('Raindrop isn’t connected here (the site has no RAINDROP_TOKEN).');
+	return `Bearer ${NO_TOKEN}`;
 };
 const readwiseAuth = (deps: SavesDeps) => {
-	if (!deps.env.READWISE_ACCESS_TOKEN) throw new SavesError('Readwise isn’t connected here (the site has no READWISE_ACCESS_TOKEN).');
-	return `Token ${deps.env.READWISE_ACCESS_TOKEN}`;
+	if (!NO_TOKEN) throw new SavesError('Readwise isn’t connected here (the site has no READWISE_ACCESS_TOKEN).');
+	return `Token ${NO_TOKEN}`;
 };
 
 /** A saved thing's tags as they are now, and what to call it when writing them back. */

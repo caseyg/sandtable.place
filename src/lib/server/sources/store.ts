@@ -1,25 +1,32 @@
 /**
- * The Durable Object that holds the site's copy of Casey's sources: one SQLite database with the
- * index (`index.ts`), and the only thing that runs the sync (`sync.ts`), so two syncs never run at
- * once. The Worker's cron calls `tick()`; while a first sync is under way the object wakes itself
- * with an alarm until it is done.
+ * One person's private copy of the sources they linked: one Durable Object each (named by their
+ * user id), holding one SQLite database with the index (`index.ts`), their links and what they
+ * chose to include, and the only thing that runs their sync (`sync.ts`), so two syncs never run at
+ * once. Nothing is copied until they press Start; after that the Worker's cron calls `tick()`, and
+ * while a first sync is under way the object wakes itself with an alarm until it is done.
  *
- * It has no `fetch` handler and no route: nothing outside the Worker's own code can reach it. Its
- * methods take `owner` from the caller, which must come from `sourcesFor` in `access.ts`.
+ * It has no `fetch` handler and no route: nothing outside the Worker's own code can reach it, and
+ * the Worker reaches it only by the signed-in person's own id (`sourceBackend` in `access.ts`).
+ * What it writes to the bucket goes under `people/<id>/` (`person-bucket.ts`).
  */
 import { DurableObject } from 'cloudflare:workers';
-import { readableMarkdown } from '../chat/fetch-page';
+import { readableMarkdown } from '../net/fetch-page';
 import { alike, embedPending, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
 import { keepPending, type KeptPicture } from './pictures';
 import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument } from './index';
 import { readPageText } from './page';
 import { recoverPending } from './recover';
-import { SOURCE_PLUGINS } from './registry';
+import { SOURCE_PLUGINS, sourcePlugin } from './registry';
+import { deletePerson, personBucket } from './person-bucket';
+import { commons } from '../commons';
+import { cleanScope, inScope, isSourceId, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
+import { estimateFor, type SourceEstimate } from '../../source-estimate';
+import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
 
 export interface SourceStoreEnv extends EmbedEnv {
-	PUBLISHING_STATE?: R2Bucket;
+	STATE?: R2Bucket;
 	/** `true` where the cache keeps itself in sync (production). */
 	SOURCES_SYNC?: string;
 	[key: string]: unknown;
@@ -57,13 +64,158 @@ const DOING = 'round:doing';
 /** Seconds between rounds that only read pages and work out likeness: unhurried, so memory is given back in between. */
 const ENRICH_AFTER = 4;
 
+/** The person's links, by source. */
+const LINKS = 'links';
+/** Whose copy this is: set the first time they link something, and never changed. */
+const OWNER = 'owner';
+/** Set once the person has pressed Start: until then nothing is copied. */
+const INDEXING = 'indexing';
+/** The last survey of each source, for the estimate. */
+const SURVEYS = 'surveys';
+
 export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private readonly index: SourceIndex;
+	private readonly raw: SourceStoreEnv;
 
 	constructor(ctx: DurableObjectState, env: SourceStoreEnv) {
 		super(ctx, env);
 		this.index = new SourceIndex({ all: (query, ...params) => ctx.storage.sql.exec(query, ...(params as never[])).toArray() as never });
 		this.index.migrate();
+		this.raw = env;
+		// Everything below reads `this.env`, so it sees only this person's part of the bucket.
+		const owner = this.index.state<string>(OWNER);
+		this.env = { ...env, STATE: owner && env.STATE ? (personBucket(env.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(env.STATE) };
+	}
+
+	private links(): Partial<Record<SourceId, SourceLink>> { return this.index.state<Partial<Record<SourceId, SourceLink>>>(LINKS) ?? {}; }
+	private context(source?: SourceId) {
+		return { env: this.env as Record<string, unknown>, link: source ? this.links()[source] : undefined, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown };
+	}
+	private claim(owner: string): void {
+		const had = this.index.state<string>(OWNER);
+		if (had && had !== owner) throw new Error('This copy belongs to someone else.');
+		if (!had) {
+			this.index.setState(OWNER, owner);
+			this.env = { ...this.raw, STATE: this.raw.STATE ? (personBucket(this.raw.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(this.raw.STATE) };
+		}
+	}
+
+	/** The person's links as their page shows them: never a token. */
+	linked(): SourceLinkView[] {
+		return Object.values(this.links()).map(({ token, ...link }) => ({ ...link, ...(token ? { hasToken: true } : {}) }));
+	}
+
+	/** Whether copying has been started, and the estimate from the last surveys. */
+	overview(): { indexing: boolean; links: SourceLinkView[]; estimate: SourceEstimate; surveys: Partial<Record<SourceId, SourceSurvey>> } {
+		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+		return { indexing: this.index.state<boolean>(INDEXING) === true, links: this.linked(), surveys, estimate: estimateFor(this.links(), surveys, this.index.stats()) };
+	}
+
+	/**
+	 * Links a source, or changes what is included from it. A token, once saved, is kept unless a new
+	 * one is given. Something that no longer fits the person's choice is taken out of the copy now.
+	 */
+	async link(owner: string, given: { source: SourceId; account?: string; urls?: string[]; token?: string; scope?: unknown }): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		if (!isSourceId(given.source)) throw new Error('No such source.');
+		const links = this.links();
+		const had = links[given.source];
+		const link: SourceLink = {
+			source: given.source, scope: cleanScope(given.scope), linked: had?.linked ?? new Date().toISOString(),
+			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
+			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
+			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {})
+		};
+		// A different account, or different addresses, is a different source: what was copied from the old one goes.
+		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
+		links[given.source] = link;
+		this.index.setState(LINKS, links);
+		this.rescope(link);
+		await this.survey(given.source).catch(() => null);
+		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
+		return this.overview();
+	}
+
+	/** Takes out of the copy what no longer fits a link's choice. */
+	private rescope(link: SourceLink): void {
+		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
+		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
+		if (out.length) this.index.remove(link.source, out);
+		// Choosing fewer places: a whole pass is needed to know what is in the rest, so the next one lists everything.
+		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
+		if (kept && link.scope.places?.length) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+	}
+
+	/** Unlinks a source: its link, token and everything copied from it go now. */
+	async unlink(owner: string, source: SourceId): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		delete links[source];
+		this.index.setState(LINKS, links);
+		const surveys = this.index.state<Record<string, unknown>>(SURVEYS) ?? {};
+		delete surveys[source];
+		this.index.setState(SURVEYS, surveys);
+		this.index.removeSource(source);
+		if (this.env.STATE) {
+			const bucket = this.env.STATE as unknown as Pick<R2Bucket, 'list' | 'delete'>;
+			let cursor: string | undefined;
+			do {
+				const listed = await bucket.list({ prefix: `private/sources/${source}/`, cursor });
+				if (listed.objects.length) await bucket.delete(listed.objects.map((object) => object.key));
+				cursor = listed.truncated ? listed.cursor : undefined;
+			} while (cursor);
+		}
+		return this.overview();
+	}
+
+	/** Looks at a linked source without copying it: how much there is, and what can be chosen. */
+	async survey(source: SourceId): Promise<SourceSurvey | null> {
+		const plugin = sourcePlugin(source);
+		const context = this.context(source);
+		if (!plugin?.survey || !plugin.configured(context.link)) return null;
+		const found = await plugin.survey(context);
+		const surveys = this.index.state<Record<string, SourceSurvey>>(SURVEYS) ?? {};
+		surveys[source] = found;
+		this.index.setState(SURVEYS, surveys);
+		return found;
+	}
+
+	/** Starts copying and indexing: the person agreed to the estimate. */
+	async start(owner: string): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		this.index.setState(INDEXING, true);
+		// Words in pictures are read along with everything else, unless a source said not to.
+		if (Object.values(this.links()).some((link) => link.scope.pictures !== false)) this.index.setState(READ_BUDGET, 1_000_000);
+		await this.tick({ force: true });
+		return this.overview();
+	}
+
+	/** Stops copying. What is kept stays until it is deleted. */
+	async pause(owner: string): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		this.index.setState(INDEXING, false);
+		this.index.setState(READ_BUDGET, 0);
+		this.index.setState(MANUAL, false);
+		await this.ctx.storage.deleteAlarm();
+		return this.overview();
+	}
+
+	/** A page of everything kept, for the person's download. */
+	exportPage(after: number) { return this.index.exportPage(after); }
+	/** The kept picture files, by hash, for the download. */
+	keptHashes(): string[] { return this.index.keptHashes(); }
+
+	/**
+	 * Deletes everything: the index, the links and tokens, every raw record and kept picture under
+	 * the person's prefix. The object is left empty, as if it had never been made.
+	 */
+	async deleteEverything(owner: string): Promise<{ objects: number }> {
+		const had = this.index.state<string>(OWNER);
+		if (had && had !== owner) throw new Error('This copy belongs to someone else.');
+		await this.ctx.storage.deleteAlarm();
+		const objects = this.raw.STATE ? await deletePerson(this.raw.STATE, owner) : 0;
+		await this.ctx.storage.deleteAll();
+		return { objects };
 	}
 
 	search(options: SearchOptions): SearchResult { return this.index.search(options); }
@@ -72,7 +224,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	status() {
 		// A sync just asked for hasn't begun its first step yet: say so, so the settings page keeps watching.
 		const asked = this.index.state<boolean>(FORCED) === true;
-		return syncStatus(this.index, SOURCE_PLUGINS, this.env).map((entry) => (asked && entry.configured ? { ...entry, syncing: true } : entry));
+		return syncStatus(this.index, SOURCE_PLUGINS, this.links()).map((entry) => (asked && entry.configured ? { ...entry, syncing: true } : entry));
 	}
 
 	/** Documents like one already here, like some words, or like a picture, nearest first. */
@@ -116,17 +268,29 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		// when the owner asks for one, and then carries on until that pass is done: every copy of the
 		// site syncing on its own would spend the services' rate limits many times over.
 		if (options.force) { this.index.setState(MANUAL, true); this.index.setState(FORCED, true); }
+		if (this.index.state<boolean>(INDEXING) !== true) return [];
 		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) return [];
 		const due = await this.ctx.storage.getAlarm();
 		if (options.force || due === null) await this.ctx.storage.setAlarm(Date.now() + 100);
 		return [];
 	}
 
+	/** A thin link's page: from the shared cache when it is public and someone's copy read it lately, else fetched (and shared, if public). */
+	private async pageText(url: string, isPublic: boolean) {
+		const shared = isPublic ? this.env.COMMONS : undefined;
+		const had = await shared?.page(url);
+		if (had) return had;
+		const page = await readPageText(url);
+		if (page?.text && shared) await shared.keepPage(url, page);
+		return page;
+	}
+
 	private async round(force: boolean): Promise<SyncReport[]> {
-		const context = { env: this.env, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown };
-		const raw = this.env.PUBLISHING_STATE as RawStore | undefined;
+		const raw = this.env.STATE as RawStore | undefined;
 		const reports: SyncReport[] = [];
 		for (const plugin of SOURCE_PLUGINS) {
+			const context = this.context(plugin.id as SourceId);
+			if (!plugin.configured(context.link)) continue;
 			this.index.setState(DOING, `sync:${plugin.id}`);
 			// One source's trouble is its own: the others still get their turn.
 			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
@@ -141,7 +305,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		// Pages and likeness wait until every source has what it can fetch for now: the copy itself comes first, and
 		// the two kinds of work never share the Worker's memory in one round.
 		this.index.setState(DOING, 'pages');
-		const filled = fetching ? { read: 0, filled: 0 } : await fillThin(this.index, (url) => readPageText(url)).catch(() => ({ read: 0, filled: 0 }));
+		const filled = fetching ? { read: 0, filled: 0 } : await fillThin(this.index, (url, isPublic) => this.pageText(url, isPublic)).catch(() => ({ read: 0, filled: 0 }));
 		this.index.setState(DOING, 'likeness');
 		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.env).catch(() => ({ text: 0, images: 0, left: false }));
 		if (filled.read || embedded.text || embedded.images) console.log(JSON.stringify({ event: 'source_enrich', pages: filled.read, filled: filled.filled, embedded: embedded.text, images: embedded.images }));
@@ -165,7 +329,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	 */
 	private async keepRound(reading: boolean): Promise<boolean> {
 		const most = this.env.SOURCES_SYNC === 'true' ? Infinity : KEEP_TRIAL - this.index.keptCounts().kept;
-		if (!this.env.PUBLISHING_STATE || most < 1) return false;
+		if (!this.env.STATE || most < 1) return false;
 		this.index.setState(DOING, 'keeping');
 		const began = Date.now();
 		const kept = await keepPending(this.index, this.env, { ms: reading ? KEEP_MS_READING : KEEP_MS, most }).catch((error) => ({ kept: 0, failed: 0, bytes: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 160) }));
@@ -176,7 +340,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 
 	/** Looks again for pictures that couldn't be fetched, for a part of the round; only where the cache keeps itself (production). Answers whether there are more. */
 	private async recoverRound(): Promise<boolean> {
-		if (!this.env.PUBLISHING_STATE || this.env.SOURCES_SYNC !== 'true') return false;
+		if (!this.env.STATE || this.env.SOURCES_SYNC !== 'true') return false;
 		this.index.setState(DOING, 'recovering');
 		const began = Date.now();
 		const found = await recoverPending(this.index, this.env, { ms: RECOVER_MS }).catch((error) => ({ sought: 0, back: 0, moved: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 160) }));
@@ -245,6 +409,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 
 	/** A round of syncing: each source a few steps, then a few thin links' pages, then a batch of embeddings. Alarms never overlap, so neither do rounds. */
 	async alarm(): Promise<void> {
+		if (this.index.state<boolean>(INDEXING) !== true) return;
 		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) {
 			// Where nothing syncs by itself (a preview), pictures asked for are still read, and nothing else is set off.
 			const more = await this.readRound().catch(() => false);

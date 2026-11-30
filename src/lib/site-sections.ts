@@ -1,18 +1,15 @@
-export type Section = 'home' | 'library' | 'posts' | 'wiki' | 'tables' | 'chat';
+export type Section = 'home' | 'tables' | 'account' | 'admin' | 'data';
 
 /**
- * The site's top-level sections, in the order the nav shows them. The nav and the ⌘K palette's
- * "Go to" both read this, so a new section shows up in both.
+ * Sandtable's top-level places, in the order the nav shows them. The nav and the ⌘K palette's
+ * "Go to" both read this, so a new place shows up in both.
  */
-// The same segments in the same order on every page, so each one stays where it was last time.
-export const SECTIONS: { id: Section; href: string; label: string; icon: string; keywords: string[]; /** Shown only to the signed-in owner. */ ownerOnly?: boolean }[] = [
-	{ id: 'home', href: '/', label: 'Home', icon: '👋', keywords: ['about', 'bio', 'casey'] },
-	{ id: 'library', href: '/library/', label: 'Library', icon: '📚', keywords: ['books', 'reading', 'graph'] },
-	{ id: 'posts', href: '/posts/', label: 'Posts', icon: '📡', keywords: ['feed', 'blog', 'notes'] },
-	{ id: 'wiki', href: '/wiki/', label: 'Wiki', icon: '📓', keywords: ['cag.wiki', 'pages', 'garden'] },
+export const SECTIONS: { id: Section; href: string; label: string; icon: string; keywords: string[]; /** Who sees it. */ for?: 'signed-in' | 'admin' }[] = [
+	{ id: 'home', href: '/', label: 'Sandtable', icon: '⏳', keywords: ['home', 'about'] },
 	{ id: 'tables', href: '/tables/', label: 'Tables', icon: '🗂️', keywords: ['canvas', 'boards', 'collections', 'tldraw'] },
-	{ id: 'chat', href: '/chat', label: 'Chat', icon: '💬', keywords: ['ai', 'assistant', 'ask', 'agent'], ownerOnly: true }
+	{ id: 'data', href: '/about/data/', label: 'Your data', icon: '🔐', keywords: ['privacy', 'export', 'delete', 'what is read'] },
+	{ id: 'admin', href: '/admin/', label: 'Admin', icon: '🛠️', keywords: ['invites', 'people', 'sign-up'], for: 'admin' }
 ];
 
-/** The sections someone sees: the owner sees them all. */
-export const visibleSections = (owner: boolean) => SECTIONS.filter((section) => owner || !section.ownerOnly);
+/** The places someone sees. */
+export const visibleSections = (who: { signedIn: boolean; admin: boolean }) => SECTIONS.filter((section) => !section.for || (section.for === 'signed-in' ? who.signedIn : who.admin));

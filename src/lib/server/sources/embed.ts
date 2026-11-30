@@ -11,7 +11,8 @@
  *
  * Without the `AI` binding none of this runs, and the rest of the cache works as before.
  */
-import { viewImage } from '../chat/view-image';
+import { viewImage } from '../net/view-image';
+import type { Commons } from '../commons';
 import { LIKE_SEEDS_MAX, type LikeSeed } from '../../table-feed';
 import { READ_MARK, pictureKey, type SourceHit, type SourceIndex } from './index';
 import { FETCH_AT_ONCE, PictureGone, fetchPictureBytes, inTurn, keepPicture, type PictureBucket, type PictureEnv } from './pictures';
@@ -40,8 +41,10 @@ export interface EmbedEnv {
 	/** How a picture is fetched, as a `data:` address; tests give their own. */
 	see?: (url: string) => Promise<string>;
 	/** Where pictures are kept (`pictures.ts`); without it they are fetched from their addresses each time. */
-	PUBLISHING_STATE?: PictureBucket;
+	STATE?: PictureBucket;
 	fetchPicture?: PictureEnv['fetchPicture'];
+	/** The shared cache of public work (`../commons.ts`); only public items are looked up in it or added. */
+	COMMONS?: Commons;
 }
 
 /** Reads the words in a picture: small, made for it, and keeps nothing it is sent. */
@@ -96,7 +99,7 @@ async function picture(env: EmbedEnv, url: string, index?: SourceIndex, { asIs =
 		return await inTurn(async () => {
 			if (env.see) return await env.see(url);
 			let kept: Awaited<ReturnType<typeof keepPicture>> | undefined;
-			if (index && env.PUBLISHING_STATE && index.showsPicture(url)) {
+			if (index && env.STATE && index.showsPicture(url)) {
 				// The bucket's own trouble is no reason not to read the picture from its address.
 				kept = await keepPicture(index, env as PictureEnv, url, undefined, { large: false }).catch((error) => { if (error instanceof PictureGone) throw error; return undefined; });
 			}
@@ -267,11 +270,19 @@ export async function imageWords(index: SourceIndex, env: EmbedEnv, url: string,
 		index.setImageText(url, twin.text, twin.model ?? undefined, undefined, twin.about);
 		return index.imageText(url);
 	}
+	// A public picture someone's copy already read: its reading is this one's too, at no cost.
+	const shared = env.COMMONS && index.pictureIsPublic(url) ? pictureKey(url) ?? url : null;
+	const found = shared ? await env.COMMONS!.reading(shared) : null;
+	if (found) {
+		index.setImageText(url, found.words, found.model, undefined, found.about);
+		return index.imageText(url);
+	}
 	// The model fetches a public picture itself, which costs no shrinking; one it can't reach is read from the site's own copy
 	// (fetched and kept first when there is none), shrunk only when it is large.
 	const direct = !data && !env.see && /^https:\/\//.test(url);
 	const { words, about } = direct ? await read(env, url, index).catch(async (reason) => { if (BUSY.test(String((reason as Error)?.message ?? reason))) throw reason; return read(env, await picture(env, url, index, { asIs: true }), index); }) : await read(env, data ?? (await picture(env, url, index, { asIs: true })), index);
 	index.setImageText(url, words, (env.SOURCES_READ_MODEL || READ_MODEL) + READ_MARK, undefined, about);
+	if (shared) await env.COMMONS!.keepReading(shared, { words, about, model: (env.SOURCES_READ_MODEL || READ_MODEL) + READ_MARK });
 	return index.imageText(url);
 }
 
@@ -323,9 +334,18 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv): Promise<{
 	// Each call's documents are kept as soon as it answers, so one call failing doesn't lose the others' work.
 	const sent = await Promise.allSettled(calls.map(async (batch) => {
 		const inputs = batch.map((document) => asDocument(document.title, [document.summary, document.highlights, document.seen, document.text].filter(Boolean).join('\n\n').slice(0, TEXT_CHARS)));
-		const { vectors, tokens: spent } = await counted(env, { input: inputs });
-		used(index, 'text', batch.length, spent);
-		batch.forEach((document, at) => { if (vectors[at]) index.saveVector(document.key, 'text', vectors[at]); });
+		// Public documents whose exact words were embedded before, in anyone's copy, take that vector; only the rest are sent.
+		const shared = env.COMMONS ? await env.COMMONS.vectors(EMBED_MODEL, EMBED_DIMENSIONS, batch.map((document, at) => (document.private ? '' : inputs[at]))) : batch.map(() => null);
+		const vectors: (ArrayLike<number> | null)[] = batch.map((document, at) => (document.private ? null : shared[at]));
+		const missing = batch.map((_, at) => at).filter((at) => !vectors[at]);
+		if (missing.length) {
+			const { vectors: made, tokens: spent } = await counted(env, { input: missing.map((at) => inputs[at]) });
+			used(index, 'text', missing.length, spent);
+			missing.forEach((at, i) => (vectors[at] = made[i] ?? null));
+			const keep = missing.filter((at) => !batch[at].private && vectors[at]).map((at) => ({ input: inputs[at], vector: vectors[at]! }));
+			if (keep.length) await env.COMMONS?.keepVectors(EMBED_MODEL, EMBED_DIMENSIONS, keep);
+		}
+		batch.forEach((document, at) => { if (vectors[at]) index.saveVector(document.key, 'text', vectors[at]!); });
 		index.embedded('text', batch.map((document) => document.key), stamp);
 	}));
 	const failed = sent.find((call): call is PromiseRejectedResult => call.status === 'rejected');
@@ -337,6 +357,15 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv): Promise<{
 		// Marked before it is tried, like a thin link's page: a picture that takes the Worker down is not tried again.
 		index.embedded('image', [document.key], 'failed');
 		try {
+			const shareable = env.COMMONS && !document.private && index.pictureIsPublic(document.image!) ? `image:${pictureKey(document.image!) ?? document.image!}` : null;
+			const [had] = shareable ? await env.COMMONS!.vectors(EMBED_MODEL, EMBED_DIMENSIONS, [shareable]) : [null];
+			if (had) {
+				index.saveVector(document.key, 'image', had);
+				index.embedded('image', [document.key], stamp);
+				images++;
+				await imageWords(index, env, document.image!).catch(() => undefined);
+				return;
+			}
 			let shrunk = 0;
 			const embed = async (data: string) => counted(env, { messages: [[{ role: 'user', content: [{ type: 'image_url', image_url: { url: data } }] }]] });
 			// The site's own copy as it is when it is small, which costs nothing to prepare; shrunk only when the model won't take that.
@@ -350,6 +379,7 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv): Promise<{
 			used(index, 'images', 1, spent, shrunk ? 1 : 0);
 			index.saveVector(document.key, 'image', vector);
 			index.embedded('image', [document.key], stamp);
+			if (shareable) await env.COMMONS!.keepVectors(EMBED_MODEL, EMBED_DIMENSIONS, [{ input: shareable, vector }]);
 			images++;
 			// While the picture is in hand its words are read too, so it is found by them. A picture that can't be read still has its vector.
 			await imageWords(index, env, document.image!, { data }).catch(() => undefined);

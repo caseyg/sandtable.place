@@ -5,7 +5,6 @@
 import type { IconName } from './components/ui/Icon.svelte';
 import { AREA_LAYOUTS, type AreaLayout } from './table-stack';
 import type { TableArrangement, TableClusterBy, TableOp } from './table-agent';
-import { TABLE_POST_CHOICES } from './table-post';
 
 export interface TableMenuItem {
 	value: string;
@@ -326,7 +325,6 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 		{ value: 'fit', label: 'Fit to screen', icon: 'fit', group: 'view' }
 	);
 	if (state.history) items.push({ value: 'history', label: 'History', icon: 'history', group: 'publish' });
-	if (state.post) items.push({ value: 'post', label: 'Post', icon: 'drafts', group: 'publish', items: TABLE_POST_CHOICES.map((choice) => ({ value: `post:${choice.value}`, label: choice.label, hint: choice.value === 'embed' && state.published === false ? 'Readers see it once the table is published' : choice.hint })) });
 	if (state.published !== undefined) items.push({ value: 'publish', label: state.published ? 'Unpublish' : 'Publish', icon: 'globe', hint: state.published ? 'Make this a draft only you can see' : 'Let anyone see this table', group: 'publish' });
 	return items;
 }

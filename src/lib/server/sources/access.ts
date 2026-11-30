@@ -1,14 +1,15 @@
 /**
- * The one way the rest of the site reads the cache. `sourcesFor` binds who is reading into every
- * call, so a caller can't forget to say, and can't say `owner` by passing a parameter along from a
- * request: it has to have decided who the reader is first.
+ * The one way the rest of the site reads a person's copy. Each person has their own `SourceStore`,
+ * reached only by their user id, and only after a session check has said who is asking.
  *
  * Rules, which `tests/sources-privacy.test.ts` holds to:
- * - `owner: true` only for the signed-in owner (the passkey session, or a chat run that is Casey's
- *   alone). Everyone else gets what the plugins marked public, and no places or tags.
- * - Nothing here is served to a browser except by `/api/sources`, which refuses anyone but the owner.
- * - What a table or a post shows of a cached document is copied into it (`sourceBlock`): the title,
- *   an excerpt, the address and the picture. Nothing public points back into the cache.
+ * - `sourceBackend(env, viewer.id)` is called with the signed-in person's own id, never an id
+ *   taken from a request, a table or another person.
+ * - Nothing here is served to a browser except by `/api/sources`, which answers only the person
+ *   whose copy it is.
+ * - What a table shows of a copied document is copied into the table (`sourceBlock`): the title,
+ *   an excerpt, the address and the picture. Nothing on a table points back into anyone's copy, so
+ *   sharing a table shares exactly what is on it.
  */
 import type { Block } from '../../tables';
 import { alike, readPending, similar, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type ReadUsage, type SimilarOptions } from './embed';
@@ -17,6 +18,9 @@ import type { KeptPicture } from './pictures';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { syncStatus, type SyncReport } from './sync';
 import type { PictureFailures, PictureReading, SourceStatus } from '../../source-status';
+import type { SourceId, SourceLinkView } from '../../source-links';
+import type { SourceEstimate } from '../../source-estimate';
+import type { SourceSurvey } from './types';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
 export interface SourceBackend {
@@ -35,7 +39,18 @@ export interface SourceBackend {
 	/** Has up to `count` more stored pictures read (0 stops). */
 	readPictures(count: number): Promise<PictureReading>;
 	tick(options?: { force?: boolean }): Promise<SyncReport[]>;
+	overview?(): Promise<SourceOverview> | SourceOverview;
+	link?(owner: string, given: { source: SourceId; account?: string; urls?: string[]; token?: string; scope?: unknown }): Promise<SourceOverview>;
+	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
+	survey?(source: SourceId): Promise<SourceSurvey | null>;
+	start?(owner: string): Promise<SourceOverview>;
+	pause?(owner: string): Promise<SourceOverview>;
+	exportPage?(after: number): Promise<{ next: number | null; documents: Record<string, unknown>[] }> | { next: number | null; documents: Record<string, unknown>[] };
+	keptHashes?(): Promise<string[]> | string[];
+	deleteEverything?(owner: string): Promise<{ objects: number }>;
 }
+
+export interface SourceOverview { indexing: boolean; links: SourceLinkView[]; estimate: SourceEstimate; surveys: Partial<Record<SourceId, SourceSurvey>> }
 
 export type { SourceStatus } from '../../source-status';
 
@@ -52,10 +67,13 @@ export interface Sources {
 	alike(options: Omit<AlikeOptions, 'owner'>, onpart?: AlikePart): Promise<(SourceHit & { score?: number })[]>;
 }
 
-/** The Durable Object behind the binding, or null where there is none (the dev server, a preview from before it existed). */
-export function sourceBackend(env: SourcesEnv | undefined): SourceBackend | null {
+/**
+ * One person's Durable Object, or null where there is none (the dev server). `owner` must be the
+ * signed-in person's own id, from a session check.
+ */
+export function sourceBackend(env: SourcesEnv | undefined, owner: string | null | undefined): SourceBackend | null {
 	const namespace = env?.SOURCES;
-	return namespace ? (namespace.get(namespace.idFromName('main') as never) as SourceBackend) : null;
+	return namespace && owner ? (namespace.get(namespace.idFromName(`person:${owner}`) as never) as SourceBackend) : null;
 }
 
 const picturesOf = (index: SourceIndex): PictureReading => ({ ...index.pictureCounts(), kept: index.keptCounts(), asked: 0, usage: index.state<ReadUsage>(READ_USAGE) ?? { pictures: 0, input: 0, output: 0 }, recent: index.recentImageText(20) });
@@ -64,7 +82,7 @@ const picturesOf = (index: SourceIndex): PictureReading => ({ ...index.pictureCo
 export function localBackend(index: SourceIndex, env: EmbedEnv & Record<string, unknown> = {}): SourceBackend {
 	return {
 		search: (options) => index.search(options), get: (wanted, options) => index.get(wanted, options), places: (options) => index.places(options),
-		similar: (options) => similar(index, env, options), alike: (options, onpart) => alike(index, env, options, onpart), status: () => syncStatus(index, SOURCE_PLUGINS, env), tick: async () => [],
+		similar: (options) => similar(index, env, options), alike: (options, onpart) => alike(index, env, options, onpart), status: () => syncStatus(index, SOURCE_PLUGINS, {}), tick: async () => [],
 		pictures: () => picturesOf(index), keptPicture: (url) => index.keptPicture(url) ?? null, pictureFailures: () => index.pictureFailures(), readPictures: async (count) => { await readPending(index, env, count); return picturesOf(index); }
 	};
 }
@@ -93,7 +111,7 @@ const clip = (value: string, max: number) => (value.length <= max ? value : `${v
 export function sourceBlock(hit: SourceHit): Block {
 	const plugin = sourcePlugin(hit.source);
 	const excerpt = hit.excerpt ? clip(hit.excerpt, 300) : undefined;
-	const meta = [hit.private && hit.source === 'arena' ? 'Private' : null, plugin?.name ?? hit.source, hit.site, hit.date].filter(Boolean).join(' · ');
+	const meta = [plugin?.name ?? hit.source, hit.site, hit.date].filter(Boolean).join(' · ');
 	return {
 		kind: hit.source === 'arena' ? 'arena' : hit.source === 'raindrop' ? 'raindrop' : 'link',
 		url: hit.source === 'arena' ? hit.openUrl ?? hit.url : hit.url, title: hit.title, meta, ...(excerpt ? { excerpt } : {}), ...(hit.image ? { image: hit.image } : {}),

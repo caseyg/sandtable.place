@@ -192,13 +192,19 @@
 	/** What is typed in the search box is an address: it can be added as a link. */
 	const linking = $derived(typedLink(query));
 
+	// The person's own sources; a search of everything looks in all of them.
 	const filters = $derived([
 		{ label: 'All', value: 'all' },
-		{ label: 'Posts', value: 'post', icon: '📡' },
-		{ label: 'Books', value: 'book', icon: '📚' },
-		{ label: 'Wiki', value: 'wiki', icon: '🌱' },
-		{ label: 'Are.na', value: 'arena', icon: '✳️' },
-		...(owner ? [{ label: 'Raindrop', value: 'raindrop', icon: '💧' }, { label: 'Readwise', value: 'readwise', icon: '📖' }] : [])
+		...(owner
+			? [
+					{ label: 'Are.na', value: 'arena', icon: '✳️' },
+					{ label: 'Bluesky', value: 'bluesky', icon: '🦋' },
+					{ label: 'Mastodon', value: 'mastodon', icon: '🐘' },
+					{ label: 'Raindrop', value: 'raindrop', icon: '💧' },
+					{ label: 'Websites', value: 'websites', icon: '🌐' },
+					{ label: 'Readwise', value: 'readwise', icon: '📖' }
+				]
+			: [])
 	]);
 
 	// Each keystroke starts a search; only the latest one's results are shown.
@@ -250,7 +256,7 @@
 		if (block) onadd([block]);
 	}
 
-	const emptyMessage = $derived(phase === 'unavailable' ? 'Search isn’t available here.' : query.trim() && !linking ? 'Nothing matches.' : undefined);
+	const emptyMessage = $derived(phase === 'unavailable' ? (owner ? 'Search isn’t available here.' : 'Paste a link to add it. Sign in to search what you’ve saved.') : query.trim() && !linking ? 'Nothing matches.' : undefined);
 </script>
 
 {#snippet tabList()}

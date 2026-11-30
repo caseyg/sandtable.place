@@ -1,6 +1,6 @@
 import { Box, type Editor, type TLFrameShape, type TLShape } from 'tldraw';
 import { GRID } from '$lib/table-layout';
-import { tablePictureSrc } from '$lib/table-post';
+import { tablePictureSrc } from '$lib/table-picture';
 import { BLOCK_SHAPE } from '$lib/tables';
 
 /**

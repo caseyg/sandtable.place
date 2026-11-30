@@ -7,21 +7,20 @@
 	const title = $derived(missing ? 'Nothing at this address' : 'Something went wrong');
 
 	const places = [
-		{ label: 'Home', href: '/', icon: '👋' },
-		{ label: 'Library', href: '/library/', icon: '📚' },
-		{ label: 'Posts', href: '/posts/', icon: '📡' }
+		{ label: 'Sandtable', href: '/', icon: '⏳' },
+		{ label: 'Tables', href: '/tables/', icon: '🗂️' }
 	];
 </script>
 
 <svelte:head>
-	<title>{title} - Casey Gollan</title>
+	<title>{title} - Sandtable</title>
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
 <Nav />
 
 <Page as="main" class="error-page">
-	<PageHeader trail={[{ label: 'Casey Gollan', href: '/', icon: '👋' }, { label: String(page.status), href: '', current: true }]} tight>
+	<PageHeader trail={[{ label: 'Sandtable', href: '/', icon: '⏳' }, { label: String(page.status), href: '', current: true }]} tight>
 		<Heading level={1} size="display">{title}</Heading>
 	</PageHeader>
 

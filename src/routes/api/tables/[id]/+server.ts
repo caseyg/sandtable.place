@@ -1,16 +1,16 @@
 import type { RequestHandler } from './$types';
 import { cleanName, isPublished, summarizeDocument, toSummary, validDocument, type Table } from '$lib/tables';
-import { readTable, writeTable, writeTableDocument } from '$lib/server/tables';
-import { isOwner, ownerBucket, PRIVATE } from '$lib/server/tables-api';
+import { deleteTable, readTable, tablesStore, writeTable, writeTableDocument } from '$lib/server/tables';
+import { ownerWrite, ownsTable, PRIVATE } from '$lib/server/tables-api';
 import { passFor, passMayEdit } from '$lib/server/table-pass';
 
 export const prerender = false;
 
-/** A table; a draft only for the owner or a browser holding a pass to it, and anyone else is told there's no such table. */
+/** A table; a draft only for its owner or a browser holding a pass to it, and anyone else is told there's no such table. */
 export const GET: RequestHandler = async ({ params, platform, request }) => {
-	const table = await readTable(platform?.env?.PUBLISHING_STATE, params.id);
+	const table = await readTable(tablesStore(platform?.env), params.id);
 	const draft = !!table && !isPublished(table);
-	if (!table || (draft && !(await isOwner(request, platform?.env)) && !(await passFor(request, platform?.env?.PUBLISHING_STATE, table.id)))) return Response.json({ error: 'No such table.' }, { status: 404, headers: PRIVATE });
+	if (!table || (draft && !(await ownsTable(request, platform?.env, table)) && !(await passFor(request, platform?.env?.STATE, table.id)))) return Response.json({ error: 'No such table.' }, { status: 404, headers: PRIVATE });
 	return Response.json({ table }, { headers: draft ? PRIVATE : { 'cache-control': 'no-cache' } });
 };
 
@@ -20,16 +20,22 @@ export const GET: RequestHandler = async ({ params, platform, request }) => {
  * and then; `keep` leaves it there whatever the time (an old version brought back).
  */
 export const PUT: RequestHandler = async ({ params, request, platform }) => {
-	// A browser holding an editing pass (a table opened from the Claude connector) saves that one table, and can't publish it.
-	const state = platform?.env?.PUBLISHING_STATE;
-	const onPass = !!state && (await passMayEdit(request, state, params.id));
-	const bucket = onPass ? state : await ownerBucket(request, platform?.env);
-	if (bucket instanceof Response) return bucket;
-	const table = await readTable(bucket, params.id);
-	if (!table) return Response.json({ error: 'No such table.' }, { status: 404, headers: PRIVATE });
+	const env = platform?.env;
+	const store = tablesStore(env);
+	// A browser holding an editing pass saves that one table, and can't publish it.
+	const onPass = !!store && (await passMayEdit(request, store.bucket, params.id));
+	let table: Table | null;
+	if (onPass) {
+		table = await readTable(store, params.id);
+	} else {
+		const allowed = await ownerWrite(request, env, params.id);
+		if (allowed instanceof Response) return allowed;
+		table = allowed.table;
+	}
+	if (!store || !table) return Response.json({ error: 'No such table.' }, { status: 404, headers: PRIVATE });
 
 	const body = (await request.json().catch(() => null)) as { name?: unknown; document?: unknown; published?: unknown; keep?: unknown } | null;
-	if (onPass && body?.published !== undefined) return Response.json({ error: 'Sign in to publish or unpublish a table.' }, { status: 403, headers: PRIVATE });
+	if (onPass && body?.published !== undefined) return Response.json({ error: 'Only the table’s owner can publish or unpublish it.' }, { status: 403, headers: PRIVATE });
 	const next: Table = { ...table };
 	if (body?.name !== undefined) {
 		const name = cleanName(body.name);
@@ -46,7 +52,15 @@ export const PUT: RequestHandler = async ({ params, request, platform }) => {
 		Object.assign(next, summarizeDocument(body.document));
 	}
 	next.updated = new Date().toISOString();
-	if (body?.document !== undefined) await writeTableDocument(bucket, next, table, { keep: body.keep === true });
-	else await writeTable(bucket, next);
+	if (body?.document !== undefined) await writeTableDocument(store, next, table, { keep: body.keep === true });
+	else await writeTable(store, next);
 	return Response.json({ table: toSummary(next) }, { headers: PRIVATE });
+};
+
+/** Deletes the table, its canvas and its history, for its owner. */
+export const DELETE: RequestHandler = async ({ params, request, platform }) => {
+	const allowed = await ownerWrite(request, platform?.env, params.id);
+	if (allowed instanceof Response) return allowed;
+	await deleteTable(allowed.store, params.id);
+	return Response.json({ deleted: true }, { headers: PRIVATE });
 };

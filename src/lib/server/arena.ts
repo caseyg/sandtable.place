@@ -1,7 +1,7 @@
 /**
  * Casey's private Are.na blocks and channels, searched for the signed-in owner only. They never go in
  * the public search index; the Worker reads them with the `ARENA_PAT` secret and keeps a copy in the
- * `PUBLISHING_STATE` bucket, which only the Worker can read, so a search doesn't page through Are.na.
+ * `STATE` bucket, which only the Worker can read, so a search doesn't page through Are.na.
  */
 import { arenaDocument, fetchArena, isOwn, isVisible, type ArenaDocument } from '$lib/arena';
 import { ARENA_ICON, type Block } from '$lib/tables';
@@ -18,7 +18,7 @@ interface Snapshot {
 
 export interface ArenaEnv {
 	ARENA_PAT?: string;
-	PUBLISHING_STATE?: R2Bucket;
+	STATE?: R2Bucket;
 }
 
 /** Fetches Casey's items with the token and keeps the ones only Casey can see. */
@@ -39,10 +39,10 @@ async function readSnapshot(bucket: R2Bucket | undefined): Promise<Snapshot | nu
 export async function privateArena(env: ArenaEnv, waitUntil?: (promise: Promise<unknown>) => void, fetcher?: typeof fetch): Promise<ArenaDocument[]> {
 	const token = env.ARENA_PAT;
 	if (!token) return [];
-	const cached = await readSnapshot(env.PUBLISHING_STATE);
+	const cached = await readSnapshot(env.STATE);
 	if (cached && Date.now() - cached.fetched < FRESH_MS) return cached.documents;
 	const refresh = fetchPrivateArena(token, fetcher).then(async (snapshot) => {
-		await env.PUBLISHING_STATE?.put(KEY, JSON.stringify(snapshot), { httpMetadata: { contentType: 'application/json' } });
+		await env.STATE?.put(KEY, JSON.stringify(snapshot), { httpMetadata: { contentType: 'application/json' } });
 		return snapshot.documents;
 	});
 	if (cached && waitUntil) {

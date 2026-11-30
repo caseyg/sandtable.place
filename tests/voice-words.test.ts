@@ -21,7 +21,7 @@ describe('known words, kept by the site', () => {
 	test('nobody but the signed-in owner can read or change them', async () => {
 		const store = bucket();
 		await changeWords(store, ['Otso'], []);
-		const event = (method: string) => ({ request: new Request('https://caseyagollan.com/api/tables/voice/words', { method, headers: { origin: 'https://caseyagollan.com', 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify({ add: ['x'] }) } : {}) }), platform: { env: { PUBLISHING_STATE: store } }, url: new URL('https://caseyagollan.com/api/tables/voice/words') }) as never;
+		const event = (method: string) => ({ request: new Request('https://caseyagollan.com/api/tables/voice/words', { method, headers: { origin: 'https://caseyagollan.com', 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify({ add: ['x'] }) } : {}) }), platform: { env: { STATE: store } }, url: new URL('https://caseyagollan.com/api/tables/voice/words') }) as never;
 		const read = await GET(event('GET'));
 		expect(read.status).toBe(404);
 		expect(await read.text()).not.toContain('Otso');

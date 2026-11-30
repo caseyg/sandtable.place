@@ -1,5 +1,6 @@
 import type { RequestHandler } from './$types';
-import { ownerRequest } from '$lib/server/owner-request';
+import { userRequest } from '$lib/server/accounts/session';
+import { personBucket } from '$lib/server/sources/person-bucket';
 import { sourceBackend, sourceBlock, sourcesFor } from '$lib/server/sources/access';
 import type { SourceHit } from '$lib/server/sources/index';
 import { pictureFile, type PictureBucket } from '$lib/server/sources/pictures';
@@ -10,8 +11,8 @@ export const prerender = false;
 const PRIVATE = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' };
 
 /**
- * The site's own copy of Casey's Readwise, Raindrop and Are.na, for the signed-in owner only.
- * Everyone else gets 401 before the copy is touched; there is no public way in.
+ * The signed-in person's own copy of their linked sources, and nobody else's: the copy is found by
+ * their session's user id. Anyone signed out gets 401 before a copy is touched.
  *
  * `GET` answers where each source's sync stands; with `?q=` (and optionally `source`, `limit`)
  * it searches and answers `{ total, hits, blocks }`, the blocks being what a table would hold.
@@ -29,9 +30,9 @@ const feedItem = (hit: SourceHit): FeedItem | null => (isFeedSource(hit.source) 
 const isoTime = (value: string | null) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined);
 
 export const GET: RequestHandler = async ({ request, url, platform }) => {
-	const session = await ownerRequest(request, platform?.env);
+	const session = await userRequest(request, platform?.env);
 	if (session instanceof Response) return session;
-	const backend = sourceBackend(platform?.env);
+	const backend = sourceBackend(platform?.env, session.id);
 	if (!backend) return Response.json({ available: false, sources: [] }, { headers: PRIVATE });
 	const query = url.searchParams.get('q');
 	const since = isoTime(url.searchParams.get('since'));
@@ -45,7 +46,8 @@ export const GET: RequestHandler = async ({ request, url, platform }) => {
 	const picture = url.searchParams.get('picture');
 	if (picture) {
 		const kept = await Promise.resolve(backend.keptPicture?.(picture)).catch(() => null);
-		const bucket = (platform?.env as { PUBLISHING_STATE?: PictureBucket } | undefined)?.PUBLISHING_STATE;
+		const whole = platform?.env?.STATE;
+		const bucket = whole ? (personBucket(whole, session.id) as unknown as PictureBucket) : undefined;
 		const file = kept && bucket ? await bucket.get(pictureFile(kept.hash)) : null;
 		if (!kept || !file) return new Response(null, { status: 404, headers: PRIVATE });
 		// Someone else's file, served from this site's address: shown as a picture and allowed nothing else.
@@ -72,9 +74,9 @@ export const GET: RequestHandler = async ({ request, url, platform }) => {
 
 /** Starts a sync now, wherever this is (a branch preview only syncs when asked). Answers where each source stands. */
 export const POST: RequestHandler = async ({ request, platform }) => {
-	const session = await ownerRequest(request, platform?.env, { write: true });
+	const session = await userRequest(request, platform?.env, { write: true });
 	if (session instanceof Response) return session;
-	const backend = sourceBackend(platform?.env);
+	const backend = sourceBackend(platform?.env, session.id);
 	if (!backend) return Response.json({ error: 'The source cache isn’t set up here.' }, { status: 503, headers: PRIVATE });
 	const asked = request.headers.get('content-type')?.includes('json') ? ((await request.json().catch(() => null)) as { read?: unknown } | null) : null;
 	if (typeof asked?.read === 'number' && Number.isFinite(asked.read)) {

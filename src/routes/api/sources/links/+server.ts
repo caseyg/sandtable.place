@@ -1,0 +1,74 @@
+import type { RequestHandler } from './$types';
+import { PRIVATE, userRequest } from '$lib/server/accounts/session';
+import { sourceBackend } from '$lib/server/sources/access';
+import { setIndexing } from '$lib/server/sources/indexing';
+import { cleanAccount, cleanUrls, isSourceId, sourceInfo } from '$lib/source-links';
+
+export const prerender = false;
+
+const fail = (error: string, status = 400) => Response.json({ error }, { status, headers: PRIVATE });
+
+/** The person's links, what each would bring, and the estimate. */
+export const GET: RequestHandler = async ({ request, platform }) => {
+	const viewer = await userRequest(request, platform?.env);
+	if (viewer instanceof Response) return viewer;
+	const backend = sourceBackend(platform?.env, viewer.id);
+	if (!backend?.overview) return Response.json({ available: false }, { headers: PRIVATE });
+	return Response.json({ available: true, ...(await backend.overview()), status: await backend.status() }, { headers: PRIVATE });
+};
+
+/**
+ * `{ action: 'link', source, account?, urls?, token?, scope? }` links a source or changes what is
+ * included; `{ action: 'unlink', source }` removes it and everything copied from it;
+ * `{ action: 'survey', source }` looks again; `{ action: 'start' }` and `{ action: 'pause' }` start
+ * and stop copying.
+ */
+export const POST: RequestHandler = async ({ request, platform }) => {
+	const viewer = await userRequest(request, platform?.env, { write: true });
+	if (viewer instanceof Response) return viewer;
+	const backend = sourceBackend(platform?.env, viewer.id);
+	if (!backend?.link || !backend.unlink || !backend.start || !backend.pause || !backend.survey || !backend.overview) return fail('Sources aren’t set up here.', 503);
+	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+	const action = body?.action;
+	try {
+		if (action === 'start') {
+			const overview = await backend.start(viewer.id);
+			await setIndexing(platform?.env?.DB, viewer.id, true);
+			return Response.json(overview, { headers: PRIVATE });
+		}
+		if (action === 'pause') {
+			const overview = await backend.pause(viewer.id);
+			await setIndexing(platform?.env?.DB, viewer.id, false);
+			return Response.json(overview, { headers: PRIVATE });
+		}
+		const source = body?.source;
+		if (!isSourceId(source)) return fail('No such source.');
+		if (action === 'unlink') return Response.json(await backend.unlink(viewer.id, source), { headers: PRIVATE });
+		if (action === 'survey') {
+			await backend.survey(source);
+			return Response.json(await backend.overview(), { headers: PRIVATE });
+		}
+		if (action !== 'link') return fail('Nothing to do.');
+		const info = sourceInfo(source)!;
+		const given: { source: typeof source; account?: string; urls?: string[]; token?: string; scope?: unknown } = { source, scope: body?.scope };
+		if (info.ask.kind === 'account' && body?.account !== undefined) {
+			const account = cleanAccount(source, body.account);
+			if (!account) return fail(`That doesn’t look like a ${info.ask.label.toLowerCase()}.`);
+			given.account = account;
+		}
+		if (info.ask.kind === 'urls' && body?.urls !== undefined) {
+			const urls = cleanUrls(body.urls);
+			if (!urls.length) return fail('Add at least one address.');
+			given.urls = urls;
+		}
+		if (info.ask.kind === 'token' && typeof body?.token === 'string' && body.token.trim()) {
+			const token = body.token.trim();
+			if (!/^[A-Za-z0-9]{20,100}$/.test(token)) return fail('That doesn’t look like a Readwise access token.');
+			given.token = token;
+		}
+		return Response.json(await backend.link(viewer.id, given), { headers: PRIVATE });
+	} catch (error) {
+		console.error(JSON.stringify({ event: 'source_link_failed', action, message: String((error as Error)?.message ?? error).slice(0, 160) }));
+		return fail('That didn’t go through. Try again in a moment.', 500);
+	}
+};

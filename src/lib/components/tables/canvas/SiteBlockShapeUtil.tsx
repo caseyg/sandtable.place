@@ -9,7 +9,6 @@ import { siteBlockMigrations, siteBlockProps } from '$lib/table-shape-schema';
 import { arrivalMeta, blockProps, blockSize, fitsToPost, type SiteBlockProps } from '$lib/table-block-props';
 
 export { arrivalMeta, blockProps, blockSize, fitsToPost, type SiteBlockProps };
-import { wikiHref } from '$lib/wiki/links';
 import { quoteSize } from '$lib/table-pieces';
 import { copyWidthFor, hasCopies, SCREENSHOT_COPIES, sizedPicture } from '$lib/table-render';
 import { canClip, CLIP_SCALE, isClipping } from '$lib/table-clipping';
@@ -49,7 +48,7 @@ export function blockOf(props: SiteBlockProps): Block {
 /** Opens what a block shows in a new tab, so the table stays as it was. A cag.wiki page opens in the wiki browser. */
 export function openBlock(shape: SiteBlockShape) {
 	const block = blockOf(shape.props);
-	window.open(new URL(wikiHref(block.url) ?? blockHref(block, location.origin), location.origin).href, '_blank', 'noopener');
+	window.open(new URL(blockHref(block, location.origin), location.origin).href, '_blank', 'noopener');
 }
 
 

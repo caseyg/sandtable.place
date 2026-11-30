@@ -7,7 +7,7 @@ const notFound = () => new Response('Not found', { status: 404 });
 
 interface RoomEnv {
 	CURSORS?: DurableObjectNamespace;
-	PUBLISHING_STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>;
+	STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>;
 }
 
 /** The request as the room should see it: saying who is calling only when the Worker says so, whatever the browser sent. */
@@ -29,7 +29,7 @@ function withRole(request: Request, role: CallRole | null, passes: string[]): Re
  * A connection for a table's call (`?call=1`) is let through only for the owner or a guest with
  * an invitation, and the room is told which in a header set here.
  */
-export async function cursorRequest(request: Request, env: RoomEnv, owner: () => Promise<boolean> = async () => false): Promise<Response> {
+export async function cursorRequest(request: Request, env: RoomEnv, owner: (table: string) => Promise<boolean> = async () => false): Promise<Response> {
 	if (!env.CURSORS) return notFound();
 	const url = new URL(request.url);
 	if (!url.pathname.startsWith(`/parties/${CURSOR_PARTY}/`)) return notFound();

@@ -1,15 +1,10 @@
 <script lang="ts">
-	import type { TablePostAs } from '$lib/table-post';
 	import ActionMenu, { type ActionItem } from '../ui/ActionMenu.svelte';
 
 	interface Props {
 		/** Whether visitors can see the table. With `onpublish`, the menu has Publish or Unpublish. */
 		published?: boolean;
 		onpublish?: (published: boolean) => void;
-		/** With `onpost`, the menu starts a draft post with the table in it, live or as a picture. */
-		onpost?: (as: TablePostAs) => void;
-		/** A post is being made. */
-		posting?: boolean;
 		/** With `onhistory`, the menu opens the table's history: its past versions, to play back and bring back. */
 		onhistory?: () => void;
 		/** Something about saving worth saying: “Saving…”, “Couldn’t save”. Nothing while all is saved. */
@@ -17,29 +12,22 @@
 		align?: 'start' | 'end';
 	}
 
-	let { published = false, onpublish, onpost, posting = false, onhistory, status, align = 'start' }: Props = $props();
+	let { published = false, onpublish, onhistory, status, align = 'start' }: Props = $props();
 
 	const items = $derived<ActionItem[]>([
 		...(onpublish ? [{ value: 'publish', label: published ? 'Unpublish' : 'Publish', icon: 'globe' as const }] : []),
-		...(onhistory ? [{ value: 'history', label: 'History', icon: 'history' as const }] : []),
-		...(onpost
-			? [
-					{ value: 'post:embed', label: 'Embed the table', icon: 'frame' as const, group: 'New draft post', disabled: posting },
-					{ value: 'post:picture', label: 'A picture of the table', icon: 'image' as const, group: 'New draft post', disabled: posting }
-				]
-			: [])
+		...(onhistory ? [{ value: 'history', label: 'History', icon: 'history' as const }] : [])
 	]);
 
 	function act(value: string) {
 		if (value === 'publish') onpublish?.(!published);
 		else if (value === 'history') onhistory?.();
-		else if (value.startsWith('post:')) onpost?.(value.slice(5) as TablePostAs);
 	}
 </script>
 
 <!--
 	The table as a document, beside its name: whether it is a draft or published, and what is done
-	with the whole of it (publish, its history, a post made from it). Saving is mentioned only while it is
+	with the whole of it (publish, its history). Saving is mentioned only while it is
 	under way or has failed.
 -->
 <span class="table-document">

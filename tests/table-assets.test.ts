@@ -85,7 +85,7 @@ function bucketOf(held: Record<string, { bytes: string; type: string }>) {
 
 const event = (url: string, bucket: unknown, init?: RequestInit) => {
 	const address = new URL(url, 'https://caseyagollan.com');
-	return { params: { name: address.pathname.split('/').pop()! }, url: address, request: new Request(address, init), platform: { env: { PUBLISHING_STATE: bucket } } } as unknown as Parameters<typeof GET>[0];
+	return { params: { name: address.pathname.split('/').pop()! }, url: address, request: new Request(address, init), platform: { env: { STATE: bucket } } } as unknown as Parameters<typeof GET>[0];
 };
 
 describe('reading and keeping a table’s files', () => {

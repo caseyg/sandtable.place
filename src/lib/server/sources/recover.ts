@@ -10,7 +10,7 @@
  *
  * Nothing here asks anyone but the picture's own host and the saved page's.
  */
-import { safePublicFetch, type PublicFetcher } from '../publishing/public-fetch';
+import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
 import type { SourceIndex } from './index';
 import { PictureGone, inTurn, keepPicture, type PictureEnv } from './pictures';
 
@@ -72,7 +72,7 @@ export async function pagePicture(address: string, fetcher?: PublicFetcher): Pro
  */
 export async function recoverPending(index: SourceIndex, env: RecoverEnv, { ms }: { ms: number }): Promise<RecoverReport> {
 	const report: RecoverReport = { sought: 0, back: 0, moved: 0, left: false };
-	if (!env.PUBLISHING_STATE) return report;
+	if (!env.STATE) return report;
 	const began = Date.now();
 	let stopped = false;
 	const kept = async (address: string, referer: string | undefined, now: string): Promise<boolean> => {

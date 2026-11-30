@@ -5,13 +5,15 @@
 	import BlockCard from './BlockCard.svelte';
 
 	interface Props {
-		table: Pick<TableSummary, 'name' | 'count' | 'updated' | 'preview' | 'published'>;
+		table: Pick<TableSummary, 'name' | 'count' | 'updated' | 'preview' | 'published' | 'ownerName'>;
+		/** Say whose table it is, on a list of everyone's. */
+		byline?: boolean;
 		href: string;
 		/** A picture of the whole table as it is laid out. Without one, the first blocks stand in. */
 		thumbnail?: string;
 	}
 
-	let { table, href, thumbnail }: Props = $props();
+	let { table, href, thumbnail, byline = false }: Props = $props();
 	let failed = $state(false);
 
 	const updated = $derived(new Date(table.updated).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }));
@@ -32,7 +34,7 @@
 		</div>
 	{/if}
 	<h2 class="name">{table.name}</h2>
-	<p class="meta">{#if !isPublished(table)}<Chip variant="soft" title="Only you can see this table">Draft</Chip>{/if}<span>{count} · {updated}</span></p>
+	<p class="meta">{#if !isPublished(table)}<Chip variant="soft" title="Only you can see this table">Draft</Chip>{/if}<span>{#if byline && table.ownerName}{table.ownerName} · {/if}{count} · {updated}</span></p>
 </a>
 
 <style>

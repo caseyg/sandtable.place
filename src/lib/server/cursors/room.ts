@@ -17,7 +17,7 @@ interface CallSeat {
 }
 
 interface RoomEnv {
-	PUBLISHING_STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>;
+	STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>;
 	TABLE_SYNC?: DurableObjectNamespace;
 }
 
@@ -159,7 +159,7 @@ export class CursorRoom extends Server {
 		if (!target || !seat || seat.role === 'owner') return;
 		const passes = seat.passes ?? [];
 		const env = this.env as RoomEnv;
-		await revokePasses(env.PUBLISHING_STATE, passes).catch((error) => console.error(JSON.stringify({ event: 'call_remove_failed', message: String(error) })));
+		await revokePasses(env.STATE, passes).catch((error) => console.error(JSON.stringify({ event: 'call_remove_failed', message: String(error) })));
 		for (const other of [...this.getConnections<CallSeat>(CALL)]) {
 			const held = seated(other);
 			if (!held || held.role === 'owner' || (other.id !== id && !held.passes?.some((pass) => passes.includes(pass)))) continue;

@@ -1,11 +1,11 @@
 /**
- * The Add menu's feed of what was posted and saved lately, for a weekly roundup: the site's posts
- * and Casey's Are.na, Raindrop and Readwise as one list, newest first, a group for each day.
+ * The Add menu's feed of what was saved lately, for a weekly roundup: the signed-in person's own
+ * linked sources as one list, newest first, a group for each day.
  * Shared by the menu, the routes that serve it and their tests.
  */
 import { mergeSame, type Block } from './tables';
 
-export type FeedSource = 'post' | 'arena' | 'raindrop' | 'readwise';
+export type FeedSource = 'post' | 'arena' | 'bluesky' | 'mastodon' | 'raindrop' | 'websites' | 'readwise';
 
 /** One thing in the feed: the block it would be on a table, and when it was posted or saved. */
 export interface FeedItem {
@@ -21,9 +21,11 @@ export interface FeedItem {
 export const feedSources = (item: FeedItem): FeedSource[] => [item.source, ...(item.also ?? [])];
 
 export const FEED_SOURCES: { value: FeedSource; label: string; icon: string }[] = [
-	{ value: 'post', label: 'Posts', icon: '📡' },
 	{ value: 'arena', label: 'Are.na', icon: '✳️' },
+	{ value: 'bluesky', label: 'Bluesky', icon: '🦋' },
+	{ value: 'mastodon', label: 'Mastodon', icon: '🐘' },
 	{ value: 'raindrop', label: 'Raindrop', icon: '💧' },
+	{ value: 'websites', label: 'Websites', icon: '🌐' },
 	{ value: 'readwise', label: 'Readwise', icon: '📖' }
 ];
 
@@ -111,11 +113,9 @@ export const RECENT_POSTS_PATH = '/posts/feed-data/recent.json';
 
 let posts: Promise<FeedItem[]> | undefined;
 
-/** The site's posts of the last month, read once per page; none when the list can't be had. */
-export function recentPosts(fetcher: Fetcher = fetch): Promise<FeedItem[]> {
-	posts ??= fetcher(RECENT_POSTS_PATH)
-		.then((response) => (response.ok ? (response.json() as Promise<FeedItem[]>) : []))
-		.catch(() => []);
+/** Posts of the site's own: Sandtable has none, so there are never any. */
+export function recentPosts(_fetcher: Fetcher = fetch): Promise<FeedItem[]> {
+	posts ??= Promise.resolve([]);
 	return posts;
 }
 
@@ -124,8 +124,8 @@ const SAVES_PAGE = 100;
 export const SAVES_MAX = 500;
 
 /**
- * What Casey saved to Are.na, Raindrop and Readwise since a time, from the site's own copy
- * (`/api/sources`), for the signed-in owner. Anyone else, or any failure, gets none.
+ * What the signed-in person saved since a time, from their own copy (`/api/sources`). Anyone
+ * signed out, or any failure, gets none.
  */
 export async function recentSaves(since: Date, fetcher: Fetcher = fetch): Promise<FeedItem[]> {
 	const items: FeedItem[] = [];

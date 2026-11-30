@@ -28,8 +28,6 @@ export const VOICE_LISTEN_PATH = '/api/tables/voice/listen';
 export const VOICE_REFINE_PATH = '/api/tables/voice';
 /** Where the browser sends what it noticed about a voice note (timings, what was done), for the Worker's log. */
 export const VOICE_LOG_PATH = '/api/tables/voice/log';
-/** Where a voice note's passages are sent to be kept as a chat (`voice-thread.ts`). */
-export const VOICE_THREAD_PATH = '/api/tables/voice/thread';
 /** Where the owner's known words are kept, the same on every device. */
 export const VOICE_WORDS_PATH = '/api/tables/voice/words';
 /** A pause this long ends a block when the transcriber doesn't mark pauses itself. */
@@ -575,6 +573,17 @@ export type VoiceLogEntry = Record<string, string | number | boolean | string[]>
 const LOG_KEY = /^[a-z][a-z_]{0,23}$/;
 const logged = (value: string, most = 400) => (value.length > most ? `${value.slice(0, most)}…` : value);
 
+/**
+ * The words in a log line: what was heard, written or answered. Sandtable's log is read by whoever
+ * runs the site, so these never reach it (`withoutWords`); timings, counts and states do.
+ */
+const SPOKEN = /^(heard|text|more|reply|ops|said|wrote|words|passage|transcript|note_text|label|name|terms|interim|final)$/;
+
+/** A log line with nothing anyone said or wrote left in it. */
+export function withoutWords(entry: VoiceLogEntry): VoiceLogEntry {
+	return Object.fromEntries(Object.entries(entry).filter(([key, value]) => !SPOKEN.test(key) && (typeof value !== 'string' || value.length <= 80))) as VoiceLogEntry;
+}
+
 /** What the browser sent to be logged, as lines that are safe to write: known shapes, bounded sizes, nothing nested. */
 export function cleanVoiceLog(body: unknown): VoiceLogEntry[] {
 	const events = (body as { events?: unknown } | null)?.events;
@@ -589,7 +598,7 @@ export function cleanVoiceLog(body: unknown): VoiceLogEntry[] {
 			else if (typeof value === 'boolean') entry[key] = value;
 			else if (Array.isArray(value)) entry[key] = value.filter((one): one is string => typeof one === 'string').slice(0, 12).map((one) => logged(one, 160));
 		}
-		return typeof entry.kind === 'string' ? [entry] : [];
+		return typeof entry.kind === 'string' ? [withoutWords(entry)] : [];
 	});
 }
 

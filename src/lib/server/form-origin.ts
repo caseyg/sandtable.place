@@ -10,11 +10,8 @@ export function sameOrigin(request: Request): boolean {
 	return (origin === null || origin === 'null') && request.headers.get('sec-fetch-site') === 'same-origin';
 }
 
-/** Preserve SvelteKit's form-origin policy except for the token-only protocol endpoint. */
-export function forbiddenForm(request: Request, routeId: string | null): boolean {
-	if ((routeId === '/micropub' || routeId === '/micropub/media')) return false;
-	const path = new URL(request.url).pathname;
-	if ((routeId === '/auth' || routeId === '/auth/[...path]') && ['/auth', '/auth/token', '/auth/revoke', '/auth/introspect'].includes(path)) return false;
+/** SvelteKit's form-origin policy, kept in the hook (the config turns its own off). */
+export function forbiddenForm(request: Request, _routeId: string | null): boolean {
 	const mime = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
 	return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) &&
 		['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'].includes(mime ?? '') &&

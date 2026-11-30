@@ -1,15 +1,17 @@
 /**
- * Readwise: every document in Reader's inbox, later, shortlist and archive with its whole text
- * and metadata, the highlights made in them, and what Casey highlighted elsewhere (Kindle and the
- * like, from the Readwise export). Reader's feed is left out: it is what Casey subscribes to, not
- * what Casey saved.
+ * Readwise: the one source that reads private data, with the access token the person pasted.
+ * Every document in the Reader locations they chose (inbox, later, shortlist, archive) with its
+ * whole text and metadata, the highlights made in them, and what they highlighted elsewhere
+ * (Kindle and the like, from the Readwise export), narrowed by their tags and dates. Reader's feed
+ * is left out: it is what they subscribe to, not what they saved.
  *
  * A pass walks a list of sub-passes, a page a step. Reader's list answers "changed after" for
  * each, so after the first pass a sync is a handful of requests. Reader does not say what was
  * deleted, so a document deleted there stays here.
  */
-import { flat, getJson, host, iso, linksIn, plainText, secret, webUrl } from './http';
-import type { LooseHighlight, SourceDocument, SourcePlugin, SourceRecord, SyncStep } from '../types';
+import { inScope } from '../../../source-links';
+import { flat, getJson, host, iso, linksIn, plainText, webUrl } from './http';
+import type { LooseHighlight, SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncStep } from '../types';
 
 const API = 'https://readwise.io/api';
 /** Reader's shelves by the API's names, and the names its interface uses. */
@@ -28,6 +30,9 @@ const PARSE_LIMIT = 150_000;
 
 interface Cursor { pass: number; page?: string; seen?: number }
 const LABELS = [...SHELVES.map(([, name]) => name), 'Highlights', 'Highlights from elsewhere'];
+/** What each pass is called in a person's choice of places: a Reader location, or `highlights` for both highlight passes. */
+const PASS_PLACE = [...SHELVES.map(([location]) => location), 'highlights', 'highlights'];
+export const READWISE_PLACES = [...SHELVES.map(([id, name]) => ({ id, name })), { id: 'highlights', name: 'Highlights' }];
 
 export interface ReaderRecord {
 	id: string; url?: string; source_url?: string | null; title?: string | null; author?: string | null; source?: string | null; category?: string; location?: string | null;
@@ -84,18 +89,39 @@ export function exportDocument(book: ExportBook): SourceDocument {
 
 export const readwise: SourcePlugin = {
 	id: 'readwise',
-	name: 'Readwise',
+	name: 'Readwise and Reader',
 	icon: '📖',
-	configured: (env) => !!secret(env, 'READWISE_ACCESS_TOKEN'),
+	configured: (link) => !!link?.token,
+	async survey(context): Promise<SourceSurvey> {
+		const headers = { authorization: `Token ${context.link?.token ?? ''}` };
+		try {
+			const counts = await Promise.all(SHELVES.map(async ([location]) => (await getJson<{ count?: number }>(context, 'Readwise', `${API}/v3/list/?location=${location}&limit=1`, headers)).count ?? 0));
+			const books = (await getJson<{ count?: number }>(context, 'Readwise', `${API}/v2/books/?page_size=1`, headers)).count ?? 0;
+			const tags = await getJson<{ results?: { name?: string; key?: string }[] }>(context, 'Readwise', `${API}/v3/tags/`, headers).catch(() => ({ results: [] }));
+			const items = counts.reduce((sum, count) => sum + count, 0) + books;
+			return {
+				items, pictures: Math.round(items * 0.6), places: [...SHELVES.map(([id, name], i) => ({ id, name, count: counts[i] })), { id: 'highlights', name: 'Highlights', count: books }],
+				tags: (tags.results ?? []).map((tag) => ({ name: flat(tag.name ?? tag.key) })).filter((tag) => tag.name)
+			};
+		} catch (error) {
+			return { items: 0, pictures: 0, problem: String(error).includes('401') ? 'Readwise didn’t accept that token.' : 'Readwise couldn’t be reached.' };
+		}
+	},
 	async sync(context, state): Promise<SyncStep> {
-		const headers = { authorization: `Token ${secret(context.env, 'READWISE_ACCESS_TOKEN')}` };
-		const cursor = (state.cursor as Cursor | undefined) ?? { pass: 0 };
+		const headers = { authorization: `Token ${context.link?.token ?? ''}` };
+		const scope = context.link?.scope ?? {};
+		const wanted = (pass: number) => !scope.places?.length || scope.places.includes(PASS_PLACE[pass]);
+		const first = PASSES.findIndex((_, pass) => wanted(pass));
+		if (first < 0) return { documents: [], done: true };
+		const cursor = (state.cursor as Cursor | undefined) ?? { pass: first };
 		const pass = PASSES[cursor.pass];
+		const following = PASSES.findIndex((_, i) => i > cursor.pass && wanted(i));
 		const next = (page: string | null | undefined, got = 0, total?: number | null): Pick<SyncStep, 'cursor' | 'done' | 'progress'> => {
 			const seen = (cursor.seen ?? 0) + got;
 			const progress = { label: LABELS[cursor.pass], part: cursor.pass, parts: PASSES.length, done: seen, ...(typeof total === 'number' ? { total: Math.max(total, seen) } : {}) };
-			return page ? { cursor: { pass: cursor.pass, page, seen }, done: false, progress } : cursor.pass + 1 < PASSES.length ? { cursor: { pass: cursor.pass + 1 }, done: false, progress: { ...progress, total: seen } } : { done: true };
+			return page ? { cursor: { pass: cursor.pass, page, seen }, done: false, progress } : following >= 0 ? { cursor: { pass: following }, done: false, progress: { ...progress, total: seen } } : { done: true };
 		};
+		const fits = (document: SourceDocument) => inScope({ ...scope, places: undefined }, document);
 
 		if (pass === 'export') {
 			const params = new URLSearchParams();
@@ -107,7 +133,9 @@ export const readwise: SourcePlugin = {
 			const documents: SourceRecord[] = [], highlights: LooseHighlight[] = [], removed: string[] = [], removedHighlights: string[] = [];
 			for (const book of books) {
 				if (book.is_deleted) { removed.push(bookId(book.user_book_id)); continue; }
-				documents.push({ document: exportDocument(book), raw: book });
+				const document = exportDocument(book);
+				if (!fits(document)) continue;
+				documents.push({ document, raw: book });
 				for (const highlight of book.highlights ?? []) {
 					if (highlight.is_deleted || !flat(highlight.text)) { removedHighlights.push(`v2:${highlight.id}`); continue; }
 					highlights.push({
@@ -133,7 +161,7 @@ export const readwise: SourcePlugin = {
 			}));
 			return { documents: [], highlights, ...next(data.nextPageCursor, records.length, data.count) };
 		}
-		const documents = records.filter((record) => !record.parent_id).map((record) => ({ document: readerDocument(record, (html, base) => (state.cautious || html.length > PARSE_LIMIT ? plainText(html) : context.markdown(html, base))), raw: record }));
+		const documents = records.filter((record) => !record.parent_id).map((record) => ({ document: readerDocument(record, (html, base) => (state.cautious || html.length > PARSE_LIMIT ? plainText(html) : context.markdown(html, base))), raw: record })).filter(({ document }) => fits(document));
 		return { documents, ...next(data.nextPageCursor, records.length, data.count) };
 	}
 };

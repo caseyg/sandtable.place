@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { mermaidBlocks } from './mermaidBlocks';
-	import { subscribeEmbeds } from './subscribeEmbeds';
 
 	interface Props {
 		/** Extra classes, e.g. microformats such as `e-content`. */
@@ -13,7 +12,7 @@
 </script>
 
 <!-- Mermaid code blocks are drawn as diagrams, and subscribe lines become the signup form, once the page is up. -->
-<div class="prose {className}" {@attach mermaidBlocks} {@attach subscribeEmbeds}>
+<div class="prose {className}" {@attach mermaidBlocks}>
 	{@render children()}
 </div>
 

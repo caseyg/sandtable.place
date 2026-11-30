@@ -58,14 +58,14 @@ export async function iceServers(env: CallEnv, ask: typeof fetch = fetch): Promi
  * invitation to that table (`table-pass.ts`), or nobody. `owner` is the Worker's own check of the
  * passkey session.
  */
-export async function callRole(request: Request, env: { PUBLISHING_STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'> }, table: string | null, owner: () => Promise<boolean>): Promise<CallRole | null> {
+export async function callRole(request: Request, env: { STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'> }, table: string | null, owner: (table: string) => Promise<boolean>): Promise<CallRole | null> {
 	if (!table || !validId(table)) return null;
-	if (await owner().catch(() => false)) return 'owner';
-	const pass = await passFor(request, env.PUBLISHING_STATE, table).catch(() => null);
+	if (await owner(table).catch(() => false)) return 'owner';
+	const pass = await passFor(request, env.STATE, table).catch(() => null);
 	return pass?.call ? (pass.callEdit ? 'guest' : 'viewer') : null;
 }
 
 /** The invitations a request's browser holds to a table, by the names they are stored under: none for the owner, who needs none. */
-export async function callPasses(request: Request, env: { PUBLISHING_STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'> }, table: string | null, role: CallRole): Promise<string[]> {
-	return role === 'owner' || !table ? [] : heldPasses(request, env.PUBLISHING_STATE, table).catch(() => []);
+export async function callPasses(request: Request, env: { STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'> }, table: string | null, role: CallRole): Promise<string[]> {
+	return role === 'owner' || !table ? [] : heldPasses(request, env.STATE, table).catch(() => []);
 }

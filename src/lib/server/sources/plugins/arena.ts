@@ -1,82 +1,97 @@
 /**
- * Are.na: the blocks and channels Casey made, and everything in Casey's own channels (which
- * includes blocks other people made that Casey connected). With `ARENA_PAT` private ones come
- * too; without it, only what anyone can see.
+ * Are.na: a person's public channels and the blocks in them, read without a token, so only what
+ * anyone visiting their profile can see. Private channels are never asked for.
  *
- * A pass has two parts. First Casey's own contents, most recently changed first, stopping at the
- * last sync. Then each channel that changed, a page at a time, which is what says which channel a
+ * A pass lists the person's channels, keeps those that are public (and among the ones they chose),
+ * then reads each channel's contents a page at a time; that is also what says which channels a
  * block is in. The first pass, and one a week, lists everything, which is how removals are noticed.
- *
- * Only what Casey made and anyone can see is marked public; a block someone else made, or anything
- * private or in a private channel only, is for the owner.
  */
-import { ARENA_USER, arenaDocument, isOwn, isVisible, type ArenaItem } from '../../../arena';
-import { flat, getJson, iso, secret, wantsFull, webUrl } from './http';
-import type { SourceDocument, SourcePlugin, SourceRecord, SyncContext, SyncStep } from '../types';
+import { arenaDocument, isVisible, type ArenaItem } from '../../../arena';
+import { inScope } from '../../../source-links';
+import { flat, getJson, iso, wantsFull, webUrl } from './http';
+import type { SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncContext, SyncStep } from '../types';
 
 const API = 'https://api.are.na/v3';
 const PAGE = 100;
 
-interface Channel { slug: string; title: string }
-interface Cursor { phase: 'items' | 'channels'; page: number; full: boolean; channels: Channel[]; ids: string[]; of?: number }
+interface Channel { slug: string; title: string; count?: number }
+interface Cursor { phase: 'channels' | 'contents'; page: number; full: boolean; channels: Channel[]; ids: string[]; of?: number }
 type Page = { data?: ArenaRecord[]; meta?: { has_more_pages?: boolean; total_count?: number; total_pages?: number } };
 export type ArenaRecord = ArenaItem & { content?: { markdown?: string | null; plain?: string | null } | null; description?: { markdown?: string | null; plain?: string | null } | null; attachment?: { filename?: string | null; url?: string | null; content_type?: string | null } | null };
 
-const channelUrl = (item: ArenaItem) => `https://www.are.na/${item.owner?.slug ?? ARENA_USER}/${item.slug ?? item.id}`;
+const channelUrl = (item: ArenaItem, user: string) => `https://www.are.na/${item.owner?.slug ?? user}/${item.slug ?? item.id}`;
 const channelId = (slug: string) => `channel:${slug}`;
+const available = (item: ArenaItem) => !item.state || item.state === 'available';
+/** Channels anyone can see (open and closed); never private ones, which Are.na doesn't show a guest anyway. */
+const isPublicChannel = (item: ArenaItem) => item.type === 'Channel' && available(item) && isVisible(item);
 
-export function arenaSourceDocument(item: ArenaRecord): SourceDocument {
+export function arenaSourceDocument(item: ArenaRecord, user: string): SourceDocument {
 	const about = arenaDocument(item);
-	const isPublic = isOwn(item) && isVisible(item);
 	if (item.type === 'Channel') {
 		return {
-			source: 'arena', id: channelId(item.slug ?? String(item.id)), kind: 'channel', title: about.title, url: channelUrl(item), ...(about.text ? { text: about.text } : {}), summary: about.detail,
-			tags: [], places: [], created: iso(item.created_at), updated: iso(item.updated_at), private: !isPublic, ...(typeof item.counts?.contents === 'number' ? { extra: { blocks: item.counts.contents } } : {})
+			source: 'arena', id: channelId(item.slug ?? String(item.id)), kind: 'channel', title: about.title, url: channelUrl(item, user), ...(about.text ? { text: about.text } : {}), summary: about.detail,
+			tags: [], places: [], created: iso(item.created_at), updated: iso(item.updated_at), private: false, ...(typeof item.counts?.contents === 'number' ? { extra: { blocks: item.counts.contents } } : {})
 		};
 	}
 	const open = `https://www.are.na/block/${item.id}`;
 	const page = item.type === 'Link' || item.type === 'Embed' ? webUrl(item.source?.url) : undefined;
 	const text = [item.content?.markdown ?? item.content?.plain, item.description?.markdown ?? item.description?.plain].map((part) => (typeof part === 'string' ? part.trim() : '')).filter(Boolean).join('\n\n');
 	const site = flat(item.source?.provider?.name).replace(/^www\./, '');
+	const image = webUrl(item.image?.src ?? item.image?.small?.src);
 	return {
 		source: 'arena', id: String(item.id), kind: about.kind, title: about.title, url: page ?? open, ...(page ? { openUrl: open } : {}), ...(text ? { text } : {}),
-		...(site ? { site } : {}), ...(flat(item.embed?.author_name) ? { author: flat(item.embed?.author_name) } : {}), ...(webUrl(item.image?.src ?? item.image?.small?.src) ? { image: webUrl(item.image?.src ?? item.image?.small?.src) } : {}),
-		tags: [], places: [], created: iso(item.created_at), updated: iso(item.updated_at), private: !isPublic,
-		extra: { ...(item.user?.slug && item.user.slug !== ARENA_USER ? { addedBy: item.user.slug } : {}), ...(flat(item.attachment?.filename) ? { file: flat(item.attachment?.filename) } : {}), ...(webUrl(item.source?.url) && !page ? { sourceUrl: webUrl(item.source?.url)! } : {}) }
+		...(site ? { site } : {}), ...(flat(item.embed?.author_name) ? { author: flat(item.embed?.author_name) } : {}), ...(image ? { image } : {}),
+		tags: [], places: [], created: iso(item.created_at), updated: iso(item.updated_at), private: false,
+		extra: { ...(item.user?.slug && item.user.slug !== user ? { addedBy: item.user.slug } : {}), ...(flat(item.attachment?.filename) ? { file: flat(item.attachment?.filename) } : {}), ...(webUrl(item.source?.url) && !page ? { sourceUrl: webUrl(item.source?.url)! } : {}) }
 	};
 }
 
-const available = (item: ArenaItem) => !item.state || item.state === 'available';
+async function publicChannels(context: SyncContext, user: string): Promise<Channel[]> {
+	const channels: Channel[] = [];
+	for (let page = 1; page <= 20; page++) {
+		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/users/${encodeURIComponent(user)}/contents?type=Channel&per=${PAGE}&page=${page}&sort=updated_at_desc`);
+		for (const item of data) if (isPublicChannel(item) && item.slug && (!item.owner?.slug || item.owner.slug === user)) channels.push({ slug: item.slug, title: item.title?.trim() || item.slug, count: item.counts?.contents });
+		if (!meta?.has_more_pages || !data.length) break;
+	}
+	return channels;
+}
 
 export const arena: SourcePlugin = {
 	id: 'arena',
 	name: 'Are.na',
 	icon: '◼︎',
-	// Public channels need no token, so Are.na is always there to read.
-	configured: () => true,
+	configured: (link) => !!link?.account,
+	async survey(context): Promise<SourceSurvey> {
+		const user = context.link?.account;
+		if (!user) return { items: 0, pictures: 0, problem: 'No username.' };
+		try {
+			const channels = await publicChannels(context, user);
+			const items = channels.reduce((sum, channel) => sum + (channel.count ?? 0), 0);
+			// Most Are.na blocks are pictures or links with a picture.
+			return { items, pictures: Math.round(items * 0.7), approximate: true, places: channels.map((channel) => ({ id: channel.slug, name: channel.title, count: channel.count })) };
+		} catch (error) {
+			return { items: 0, pictures: 0, problem: String(error).includes('404') ? 'There’s no Are.na user by that name.' : 'Are.na couldn’t be reached.' };
+		}
+	},
 	async sync(context: SyncContext, state): Promise<SyncStep> {
-		const token = secret(context.env, 'ARENA_PAT');
-		const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
-		const cursor = (state.cursor as Cursor | undefined) ?? { phase: 'items', page: 1, full: wantsFull(state, context.now()), channels: [], ids: [] };
+		const user = context.link?.account ?? '';
+		const scope = context.link?.scope ?? {};
+		const cursor = (state.cursor as Cursor | undefined) ?? { phase: 'channels', page: 1, full: wantsFull(state, context.now()), channels: [], ids: [] };
 
-		if (cursor.phase === 'items') {
-			const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/users/${ARENA_USER}/contents?per=${PAGE}&page=${cursor.page}&sort=updated_at_desc`, headers);
-			const since = cursor.full ? 0 : Date.parse(state.since ?? '') || 0;
-			const fresh = data.filter((item) => (Date.parse(item.updated_at ?? '') || Infinity) >= since);
-			const documents: SourceRecord[] = fresh.filter((item) => available(item) && isOwn(item)).map((item) => ({ document: arenaSourceDocument(item), raw: item, keepPlaces: true }));
-			const channels = [...cursor.channels, ...fresh.filter((item) => item.type === 'Channel' && item.slug && item.owner?.slug === ARENA_USER && available(item)).map((item) => ({ slug: item.slug!, title: item.title?.trim() || item.slug! }))];
-			const more = !!meta?.has_more_pages && data.length > 0 && fresh.length === data.length;
-			const pages = typeof meta?.total_pages === 'number' ? meta.total_pages : typeof meta?.total_count === 'number' ? Math.ceil(meta.total_count / PAGE) : undefined;
-			const progress = { label: 'Blocks and channels', part: 0, parts: 2, done: cursor.page, ...(pages ? { total: Math.max(pages, cursor.page) } : {}) };
-			if (more) return { documents, cursor: { ...cursor, page: cursor.page + 1, channels }, done: false, progress };
-			return channels.length ? { documents, cursor: { ...cursor, phase: 'channels', page: 1, channels, ids: [], of: channels.length }, done: false, progress: { ...progress, total: cursor.page } } : { documents, done: true, complete: cursor.full };
+		if (cursor.phase === 'channels') {
+			const all = await publicChannels(context, user);
+			const channels = scope.places?.length ? all.filter((channel) => scope.places!.includes(channel.slug)) : all;
+			if (!channels.length) return { documents: [], done: true, complete: true };
+			return { documents: [], cursor: { ...cursor, phase: 'contents', page: 1, channels, ids: [], of: channels.length }, done: false, progress: { label: 'Channels', part: 0, parts: 2, done: 1, total: 1 } };
 		}
 
 		const [channel, ...rest] = cursor.channels;
-		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/channels/${encodeURIComponent(channel.slug)}/contents?per=${PAGE}&page=${cursor.page}`, headers);
-		const blocks = data.filter((item) => item.type !== 'Channel' && available(item));
-		const documents: SourceRecord[] = blocks.map((item) => ({ document: arenaSourceDocument(item), raw: item, keepPlaces: true }));
-		const ids = [...cursor.ids, ...blocks.map((item) => String(item.id))];
+		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/channels/${encodeURIComponent(channel.slug)}/contents?per=${PAGE}&page=${cursor.page}`);
+		const blocks = data.filter((item) => item.type !== 'Channel' && available(item) && isVisible(item));
+		const documents: SourceRecord[] = blocks
+			.map((item) => ({ document: arenaSourceDocument(item, user), raw: item, keepPlaces: true }))
+			.filter(({ document }) => inScope({ ...scope, places: undefined }, document));
+		const ids = [...cursor.ids, ...documents.map((record) => record.document.id)];
 		const of = cursor.of ?? cursor.channels.length;
 		const progress = { label: 'Inside channels', part: 1, parts: 2, done: of - cursor.channels.length, total: of };
 		if (meta?.has_more_pages && data.length) return { documents, cursor: { ...cursor, page: cursor.page + 1, ids }, done: false, progress };

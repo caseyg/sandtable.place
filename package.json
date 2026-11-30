@@ -1,12 +1,11 @@
 {
-	"name": "caseyagollan-com",
+	"name": "sandtable",
 	"private": true,
 	"version": "2.0.0",
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
-		"prebuild": "git submodule update --init --recursive || true",
-		"build": "bun utils/build.ts",
+		"build": "vite build",
 		"preview": "bun run build && wrangler dev",
 		"preview:remote": "bun run build && wrangler dev --remote",
 		"deploy": "bun run build && wrangler deploy",
@@ -14,14 +13,11 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"backfill-social-snapshots": "bun utils/backfill-social-snapshots.ts",
-		"update-library-covers": "bun utils/update-library-covers.ts",
-		"update-library-metadata": "bun utils/update-library-metadata.ts --fetch",
-		"update-library": "bun utils/librarything-to-graph.js",
-		"build:search": "bun utils/build-search.ts",
 		"storybook": "storybook dev -p 6006 --no-open",
 		"build-storybook": "storybook build --disable-telemetry -o dist-storybook/storybook",
-		"deploy:storybook": "bun run build-storybook && wrangler deploy -c wrangler.storybook.jsonc"
+		"test": "bun test tests",
+		"db:migrate": "wrangler d1 migrations apply sandtable",
+		"db:migrate:local": "wrangler d1 migrations apply sandtable --local"
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^4.20251011.0",

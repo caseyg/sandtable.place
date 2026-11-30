@@ -1,19 +1,18 @@
 /**
  * The changes the assistant asks of a table that the page around the canvas makes, because they
  * start with a lookup the canvas doesn't do: search results, links, and a block given another
- * link. Shared by the table page and the table view inside Claude (`src/mcp-app/`), so both add
- * the same rich blocks. What only the table page can do (a page's pieces, PDF pages, tags) stays there.
+ * link. Used by the table page, for voice commands. What only the table page can do (a page's pieces, PDF pages, tags) stays there.
  */
 import type { TableApi } from './components/tables/canvas/TableEditor';
 import type { TableItem, TableOp, TableOpResult } from './table-agent';
-import { linkedBlock, type searchBlocks } from './table-sources';
+import { linkedBlock, sourceFilter, type SourceFilter } from './table-sources';
 import { blockKey, mergeBlocks, placedTest, type Block } from './tables';
 
 export interface PageOps {
 	api: TableApi;
 	/** The keys (`placedKeys`) of the blocks on the table now. */
 	placed: () => readonly string[];
-	search: typeof searchBlocks;
+	search: (query: string, filter?: SourceFilter, limit?: number) => Promise<Block[] | null>;
 	/** The site's address, which its own pages' links are told from others by. */
 	origin: string;
 }
@@ -26,7 +25,7 @@ export async function lookupOp(op: Looked, { api, placed, search, origin }: Page
 	switch (op.op) {
 		case 'add_from_search': {
 			const there = placedTest(placed());
-			const found = mergeBlocks((await search(op.query, op.filter ?? 'all')) ?? []).filter((block) => !there(block)).slice(0, op.limit ?? 6);
+			const found = mergeBlocks((await search(op.query, sourceFilter(op.filter))) ?? []).filter((block) => !there(block)).slice(0, op.limit ?? 6);
 			if (!found.length) return { ok: true, result: { added: [], note: 'Nothing new matched.' } };
 			const ids = api.addBlocks(found, op.at, { columns: op.columns ?? Math.min(found.length, 3), page: !!op.at, select: true });
 			return { ok: true, result: { added: ids.map((shapeId, index) => ({ id: bare(shapeId), title: found[index]?.title, url: found[index]?.url })) } };

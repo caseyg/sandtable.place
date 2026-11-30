@@ -10,7 +10,7 @@
  * page): it shows the table, changes nothing, lets its holder join the call there (`call`), and its
  * link can be opened for a day.
  *
- * Only a hash of each pass is kept, under `private/tables/passes/` in `PUBLISHING_STATE`.
+ * Only a hash of each pass is kept, under `private/tables/passes/` in `STATE`.
  */
 export const PASS_PARAM = 'pass';
 export const PASS_COOKIE = '__Host-table-pass';

@@ -99,8 +99,8 @@
 	<div class="dock"><BlockPicker {search} onadd={add} onclose={() => {}} query="a" /></div>
 </Story>
 
-<Story asChild name="Books, browsing">
-	<div class="dock"><BlockPicker {search} onadd={add} onclose={() => {}} filter="book" /></div>
+<Story asChild name="Are.na, browsing">
+	<div class="dock"><BlockPicker {search} onadd={add} onclose={() => {}} filter="arena" /></div>
 </Story>
 
 <Story asChild name="Are.na, browsing">

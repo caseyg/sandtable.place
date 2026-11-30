@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { ASSET_COPY, ASSET_MAX_BYTES, assetHash, assetKey, assetSrc, keepsType, validAssetName } from '$lib/table-assets';
-import { ownerBucket, PRIVATE } from '$lib/server/tables-api';
+import { PRIVATE, signedInWrite } from '$lib/server/tables-api';
 
 export const prerender = false;
 
@@ -13,7 +13,7 @@ const KEPT = { 'cache-control': 'public, max-age=31536000, immutable' };
  * be guessed.
  */
 export const GET: RequestHandler = async ({ params, url, platform, request }) => {
-	const bucket = platform?.env?.PUBLISHING_STATE;
+	const bucket = platform?.env?.STATE;
 	if (!bucket || !validAssetName(params.name)) return new Response('Not found', { status: 404 });
 	const copy = url.searchParams.get('w') === String(ASSET_COPY);
 	// A video is read a part at a time.
@@ -39,11 +39,12 @@ export const GET: RequestHandler = async ({ params, url, platform, request }) =>
 
 /**
  * Keeps a file under the name of what it holds (checked here), or with `?w=640` the lighter copy
- * of one already kept. The owner's alone.
+ * of one already kept. Anyone signed in: a name is what the file holds, so no one can replace another's.
  */
 export const PUT: RequestHandler = async ({ params, url, request, platform }) => {
-	const bucket = await ownerBucket(request, platform?.env);
-	if (bucket instanceof Response) return bucket;
+	const allowed = await signedInWrite(request, platform?.env);
+	if (allowed instanceof Response) return allowed;
+	const bucket = allowed.store.bucket;
 	const refuse = (error: string, status = 400) => Response.json({ error }, { status, headers: PRIVATE });
 	if (!validAssetName(params.name)) return refuse('That isn’t a file’s name.');
 	const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();

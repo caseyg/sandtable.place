@@ -303,6 +303,47 @@ export class SourceIndex {
 		this.sql.all('UPDATE docs_fts SET meta = ? WHERE rowid = ?', meta, rowid);
 	}
 
+	/** Takes out everything from one source: unlinking it. Returns how many documents went. */
+	removeSource(source: string): number {
+		const ids = this.sql.all<{ id: string }>('SELECT id FROM docs WHERE source = ?', source).map((row) => row.id);
+		this.sql.all('DELETE FROM highlights WHERE source = ?', source);
+		this.sql.all(`DELETE FROM state WHERE key = ?`, `sync:${source}`);
+		return this.remove(source, ids).length;
+	}
+
+	/** What a source holds, in brief: for taking out what no longer fits a person's choice. */
+	briefs(source: string): { id: string; created?: string; tags: string[]; places: string[] }[] {
+		return this.sql.all<{ id: string; created: string | null; tags: string; places: string }>('SELECT id, created, tags, places FROM docs WHERE source = ?', source)
+			.map((row) => ({ id: row.id, ...(row.created ? { created: row.created } : {}), tags: json<string[]>(row.tags, []), places: json<string[]>(row.places, []) }));
+	}
+
+	/**
+	 * Everything kept, a page at a time in the order it was first stored, for the person's own
+	 * download: each document whole, with its text, highlights, and the words read in its picture.
+	 */
+	exportPage(after: number, limit = 50): { next: number | null; documents: Record<string, unknown>[] } {
+		const rows = this.sql.all<Row & { embedded: string | null; image_embedded: string | null; synced_at: string }>('SELECT rowid, * FROM docs WHERE rowid > ? ORDER BY rowid LIMIT ?', after, limit);
+		const documents = rows.map((row) => {
+			const [{ body }] = this.sql.all<{ body: string }>('SELECT body FROM docs_fts WHERE rowid = ?', row.rowid);
+			const picture = row.image ? this.sql.all<{ text: string; about: string | null; model: string | null }>('SELECT text, about, model FROM image_text WHERE url = ?', row.image)[0] : undefined;
+			return {
+				source: row.source, id: row.id, kind: row.kind, title: row.title, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}), ...(row.summary ? { summary: row.summary } : {}),
+				...(row.author ? { author: row.author } : {}), ...(row.site ? { site: row.site } : {}), ...(row.image ? { image: row.image } : {}),
+				tags: json<string[]>(row.tags, []), places: json<string[]>(row.places, []), ...(row.created ? { created: row.created } : {}), ...(row.updated ? { updated: row.updated } : {}),
+				...(row.published ? { published: row.published } : {}), private: !!row.private, extra: json(row.extra, {}), links: json<string[]>(row.links, []), text: body,
+				highlights: this.highlightsOf(row.source, row.id, json<SourceHighlight[]>(row.own_highlights, [])),
+				...(picture ? { picture: { words: picture.text, about: picture.about ?? '', model: picture.model } } : {}),
+				indexed: { words: !!row.embedded, picture: !!row.image_embedded }, copied: row.synced_at
+			};
+		});
+		return { next: rows.length === limit ? rows[rows.length - 1].rowid : null, documents };
+	}
+
+	/** Every picture file kept, by its hash: for the download and for deleting it all. */
+	keptHashes(): string[] {
+		return this.sql.all<{ hash: string }>('SELECT DISTINCT hash FROM pictures WHERE hash IS NOT NULL').map((row) => row.hash);
+	}
+
 	/** After a pass that listed everything: what the source no longer holds. */
 	removeUnseen(source: string, before: string): string[] {
 		const ids = this.sql.all<{ id: string }>('SELECT id FROM docs WHERE source = ? AND synced_at < ?', source, before).map((row) => row.id);
@@ -322,10 +363,10 @@ export class SourceIndex {
 	}
 
 	/** Links with few words of their own whose page hasn't been read yet, newest first. */
-	thin(limit: number): { key: string; url: string }[] {
-		return this.sql.all<{ key: string; url: string }>(
-			"SELECT key, url FROM docs WHERE filled_at IS NULL AND words < ? AND kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND url LIKE 'http%' ORDER BY created DESC LIMIT ?", THIN, limit
-		);
+	thin(limit: number): { key: string; url: string; private: boolean }[] {
+		return this.sql.all<{ key: string; url: string; private: number }>(
+			"SELECT key, url, private FROM docs WHERE filled_at IS NULL AND words < ? AND kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND url LIKE 'http%' ORDER BY created DESC LIMIT ?", THIN, limit
+		).map((row) => ({ ...row, private: !!row.private }));
 	}
 
 	// ------------------------------------------------------------ words in pictures
@@ -412,6 +453,12 @@ export class SourceIndex {
 	}
 
 	/** Whether any save shows the picture at this address: only those are kept. */
+	/** Whether every document here that shows this picture is public: only then may its reading or vector be shared. */
+	pictureIsPublic(url: string): boolean {
+		const [row] = this.sql.all<{ shown: number; hidden: number }>('SELECT count(*) AS shown, sum(private) AS hidden FROM docs WHERE image = ?', url);
+		return !!row && row.shown > 0 && !row.hidden;
+	}
+
 	showsPicture(url: string): boolean {
 		return this.sql.all('SELECT 1 AS one FROM docs WHERE image = ? LIMIT 1', url).length > 0;
 	}

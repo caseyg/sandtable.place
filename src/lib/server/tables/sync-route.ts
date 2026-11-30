@@ -3,7 +3,7 @@ import { callPasses, callRole } from '../call';
 
 interface SyncEnv {
 	TABLE_SYNC?: DurableObjectNamespace;
-	PUBLISHING_STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>;
+	STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>;
 }
 
 const notFound = () => new Response('Not found', { status: 404 });
@@ -14,7 +14,7 @@ const notFound = () => new Response('Not found', { status: 404 });
  * Only this site's own pages may ask (a browser sends `Origin` on a WebSocket and on a POST), and
  * the room is told who is asking in a header set here, whatever the browser sent.
  */
-export async function tableSyncRequest(request: Request, env: SyncEnv, owner: () => Promise<boolean> = async () => false): Promise<Response> {
+export async function tableSyncRequest(request: Request, env: SyncEnv, owner: (table: string) => Promise<boolean> = async () => false): Promise<Response> {
 	const url = new URL(request.url);
 	const table = syncTable(url.pathname);
 	if (!env.TABLE_SYNC || !table) return notFound();

@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { arenaBlockId, arenaChannelSlug, remotePiecesUrl } from '$lib/table-pieces';
-import { isOwner } from '$lib/server/tables-api';
+import { viewerOf } from '$lib/server/accounts/session';
 import { arenaBlockLead, arenaChannelPieces, cachedChannelPieces, keptPagePieces, remotePagePieces, type PieceBucket } from '$lib/server/table-pieces';
 import { sourceBackend, sourcesFor } from '$lib/server/sources/access';
 import { PRIVATE } from '$lib/server/tables-api';
@@ -9,26 +9,24 @@ export const prerender = false;
 
 /**
  * Another site's paragraphs and pictures (and the links in each paragraph), for the Add menu when a link is selected:
- * `?url=https://…`. An Are.na channel's address gives its blocks instead, and an Are.na block's the pieces of the page it saved (or its own paragraphs). In production only the signed-in owner may ask, so the site doesn't
- * fetch pages for anyone; previews allow the `?owner=demo` table, as they do everything else.
+ * `?url=https://…`. An Are.na channel's address gives its blocks instead, and an Are.na block's the pieces of the page it saved (or its own paragraphs). Only someone signed in may ask,
+ * so the site doesn't fetch pages for anyone.
  *
- * What the site already holds is used before anything is asked for: its copy of Casey's saves (read as
- * whoever is asking, so only Casey is given what is private), then the pages read here before.
+ * What is already held is used before anything is asked for: the asker's own copy of their sources
+ * (never anyone else's), then public pages read here before (`commons/pieces/`). Are.na is only ever
+ * read as the public sees it: no token is passed.
  */
 export const GET: RequestHandler = async ({ url, request, platform }) => {
 	const address = remotePiecesUrl({ kind: 'link', url: url.searchParams.get('url') ?? '' });
 	if (!address) return Response.json({ error: 'That isn’t a web address.' }, { status: 400 });
-	// Production is every host this Worker answers on that isn't a branch preview or a local run, its workers.dev address included.
-	const elsewhere = !!platform?.env?.AUTH_PREVIEW_ISSUER || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-	const owner = await isOwner(request, platform?.env);
-	if (!elsewhere && !owner) return Response.json({ error: 'Only the owner can do that.' }, { status: 403 });
-	const sources = sourcesFor(sourceBackend(platform?.env), { owner });
+	const viewer = await viewerOf(request, platform?.env);
+	if (!viewer) return Response.json({ error: 'Sign in to take pieces from a page.' }, { status: 401, headers: PRIVATE });
+	const sources = sourcesFor(sourceBackend(platform?.env, viewer.id), { owner: true });
 	if (arenaChannelSlug(address)) {
-		// A channel's blocks come from the site's copy, else Are.na itself. Casey's private ones are for Casey alone: anyone else is shown what Are.na shows the public.
-		const env = platform?.env ?? {};
+		// A channel's blocks come from the asker's copy, else Are.na itself, as the public sees it.
 		try {
 			const kept = sources ? await cachedChannelPieces(address, sources).catch(() => null) : null;
-			const pieces = kept ?? (await arenaChannelPieces(address, { env: owner ? env : { ...env, ARENA_PAT: undefined } }));
+			const pieces = kept ?? (await arenaChannelPieces(address, { env: {} }));
 			return Response.json({ pieces }, { headers: PRIVATE });
 		} catch (error) {
 			console.error('Table pieces: Are.na channel failed:', address, error);
@@ -38,9 +36,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	let page = address;
 	if (arenaBlockId(address)) {
 		// A block leads to the page it saved, read below like any other, or to its own words.
-		const env = platform?.env ?? {};
 		try {
-			const lead = await arenaBlockLead(address, { sources, deps: { env: owner ? env : { ...env, ARENA_PAT: undefined } } });
+			const lead = await arenaBlockLead(address, { sources, deps: { env: {} } });
 			const next = lead.page ? remotePiecesUrl({ kind: 'link', url: lead.page }) : null;
 			if (!next || arenaBlockId(next) || arenaChannelSlug(next)) return Response.json({ pieces: lead.pieces ?? [], passages: lead.passages ?? [] }, { headers: PRIVATE });
 			page = next;
@@ -50,7 +47,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		}
 	}
 	try {
-		const bucket = platform?.env?.PUBLISHING_STATE as PieceBucket | undefined;
+		const bucket = platform?.env?.STATE as PieceBucket | undefined;
 		const { pieces, passages } = await keptPagePieces(page, { sources, bucket, read: (found) => remotePagePieces(page, undefined, undefined, found) });
 		return Response.json({ pieces, passages }, { headers: PRIVATE });
 	} catch (error) {

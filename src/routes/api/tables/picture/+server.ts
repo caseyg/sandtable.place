@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
-import { isOwner, PRIVATE } from '$lib/server/tables-api';
-import { publicAddress, safePublicImageFetch } from '$lib/server/publishing/public-fetch';
+import { PRIVATE, viewerFor } from '$lib/server/tables-api';
+import { publicAddress, safePublicImageFetch } from '$lib/server/net/public-fetch';
 
 export const prerender = false;
 
@@ -10,13 +10,13 @@ const refuse = (error: string, status: number) => Response.json({ error }, { sta
 const ASKING = { accept: 'image/avif,image/webp,image/jpeg,image/png,image/gif,image/*;q=0.8', 'user-agent': 'Mozilla/5.0 (compatible; ImageFetcher/1.0)' };
 
 /**
- * `?src=<address>` hands the signed-in owner's table page a picture from another site, so a
+ * `?src=<address>` hands a signed-in person's table page a picture from another site, so a
  * picture of the table can be drawn (`drawTable`): a browser may show another site's picture but
  * not read it back from a canvas unless that site allows it, and few do. Only public https
  * addresses are fetched, only pictures are passed on, and nothing is kept.
  */
 export const GET: RequestHandler = async ({ url, request, platform }) => {
-	if (!(await isOwner(request, platform?.env))) return refuse('Only the owner can do that.', 403);
+	if (!(await viewerFor(request, platform?.env))) return refuse('Sign in to do that.', 401);
 	const src = (url.searchParams.get('src') ?? '').slice(0, 2000);
 	if (!/^https:\/\//.test(src) || !publicAddress(src)) return refuse('That isn’t a public https address.', 400);
 	try {

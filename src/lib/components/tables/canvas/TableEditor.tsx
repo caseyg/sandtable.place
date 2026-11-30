@@ -34,9 +34,10 @@ import {
 import 'tldraw/tldraw.css';
 import { BLOCK_SHAPE, LINK_MARK, blockKey, linksOut, nextPlaced, placedKeys, placedTest, type Block, type LinkAs } from '$lib/tables';
 import { linkedBlock, richerBlock } from '$lib/table-sources';
-import type { ChatSelectionItem } from '$lib/chat';
+/** A selected thing as the page describes it: its id, kind, and title or first words. */
+export interface SelectionItem { id: string; type: string; title?: string }
 import type { LikeThing } from '$lib/table-feed';
-import { TABLE_PICTURE_MAX_BYTES, TABLE_PICTURE_MAX_SIDE, TABLE_PICTURE_MAX_SIDE_TOUCH } from '$lib/table-post';
+import { TABLE_PICTURE_MAX_BYTES, TABLE_PICTURE_MAX_SIDE, TABLE_PICTURE_MAX_SIDE_TOUCH } from '$lib/table-picture';
 import { drawTable } from './tablePicture';
 import { LOOK_MAX_SIDE, type TableItem, type TableLayout, type TableLink, type TableLook, type TableMapCard, type TableMapLink, type TableNote, type TableOp, type TablePlace, type TableStroke } from '$lib/table-agent';
 import type { ScreenBox } from '$lib/anchor-place';
@@ -99,7 +100,7 @@ export interface TableState {
 	/** Which grouping applies to what is selected: Group with two or more things, Ungroup with a group among them. */
 	arrange?: SelectionArrange;
 	/** Everything selected, briefly (id, kind, title or first words), for the chat to act on. */
-	selection: ChatSelectionItem[];
+	selection: SelectionItem[];
 	/** Every block whose tags can be read and changed (`tagRef`), in reading order, with whether it is selected. */
 	taggable: TaggableBlock[];
 	/** Whose view the canvas is following (`./follow`), by their connection to the page's room. */
@@ -759,7 +760,7 @@ function lineStyle(editor: Editor): LineStyle | undefined {
 	};
 }
 
-function selectionItem(editor: Editor, shape: TLShape): ChatSelectionItem {
+function selectionItem(editor: Editor, shape: TLShape): SelectionItem {
 	const id = shape.id.replace(/^shape:/, '');
 	if (editor.isShapeOfType(shape, BLOCK_SHAPE)) {
 		const props = (shape as SiteBlockShape).props;

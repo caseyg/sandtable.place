@@ -5,8 +5,8 @@
  */
 import Defuddle from 'defuddle';
 import { parseHTML } from 'linkedom';
-import { readableMarkdown } from '../chat/fetch-page';
-import { safePublicFetch, type PublicFetcher } from '../publishing/public-fetch';
+import { readableMarkdown } from '../net/fetch-page';
+import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
 import { linksIn } from './plugins/http';
 import type { PageText } from './sync';
 
@@ -15,7 +15,7 @@ const PAGE_BYTES = 800_000;
 
 export async function readPageText(address: string, fetcher?: PublicFetcher): Promise<PageText | null> {
 	if (!/^https:\/\//i.test(address)) return null;
-	const headers = { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; caseyagollan.com; +https://caseyagollan.com/)' };
+	const headers = { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; Sandtable/1.0; +https://sandtable.place/about/data)' };
 	const response = await (fetcher ?? ((target, init) => safePublicFetch(target, init, fetch, PAGE_BYTES)))(address, { headers, redirect: 'follow', signal: AbortSignal.timeout(12_000) });
 	if (!response.ok || !/html|xml/i.test(response.headers.get('content-type') ?? '')) { await response.body?.cancel(); return null; }
 	const base = response.url || address;

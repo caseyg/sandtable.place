@@ -95,7 +95,7 @@ describe('naming saved tables', () => {
 		await writeTable(r2, table('left1', UNTITLED, doc('B'), at(IDLE_MS + 1000)));
 		await writeTable(r2, table('old11', UNTITLED, doc('C'), at(RECENT_MS + 1000)));
 		await writeTable(r2, table('mine1', 'Mine', doc('D'), at(IDLE_MS + 1000)));
-		expect(await nameIdleTables({ PUBLISHING_STATE: r2 }, now, async (lines) => `About ${lines[0].slice(-1)}`)).toEqual({ named: 1, failed: 0 });
+		expect(await nameIdleTables({ STATE: r2 }, now, async (lines) => `About ${lines[0].slice(-1)}`)).toEqual({ named: 1, failed: 0 });
 		const names = Object.fromEntries((await listTables(r2)).map((one) => [one.id, one.name]));
 		expect(names).toEqual({ busy1: UNTITLED, left1: 'About B', old11: UNTITLED, mine1: 'Mine' });
 	});
@@ -104,8 +104,8 @@ describe('naming saved tables', () => {
 		const r2 = bucket();
 		const now = Date.parse('2026-11-28T12:00:00.000Z');
 		await writeTable(r2, table('blank', UNTITLED, null, new Date(now - IDLE_MS - 1000).toISOString()));
-		await nameIdleTables({ PUBLISHING_STATE: r2 }, now, async () => 'X');
-		expect(await nameIdleTables({ PUBLISHING_STATE: r2 }, now, async () => 'X')).toEqual({ skipped: true, named: 0, failed: 0 });
+		await nameIdleTables({ STATE: r2 }, now, async () => 'X');
+		expect(await nameIdleTables({ STATE: r2 }, now, async () => 'X')).toEqual({ skipped: true, named: 0, failed: 0 });
 	});
 
 	test('asked for, every untitled table is named, a few at a time', async () => {

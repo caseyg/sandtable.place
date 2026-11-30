@@ -10,7 +10,6 @@ export { default as SocialBlock } from './SocialBlock.svelte';
 export { default as BlockFeed } from './BlockFeed.svelte';
 export { default as BlockList } from './BlockList.svelte';
 export { default as BlockPicker } from './BlockPicker.svelte';
-export { default as TableAppView } from './TableAppView.svelte';
 export { default as TableCanvas, BLOCK_DRAG_TYPE, BLOCK_LINK_TYPE } from './TableCanvas.svelte';
 export { default as TableCard } from './TableCard.svelte';
 export { default as NewTableCard } from './NewTableCard.svelte';
@@ -26,7 +25,6 @@ export { default as TableToolbar } from './TableToolbar.svelte';
 export { default as TableViewBar } from './TableViewBar.svelte';
 export { default as TableWireframe } from './TableWireframe.svelte';
 export { default as TableBlock } from './TableBlock.svelte';
-export { default as SelectionTags } from './SelectionTags.svelte';
 export { default as VoiceControl, type VoiceView } from './VoiceControl.svelte';
 export type { TableApi, TableState, TaggableBlock } from './canvas/TableEditor';
 

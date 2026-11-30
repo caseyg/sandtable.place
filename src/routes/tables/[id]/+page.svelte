@@ -3,17 +3,16 @@
 	import { watchKeyboardGhost } from '$lib/keyboard-ghost';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
-	import { BlockPicker, MindMapHelp, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, SelectionTags, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
-	import { enableTags, loadTags, stage, tagsAfter, tagStore } from '$lib/tag-edits.svelte';
+	import { BlockPicker, MindMapHelp, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { createTable, listTables, nameOnLeave, postTable, readDemoTable, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
+	import { createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
 	import { versionLabel, type HistoryReader } from '$lib/table-history';
 	import { isUntitled, UNTITLED } from '$lib/table-names';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 	import { hashItem } from '$lib/table-search';
-	import { searchBlocks, withOwnerSources } from '$lib/table-sources';
+	import { withOwnerSources } from '$lib/table-sources';
 	import { likeKey, recentFeed, similarBlocks, type LikeThing } from '$lib/table-feed';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
@@ -23,17 +22,16 @@
 	import { blockPieces, pagePieces, pickPieces } from '$lib/table-pieces';
 	import { useClipContext } from '$lib/table-clipping';
 	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage } from '$lib/table-render';
-	import { wikiHref } from '$lib/wiki/links';
+	/** Sandtable has no wiki: no block's page is read through one. */
+	const wikiHref = () => null;
 	import { blockKey, isBlockKind, type Block, type LinkAs, type TableSummary } from '$lib/tables';
-	import { offerTable } from '$lib/site-chat.svelte';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { Call } from '$lib/call.svelte';
 	import { callIce, callInvite, callRoom } from '$lib/call-client';
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
 	import CallDock from '$lib/components/call/CallDock.svelte';
 	import { here, yields } from '$lib/here.svelte';
-	import { browserSource, voiceLogger, voiceRefiner, voiceThread, voiceWords, workerSource } from '$lib/voice-source';
-	import type { TablePostAs } from '$lib/table-post';
+	import { browserSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 
 	let { data }: { data: PageData } = $props();
@@ -42,7 +40,7 @@
 	const id = untrack(() => data.id);
 
 	let session = $state<TablesSession | null>(null);
-	// The owner's Add menu also finds private Are.na blocks and Raindrop bookmarks.
+	// The Add menu finds what the signed-in person linked: their own copy, nobody else's.
 	const ownerSearch = withOwnerSources();
 	/** What is like the selection, shown as it is found. */
 	const ownerSimilar = (things: LikeThing[], onpart?: (blocks: Block[]) => void, signal?: AbortSignal) => similarBlocks(things, 24, fetch, undefined, onpart, signal);
@@ -71,8 +69,8 @@
 	let pinnedWanted = $state(false);
 	let narrow = $state(false);
 	const pinned = $derived(pinnedWanted && !narrow);
-	// The week's feed: the site's posts, and for Casey what was saved to Are.na, Raindrop and Readwise.
-	const recent = $derived(recentFeed({ saves: session?.mode === 'owner' }));
+	// The week's feed: what the signed-in person saved lately, from their own copy.
+	const recent = $derived(recentFeed({ saves: !!session?.user }));
 
 	function remember(showing = adding) {
 		try {
@@ -203,8 +201,6 @@
 		},
 		close: () => showAdding(false)
 	};
-	/** The selection's tags are being edited, where its bar stands. */
-	let tagging = $state(false);
 	let renaming = $state(false);
 	let renameAnchor = $state<HTMLElement | null>(null);
 	let status = $state<'saved' | 'unsaved' | 'saving' | 'failed'>('saved');
@@ -212,18 +208,17 @@
 	/** A guest on the call, changing the table with everyone else. */
 	let guest = $state(false);
 	const editable = $derived(!!session && (session.mode !== 'visitor' || guest));
-	/** Changing the table without being its owner: a pass from the Claude connector, or a guest on a call. */
+	/** Changing the table without being its owner: an invitation's pass, or a guest on a call. */
 	const limited = $derived(session?.mode === 'pass' || guest);
-	const listHref = $derived(session?.mode === 'demo' ? '/tables/?owner=demo' : '/tables/');
-	/** A draft post being made from the table, or why it couldn't be. */
-	let posting = $state(false);
+	const listHref = '/tables/';
+	/** Why the last thing asked of the table (pages of a PDF) couldn't be done. */
 	let postError = $state('');
 	/** Saving is mentioned only while it is under way or has failed. */
-	const statusText = $derived(!editable ? undefined : posting ? 'Making the post…' : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
+	const statusText = $derived(!editable ? undefined : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
 
 	/**
 	 * A finished voice note block, asked of a model: corrected, and placed after the block it follows.
-	 * Nothing to ask (the demo, a Worker with no model) answers null and the block stays as heard.
+	 * Nothing to ask (a Worker with no model) answers null and the block stays as heard.
 	 */
 	const refineVoice = voiceRefiner(() => session?.csrf ?? '');
 
@@ -312,93 +307,24 @@
 	// The owner's voice note: the Worker's speech model where there is one, the browser's dictation otherwise.
 	// A word corrected by hand on the table is a word the voice note should know next time.
 	$effect(() => api?.voice.edits((before, after) => void voice.learn(before, after)));
-	// The owner's known words come from the site, so they are the same on every device.
-	$effect(() => { if (session?.mode === 'owner') void voice.syncWords(); });
+	// Known words come from the site, so they are the same on every device.
+	$effect(() => { if (session?.user) void voice.syncWords(); });
 	const logVoice = voiceLogger(() => session?.csrf ?? '');
-	// Each voice note is kept as a chat: what was said, and what was made of it.
-	const keepVoice = voiceThread(() => session?.csrf ?? '', () => (session?.mode === 'owner' && data.chat?.viewer?.owner ? { id, name } : undefined));
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(undefined, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: (entry) => { logVoice(entry); keepVoice(entry); }, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(undefined, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, refine: refineVoice, log: (entry) => { logVoice(entry); if (entry.kind === 'passage') keepVoice(entry); }, turn, storage: kept });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, refine: refineVoice, log: logVoice, turn, storage: kept });
 	$effect(() => callVoices.sync());
 	$effect(() => {
 		const on = voice.listening;
 		if (call.joined && call.role === 'owner') untrack(() => call.send({ type: 'listening', on }));
 	});
 
-	// Casey's chat (SiteChat, in the root layout) follows them here: this page offers it the
-	// table, the table's own thread for when no chat is going, and the changes the assistant asks for.
-	$effect(() => {
-		if (!data.chat?.viewer?.owner) return;
-		// What's selected goes with each message, so “these” means the cards Casey is pointing at.
-		return offerTable({ table: id, thread: data.chat.snapshot.thread.id, ontableop: tableOp, get selection() { return view.selection; }, deselect: () => api?.deselect() });
-	});
-
-	// Whoever can change the table may edit the tags of its blocks (posts, Raindrop, Readwise). They are read when asked for.
-	const canTag = $derived(editable && !!session && !limited);
-	$effect(() => {
-		if (canTag && session) enableTags(session);
-	});
-	/** Which things with tags are selected: Tags is offered for them, and its editor closes when they change. */
-	const tagSelection = $derived(view.taggable.filter((block) => block.selected).map((block) => block.id).sort().join('\n'));
-	$effect(() => {
-		void tagSelection;
-		tagging = false;
-	});
-
 	/**
-	 * “Tag these as X” from the chat: the blocks it names (ids, what a frame holds, or every block with
-	 * tags), read, and any change staged in the tag editor, opened over those blocks, for Casey to save. Nothing is saved from here.
-	 */
-	async function tagOp(op: Extract<TableOp, { op: 'tag' }>): Promise<TableOpResult> {
-		const { items } = (await api!.perform({ op: 'read' })) as { items: TableItem[] };
-		const strip = (value: string) => value.replace(/^shape:/, '');
-		let wanted: Set<string> | undefined;
-		if (op.inside) {
-			const name = op.inside.trim().toLowerCase();
-			const frame = items.find((item) => item.type === 'frame' && (item.id === strip(op.inside!) || item.text?.trim().toLowerCase() === name));
-			if (!frame) return { ok: false, error: `No frame is called “${op.inside}”. Give a frame’s id or name.` };
-			wanted = new Set([frame.id]);
-		} else if (op.ids?.length) wanted = new Set(op.ids.map(strip));
-		// A frame or group named stands for everything it holds.
-		for (let grew = !!wanted; grew && wanted; ) {
-			grew = false;
-			for (const item of items) if (item.parent && wanted.has(item.parent) && !wanted.has(item.id)) grew = !!wanted.add(item.id);
-		}
-		const blocks = view.taggable.filter((block) => !wanted || wanted.has(block.id));
-		if (!blocks.length) return { ok: false, error: wanted ? 'None of those have tags: only posts from this site, Raindrop bookmarks and Readwise items do.' : 'Nothing on this table has tags: only posts from this site, Raindrop bookmarks and Readwise items do.' };
-		const refs = [...new Set(blocks.map((block) => block.ref))];
-		await loadTags(refs);
-		const changing = !!(op.add?.length || op.remove?.length);
-		if (changing) {
-			// The editor shows the selection's tags: those blocks are selected first, and it opens once the table says so.
-			const wantedKey = blocks.map((block) => block.id).sort().join('\n');
-			await api!.perform({ op: 'select', ids: blocks.map((block) => block.id), zoom: false });
-			for (let waited = 0; tagSelection !== wantedKey && waited < 1500; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
-			await tick();
-			stage(refs, { add: op.add, remove: op.remove }, Object.fromEntries(blocks.map((block) => [block.ref, block.title])));
-			tagging = true;
-		}
-		const unread = refs.filter((ref) => !tagStore.known[ref] || tagStore.known[ref].error).length;
-		return {
-			ok: true,
-			result: {
-				blocks: blocks.length,
-				...(changing ? { staged: refs.filter((ref) => tagStore.staged[ref]).length, note: 'Staged, not saved. The tag editor is open on those blocks with the changes; Casey presses Save there.' } : {}),
-				tags: blocks.slice(0, 40).map((block) => ({ id: block.id, title: block.title.slice(0, 60), [changing ? 'tags_after' : 'tags']: tagsAfter(block.ref) })),
-				...(blocks.length > 40 ? { more: blocks.length - 40 } : {}),
-				...(unread ? { unread: `${unread} couldn’t be read just now; their changes are staged all the same.` } : {})
-			}
-		};
-	}
-
-	/** What the assistant asked of the table, done here so it animates, saves and undoes like Casey's own edits. */
-	/**
-	 * Where a PDF's page pictures are kept: Casey's go to the site's bucket, so each page is drawn once
-	 * and anyone who sees the table gets it; the demo keeps smaller ones in the table itself.
+	 * Where a PDF's page pictures are kept: pages drawn by someone signed in go to the site's bucket, so each
+	 * page is drawn once and anyone who sees the table gets it; anyone else keeps smaller ones in the table itself.
 	 */
 	function pdfStore(address: string): PdfStore {
-		if (session?.mode !== 'owner') {
+		if (!session?.user) {
 			return {
 				side: 800,
 				kept: async () => null,
@@ -498,7 +424,7 @@
 
 	async function tableOp(event: TableOpEvent): Promise<TableOpResult> {
 		if (!api || !editable) return { ok: false, error: 'The table isn’t ready to edit yet.' };
-		if (history) return { ok: false, error: 'Casey is looking through the table’s history; it can be changed once that is closed.' };
+		if (history) return { ok: false, error: 'The table’s history is open; it can be changed once that is closed.' };
 		const { type: _type, id: _id, ...op } = event;
 		// Search results, links and relinking are found the same way in the table view inside Claude.
 		if (isLookupOp(op)) return lookupOp(op, { api, placed: () => view.placed, search: ownerSearch, origin: location.origin });
@@ -517,7 +443,7 @@
 			case 'add_pdf_pages':
 				return addPdfPages(op, PDF_PAGES_AT_ONCE);
 			case 'tag':
-				return tagOp(op);
+				return { ok: false, error: 'Tags can’t be changed from Sandtable: it only reads what was saved.' };
 			case 'rename': {
 				const next = op.name.trim();
 				if (!next) return { ok: false, error: 'A table needs a name.' };
@@ -539,21 +465,11 @@
 		// A clipping's words are chosen again from its page's paragraphs, read as the Add menu reads a page.
 		useClipContext((block) => pagePieces(block, wikiHref).then((pieces) => pieces.filter((piece) => piece.kind === 'quote' && piece.excerpt).map((piece) => piece.excerpt!)));
 		void (async () => {
-			const found = await tablesSession();
-			// Opened from the Claude connector with a pass to change this table: it saves, but isn't the owner.
+			const found = await tablesSession(data.table?.owner);
+			// Opened from an invitation that lets it change this table: it saves, but isn't the owner.
 			session = found.mode === 'visitor' && data.pass?.edit && data.pass.csrf ? { mode: 'pass', csrf: data.pass.csrf } : found;
 			void listTables(session).then((list) => (tables = list));
-			if (!data.table) {
-				const local = session.mode === 'demo' ? readDemoTable(id) : null;
-				if (!local) {
-					missing = true;
-					return;
-				}
-				name = local.name;
-				published = local.published !== false;
-				document = local.document;
-				seed = local.seed;
-			}
+			if (!data.table) missing = true;
 		})();
 
 		const phone = window.matchMedia('(max-width: 600px)');
@@ -670,7 +586,6 @@
 	async function openHistory() {
 		if (!session || !api || history) return;
 		voice.stop();
-		tagging = false;
 		history = { moments: [{ at: new Date().toISOString(), now: true }], index: 0, playing: false, loading: true, restoring: false, error: '' };
 		try {
 			// What's waiting is saved first, so the line ends with the table as it is.
@@ -828,8 +743,8 @@
 		}
 	}
 
-	/** A whole-page screenshot can be taken of the block selected on its own, by Casey: it runs a browser and keeps a file. */
-	const canShoot = $derived(session?.mode === 'owner' && canRender(view.selected));
+	/** A whole-page screenshot can be taken of the block selected on its own, by someone signed in: it runs a browser and keeps a file. */
+	const canShoot = $derived(editable && !!session?.user && canRender(view.selected));
 	let shooting = $state(false);
 	// Which addresses are PDFs: one named `.pdf` is known at once, the rest are asked of the site once each.
 	let kinds = $state<Record<string, 'pdf' | 'page'>>({});
@@ -877,13 +792,12 @@
 		}
 	}
 
-	/** What the selection's bar and the right-click menu ask of the selection: its tags open here, the rest is the canvas's. */
+	/** What the selection's bar and the right-click menu ask of the selection. Tags aren't edited from here. */
 	function selectionAction(action: SelectionAction) {
-		if (action === 'tags') tagging = canTag && !!tagSelection;
-		else api?.selectionAction(action);
+		if (action !== 'tags') api?.selectionAction(action);
 	}
 
-	const selectionArrange = $derived(view.arrange ? { ...view.arrange, tags: canTag && !!tagSelection } : undefined);
+	const selectionArrange = $derived(view.arrange ? { ...view.arrange, tags: false } : undefined);
 
 	function layout(value: string, scope: LayoutScope) {
 		const op = layoutOp(value, scope, view.selection.map((item) => item.id));
@@ -899,23 +813,6 @@
 			console.error(error);
 			published = !next;
 			status = 'failed';
-		}
-	}
-
-	/** A new draft post with the table in it, framed live or as a picture of how it looks now; then on to the composer. */
-	async function post(as: TablePostAs) {
-		if (!session || !api || posting) return;
-		posting = true;
-		postError = '';
-		try {
-			// The post shows the table as saved, so what's waiting goes first.
-			await flush();
-			const picture = as === 'picture' ? await api.picture() : undefined;
-			if (as === 'picture' && !picture) throw new Error('There’s nothing on the table to picture yet.');
-			location.assign(await postTable(session, id, picture ?? undefined));
-		} catch (error) {
-			postError = String((error as Error)?.message ?? error).slice(0, 160);
-			posting = false;
 		}
 	}
 
@@ -937,9 +834,9 @@
 </script>
 
 <svelte:head>
-	<title>{name ? `${name} - ` : ''}Tables - Casey Gollan</title>
-	<meta name="description" content={name ? `${name}, a table by Casey Gollan` : 'A table by Casey Gollan'} />
-	<meta property="og:title" content="{name || 'Table'} - Casey Gollan" />
+	<title>{name ? `${name} - ` : ''}Sandtable</title>
+	<meta name="description" content={name ? `${name}, a table${data.by ? ` by ${data.by.name}` : ''} on Sandtable` : 'A table on Sandtable'} />
+	<meta property="og:title" content="{name || 'Table'} - Sandtable" />
 	<meta property="og:type" content="website" />
 </svelte:head>
 
@@ -947,17 +844,11 @@
 
 <Nav currentPage="tables" />
 
-{#snippet tagPanel()}
-	<SelectionTags taggable={view.taggable} onclose={() => (tagging = false)} />
-{/snippet}
-
 {#snippet documentMenu()}
 	{#if editable && session && !guest}
 		<TableDocumentMenu
 			{published}
 			onpublish={limited ? undefined : publish}
-			onpost={session.mode === 'owner' ? post : undefined}
-			{posting}
 			onhistory={limited ? undefined : () => (history ? closeHistory() : void openHistory())}
 			status={statusText}
 		/>
@@ -966,7 +857,6 @@
 
 <PageHeader trail={[{ ...TABLES_CRUMB, href: listHref }, nameSegment]} title={name || 'Table'} pinned={documentMenu} />
 
-<!-- Casey's docked chat takes the right side or, folded on a phone, the bottom: the canvas ends beside or above it (see .stage). -->
 <main class="stage" class:with-sidebar={working && adding && pinned}>
 	{#if !session && !missing}
 		<!-- Sent with the page, so the table's outline is there from the first paint. -->
@@ -1001,7 +891,6 @@
 					media: true,
 					voice: !limited ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
-					post: session.mode === 'owner',
 					history: !limited
 				}}
 				ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)}
@@ -1023,7 +912,6 @@
 				onfit={() => api?.zoomToFit()}
 				onvoice={voice.toggle}
 				onvoicechoice={(choice, on) => (voice[choice] = on)}
-				onpost={post}
 				onpublish={publish}
 				onhistory={() => void openHistory()}
 			/>
@@ -1075,7 +963,6 @@
 			onredo={() => api?.redo()}
 			onfit={() => api?.zoomToFit()}
 			onadd={add}
-			panel={tagging ? tagPanel : undefined}
 			onscreenshot={canShoot ? (pages) => void screenshot(pages) : undefined}
 			pdf={isPdf(view.selected)}
 			{shooting}
@@ -1102,8 +989,8 @@
 			<div class={pinned ? 'sidebar' : 'dock dock--picker'} data-covers={pinned ? undefined : 'top-right'}>
 				<BlockPicker
 					bind:this={picker}
-					search={session.mode === 'owner' ? ownerSearch : searchBlocks}
-					owner={session.mode === 'owner'}
+					search={session.user ? ownerSearch : async () => null}
+					owner={!!session.user}
 					placed={view.placed}
 					{source}
 					{like}
@@ -1111,11 +998,11 @@
 					sourceFrom={sourceIds}
 					onaddlinked={(blocks, from, as) => addListed(blocks, true, from, as)}
 					pieces={(block) => blockPieces(block, wikiHref)}
-					onscreenshot={session.mode === 'owner' && canRender(source) && sourceIds.length === 1 ? (pages) => void screenshot(pages, sourceIds[0]) : undefined}
+					onscreenshot={!!session.user && canRender(source) && sourceIds.length === 1 ? (pages) => void screenshot(pages, sourceIds[0]) : undefined}
 					pdf={isPdf(source)}
 					{shooting}
 					{recent}
-					similar={session.mode === 'owner' ? ownerSimilar : undefined}
+					similar={session.user ? ownerSimilar : undefined}
 					{pinned}
 					onpin={pin}
 					{prefer}
@@ -1140,7 +1027,7 @@
 					full={call.full}
 					listening={call.listening}
 					notice={call.notice}
-					onjoin={(as) => void call.join({ name: callAs === 'owner' ? 'Casey' : as })}
+					onjoin={(as) => void call.join({ name: callAs === 'owner' ? session?.user?.name || as : as })}
 					onleave={() => call.leave()}
 					onaudio={(on) => call.setAudio(on)}
 					onvideo={(on) => void call.setVideo(on)}
@@ -1230,23 +1117,6 @@
 			width: auto;
 		}
 
-	}
-
-	/* Casey's docked chat (SiteChat): a sidebar the canvas makes room for, or a sheet it ends above.
-	   Opening and folding the sheet only covers the canvas, so the camera stays put. */
-	@media (min-width: 900px) {
-		:global(html[data-chat-dock='side']) .stage {
-			right: calc(var(--chat-dock-width) + 2 * var(--nav-inset));
-		}
-
-		/* Both open: the sidebar stands beside the chat, and the canvas ends beside the sidebar. */
-		:global(html[data-chat-dock='side']) .stage.with-sidebar {
-			right: calc(var(--chat-dock-width) + var(--block-picker-width) + 3 * var(--nav-inset));
-		}
-	}
-
-	:global(html[data-chat-dock='sheet']) .stage {
-		bottom: calc(var(--chat-sheet-rest, 0px) - var(--keyboard-ghost, 0px));
 	}
 
 	.missing {

@@ -41,6 +41,11 @@ export interface Block {
 /** A table as the browse page lists it. */
 export interface TableSummary {
 	id: string;
+	/** The id of the person whose table it is. Only they change its settings, publish it or invite others. */
+	owner: string;
+	/** Their name and handle, where the summary was read with them (the browse page, a table's page). */
+	ownerName?: string;
+	ownerHandle?: string | null;
 	name: string;
 	/** ISO timestamps. */
 	created: string;
@@ -258,14 +263,14 @@ export function validDocument(value: unknown): boolean {
 	return JSON.stringify(value).length <= MAX_DOCUMENT_BYTES;
 }
 
-export function emptyTable(name: string, id = newTableId(), now = new Date().toISOString()): Table {
-	return { id, name, created: now, updated: now, count: 0, preview: [], document: null, published: false };
+export function emptyTable(name: string, owner: string, id = newTableId(), now = new Date().toISOString()): Table {
+	return { id, owner, name, created: now, updated: now, count: 0, preview: [], document: null, published: false };
 }
 
 /** Whether visitors may see a table: every table but a draft. */
 export const isPublished = (table: Pick<TableSummary, 'published'>) => table.published !== false;
 
-export function toSummary({ document: _document, versioned: _versioned, ...summary }: Table): TableSummary {
+export function toSummary({ document: _document, versioned: _versioned, ownerName: _name, ownerHandle: _handle, ...summary }: Table): TableSummary {
 	return summary;
 }
 
@@ -280,7 +285,7 @@ export function blockHref(block: Pick<Block, 'url'>, origin: string): string {
 	return new URL(block.url, origin).href;
 }
 
-const SITE_HOSTS = new Set(['caseyagollan.com', 'www.caseyagollan.com']);
+const SITE_HOSTS = new Set(['sandtable.place', 'www.sandtable.place']);
 
 /** A link pasted or typed in: this site's own pages keep a site path; the rest stay links. */
 export function linkBlock(input: string, origin?: string): Block | null {
@@ -297,7 +302,7 @@ export function linkBlock(input: string, origin?: string): Block | null {
 	const local = SITE_HOSTS.has(url.hostname) || (origin !== undefined && url.origin === origin);
 	const path = decodeURIComponent(url.pathname.replace(/\/+$/, ''));
 	const title = path && path !== '' ? `${host}${path}` : host;
-	if (local) return { kind: 'link', url: `${url.pathname}${url.search}${url.hash}`, title: path || 'caseyagollan.com', meta: 'caseyagollan.com', icon: '🏠' };
+	if (local) return { kind: 'link', url: `${url.pathname}${url.search}${url.hash}`, title: path || 'Sandtable', meta: 'sandtable.place', icon: '🏠' };
 	return { kind: 'link', url: url.href, title, meta: host, image: `/api/screenshot?url=${encodeURIComponent(url.href)}` };
 }
 

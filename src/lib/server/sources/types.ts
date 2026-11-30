@@ -1,3 +1,4 @@
+import type { SourceLink } from '../../source-links';
 /**
  * The shared shape of everything Casey keeps in other services, and what a source has to do to be
  * part of the site's own copy of it (`index.ts`, `sync.ts`). A source is a plugin: one file in
@@ -123,6 +124,8 @@ export interface SyncProgress {
 
 export interface SyncContext {
 	env: Record<string, unknown>;
+	/** The person's link for the plugin being synced: who they are there, and what they chose to include. */
+	link?: SourceLink;
 	fetcher: typeof fetch;
 	now: () => Date;
 	/** Turns a page's HTML into Markdown. */
@@ -134,14 +137,32 @@ export interface SourcePlugin {
 	/** The service's name as Casey reads it. */
 	name: string;
 	icon: string;
-	/** Whether the Worker has what it needs to read this source. */
-	configured(env: Record<string, unknown>): boolean;
+	/** Whether the person has linked this source. */
+	configured(link: SourceLink | undefined): boolean;
+	/**
+	 * What linking it would bring, before anything is copied: how many items and pictures, the
+	 * places and tags to choose from, and the earliest date. For the estimate and the filter.
+	 */
+	survey?(context: SyncContext): Promise<SourceSurvey>;
 	/**
 	 * The next piece of a sync. With no `state.cursor` a pass starts: everything changed since
 	 * `state.since`, or everything when that is absent. Must be safe to repeat: a step that fails
 	 * is asked for again with the same state.
 	 */
 	sync(context: SyncContext, state: SyncState): Promise<SyncStep>;
+}
+
+/** A look at a source before it is copied. Counts may be estimates (`approximate`). */
+export interface SourceSurvey {
+	items: number;
+	/** Items that carry a picture, so far as can be told. */
+	pictures: number;
+	approximate?: boolean;
+	places?: { id: string; name: string; count?: number }[];
+	tags?: { name: string; count?: number }[];
+	earliest?: string;
+	/** Why the survey couldn't be finished, in the person's terms. */
+	problem?: string;
 }
 
 export const documentKey = (source: string, id: string) => `${source}:${id}`;

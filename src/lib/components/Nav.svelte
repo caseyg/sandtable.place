@@ -1,40 +1,32 @@
 <script lang="ts">
-	import Search from './Search.svelte';
 	import SitePalette from './SitePalette.svelte';
 	import { Corner, SegmentedPill } from '$lib/components/ui';
 	import { onMount } from 'svelte';
-	import { ownerSignedIn } from '$lib/owner';
+	import { accountSession } from '$lib/account-client';
 	import { visibleSections, type Section } from '$lib/site-sections';
 
 	let {
 		currentPage,
-		onSearchResultClick,
-		condensed: forceCondensed = false,
-		owner: knownOwner = false
+		condensed: forceCondensed = false
 	}: {
-		/** The section being viewed; its segment is marked. Omit on pages outside all of them. */
+		/** The place being viewed; its segment is marked. Omit on pages outside all of them. */
 		currentPage?: Section;
-		onSearchResultClick?: (url: URL) => boolean;
 		/** Always show the condensed menu, as the nav does by itself when a page's trail needs the room. */
 		condensed?: boolean;
-		/** Show the owner's segments without asking the server, for a page that already knows. */
-		owner?: boolean;
 	} = $props();
 
-	let search: Search | undefined = $state();
 	// Set by the corner when the full row would leave a page's trail too little room, as on a phone.
 	let crowded = $state(false);
 	const condensed = $derived(forceCondensed || crowded);
-	// Owner-only sections (Chat, for now) appear once the owner's session is confirmed.
-	let signedIn = $state(false);
-	onMount(() => { ownerSignedIn().then((answer) => (signedIn = answer)); });
-	const owner = $derived(knownOwner || signedIn);
-	const sections = $derived(visibleSections(owner || currentPage === 'chat'));
-	// The owner's account closes the places, an emoji alone like Search after it. It is not a section.
-	const account = $derived(owner ? [{ href: '/account', label: 'Account', icon: '👤', iconOnly: true }] : []);
-	const segments = $derived([...sections.map(({ id, ...section }) => ({ ...section, current: currentPage === id })), ...account]);
+	// Who is signed in is asked once the page is up, so pages can be cached for everyone.
+	let who = $state<{ signedIn: boolean; admin: boolean; checked: boolean }>({ signedIn: false, admin: false, checked: false });
+	onMount(() => { void accountSession().then(({ user }) => (who = { signedIn: !!user, admin: !!user?.admin, checked: true })); });
+	const sections = $derived(visibleSections(who));
+	// The account (or signing in) closes the row, an emoji alone. It is not a section.
+	const account = $derived(who.signedIn ? [{ href: '/account/', label: 'Account', icon: '👤', iconOnly: true, current: currentPage === 'account' }] : who.checked ? [{ href: '/signin/', label: 'Sign in', current: false }] : []);
+	const segments = $derived([...sections.map(({ id, href, label, icon }) => ({ href, label, icon, current: currentPage === id })), ...account]);
 
-	// Condensed, the sections fold into one menu that names the section being viewed.
+	// Condensed, the places fold into one menu that names the one being viewed.
 	const current = $derived(sections.find(({ id }) => id === currentPage));
 	const menu = $derived([
 		{
@@ -62,12 +54,10 @@
 		{:else}
 			<SegmentedPill {segments} size="md" compact attached />
 		{/if}
-		<!-- Search is an action, not a place, so it closes the row in the corner itself. -->
-		<Search bind:this={search} onResultClick={onSearchResultClick} />
 	</div>
 </Corner>
 
-<SitePalette onSearch={(query) => search?.openWith(query)} />
+<SitePalette />
 
 <style>
 	.group {

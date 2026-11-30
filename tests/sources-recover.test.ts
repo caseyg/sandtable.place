@@ -57,7 +57,7 @@ describe('looking again for pictures that couldn’t be fetched', () => {
 			if (url === fine || url === now) return new Response(bytes(url), { headers: { 'content-type': 'image/jpeg' } });
 			return new Response(null, { status: 404 });
 		};
-		const env = { PUBLISHING_STATE: store, fetchPicture, fetchPage: async (url: string) => new Response(url === 'https://site.example/b' ? page(now) : url === 'https://site.example/c' ? page(lost) : '<html></html>', { headers: { 'content-type': 'text/html' } }) };
+		const env = { STATE: store, fetchPicture, fetchPage: async (url: string) => new Response(url === 'https://site.example/b' ? page(now) : url === 'https://site.example/c' ? page(lost) : '<html></html>', { headers: { 'content-type': 'text/html' } }) };
 		expect(await keepPending(index, env, { ms: 5000 })).toMatchObject({ kept: 1, failed: 3 });
 		index.failImageText(refused);
 		expect(index.pictureFailures()).toMatchObject({ total: 3, sought: 0, back: 0, moved: 0, why: [['Answered 404', 2], ['Answered 403', 1]], sources: [['raindrop', 2], ['readwise', 1]], years: [['2026', 1], ['2017', 1], ['2014', 1]] });

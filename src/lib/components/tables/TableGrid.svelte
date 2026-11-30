@@ -13,20 +13,24 @@
 		onNew?: () => void;
 		/** While a new table is being made. */
 		creating?: boolean;
+		/** Say whose each table is. */
+		byline?: boolean;
+		/** Said when there are none. */
+		empty?: string;
 	}
 
-	let { tables, href, thumbnail, onNew, creating = false }: Props = $props();
+	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.' }: Props = $props();
 </script>
 
 {#if tables.length || onNew}
 	<ul class="table-grid">
 		{#if onNew}<li><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
 		{#each tables as table (table.id)}
-			<li><TableCard {table} href={href(table.id)} thumbnail={thumbnail?.(table)} /></li>
+			<li><TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} /></li>
 		{/each}
 	</ul>
 {:else}
-	<p class="empty">No tables yet.</p>
+	<p class="empty">{empty}</p>
 {/if}
 
 <style>

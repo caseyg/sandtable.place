@@ -1,7 +1,18 @@
 /** What every plugin's requests share: a timeout, a name for the site, and one way of saying "slow down". */
 import { SourceBusy, type SyncContext } from '../types';
 
-const USER_AGENT = 'caseyagollan.com/1.0 (+https://caseyagollan.com/)';
+import { safePublicFetch } from '../../net/public-fetch';
+
+export const USER_AGENT = 'Sandtable/1.0 (+https://sandtable.place/about/data)';
+
+/**
+ * The context for hosts a person names (a Mastodon server, their website): every request goes
+ * through the public-Internet fetch, which refuses private and local addresses, up to `bytes`.
+ */
+export function publicContext(context: SyncContext, bytes = 4 * 1024 * 1024): SyncContext {
+	const fetcher = context.fetcher;
+	return { ...context, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => safePublicFetch(String(input instanceof Request ? input.url : input), init, fetcher, bytes)) as typeof fetch };
+}
 
 /** Reads JSON from a service. A 429 becomes `SourceBusy`, so the sync waits rather than fails. */
 export async function getJson<T>(context: SyncContext, source: string, url: string, headers: Record<string, string> = {}): Promise<T> {

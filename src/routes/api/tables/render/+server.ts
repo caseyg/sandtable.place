@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
-import { isOwner, ownerBucket, PRIVATE } from '$lib/server/tables-api';
-import { safePublicStream } from '$lib/server/publishing/public-fetch';
-import { PICTURE_HASH, pictureKey } from '$lib/server/maps/images';
+import { PRIVATE } from '$lib/server/tables-api';
+import { userRequest, viewerOf } from '$lib/server/accounts/session';
+import { safePublicStream } from '$lib/server/net/public-fetch';
 import { keepPdfPage, keepPdfPageCopy, keptPdfPage, keptPdfPages, MAX_PAGE_BYTES, MAX_PDF_BYTES, pageNumber, pdfPageCopyKey, pdfPageKey, renderAddress, renderKind, renderTarget } from '$lib/server/table-render';
 import { fullScreenshot, ScreenshotError } from '$lib/server/screenshot';
 import { fullScreenshotSrc, PDF_PAGE_COPY, type RenderAnswer } from '$lib/table-render';
@@ -12,34 +12,25 @@ const refuse = (error: string, status: number) => Response.json({ error }, { sta
 
 /**
  * The pages of a PDF as pictures, for tables (`table_render`, `$lib/table-render`):
- * - `?picture=<hash>` is a picture mirrored for a map's card.
  * - `?pdf=<address>&page=3` is the picture of page 3 once it has been kept, for anyone (a table is
  *   public); `&info` answers with its size and the PDF's page count instead of the picture, and
  *   `&w=640` with its lighter copy (the page itself where none was kept).
  * - `?pdf=<address>&kept` lists every page of it already kept, with their sizes.
  * - `?pdf=<address>` alone hands Casey's table page the PDF itself, to draw with pdf.js: other
  *   sites rarely allow a browser to read their files. Only public https addresses are fetched, and
- *   on caseyagollan.com only for the signed-in owner; previews allow the `?owner=demo` table.
- * - `?shot=<address>&title=` is the table's Screenshot button, for the signed-in owner: the address
- *   is found as the chat's `table_render` finds it (a site path, an Are.na block's file or link),
+ *   only for someone signed in.
+ * - `?shot=<address>&title=` is the table's Screenshot button, for someone signed in: the address
+ *   is found as a site path, an Are.na block's file or link,
  *   and a web page's whole-page screenshot is taken and kept. It answers with where the picture is
  *   served and its size, or that the address is a PDF, whose pages the table page draws itself.
  *   `&kind` only says which of the two it is, and takes nothing.
  */
 export const GET: RequestHandler = async ({ url, request, platform }) => {
-	// A map's mirrored picture (`table_map`, `$lib/server/maps/images`), by the hash it was kept under: for anyone, like the table it is on.
-	const picture = url.searchParams.get('picture');
-	if (picture !== null) {
-		const stored = PICTURE_HASH.test(picture) ? await platform?.env?.SCREENSHOTS?.get(pictureKey(picture)) : null;
-		// One the look-over hasn't cleared (a person, or never checked) is not served, whatever a table says.
-		if (!stored || stored.customMetadata?.people !== 'ok') return refuse('No such picture.', 404);
-		return new Response(stored.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=2592000, immutable', 'x-content-type-options': 'nosniff' } });
-	}
 	const shot = url.searchParams.get('shot');
 	if (shot !== null) {
 		const env = platform?.env;
-		if (!env || !(await isOwner(request, env))) return refuse('Only the owner can do that.', 403);
-		const target = await renderTarget({ env }, url.origin, shot.slice(0, 2000), url.searchParams.get('title')?.slice(0, 300) || undefined);
+		if (!env || !(await viewerOf(request, env))) return refuse('Sign in to do that.', 401);
+		const target = await renderTarget({ env: {} }, url.origin, shot.slice(0, 2000), url.searchParams.get('title')?.slice(0, 300) || undefined);
 		if ('error' in target) return refuse(target.error, 400);
 		const title = target.title ?? '';
 		const pdf = target.pdf ?? (await renderKind(target.address)) === 'pdf';
@@ -74,7 +65,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 
 	if (url.searchParams.has('kept')) return Response.json({ pages: await keptPdfPages(bucket, address) }, { headers: { 'cache-control': 'private, no-store' } });
 
-	if (url.hostname === 'caseyagollan.com' && !(await isOwner(request, platform?.env))) return refuse('Only the owner can do that.', 403);
+	if (!(await viewerOf(request, platform?.env))) return refuse('Sign in to do that.', 401);
 	try {
 		const response = await safePublicStream(address, { headers: { accept: 'application/pdf,*/*;q=0.5' }, signal: request.signal }, fetch, MAX_PDF_BYTES);
 		if (!response.ok) { await response.body?.cancel(); return refuse(`${new URL(address).host} answered ${response.status}.`, 502); }
@@ -93,11 +84,12 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 };
 
 /**
- * Keeps one page's picture, drawn on Casey's table page: `?pdf=<address>&page=3&w=1236&h=1600&pages=15`,
- * a JPEG body. `?pdf=<address>&page=3&copy=640` keeps its lighter copy instead. Owner only.
+ * Keeps one page's picture, drawn on a table page: `?pdf=<address>&page=3&w=1236&h=1600&pages=15`,
+ * a JPEG body. `?pdf=<address>&page=3&copy=640` keeps its lighter copy instead. Anyone signed in;
+ * the first drawing of a page stands (`keepPdfPage`).
  */
 export const PUT: RequestHandler = async ({ url, request, platform }) => {
-	const allowed = await ownerBucket(request, platform?.env);
+	const allowed = await userRequest(request, platform?.env, { write: true });
 	if (allowed instanceof Response) return allowed;
 	const bucket = platform?.env?.SCREENSHOTS;
 	if (!bucket) return refuse('Pictures can’t be kept here.', 503);

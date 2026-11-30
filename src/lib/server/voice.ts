@@ -9,9 +9,9 @@
  * Refining: one small completion about a finished block (fix what was misheard, name the block
  * it follows), answered by whichever of the chat's providers can answer here.
  */
-import { VOICE_MODEL, VOICE_TERMS_MAX, cleanWords, parseRefine, readable, refineLog, refinePrompt, shortIds, type VoiceRefineAnswer, type VoiceRefineRequest } from '../voice-notes';
+import { VOICE_MODEL, VOICE_TERMS_MAX, cleanWords, parseRefine, readable, refineLog, withoutWords, refinePrompt, shortIds, type VoiceRefineAnswer, type VoiceRefineRequest } from '../voice-notes';
 import { CHAT_PROVIDERS } from '../chat-models';
-import { chatModels, type ChatModelEnv } from './chat/provider';
+import { chatModels, type ChatModelEnv } from './net/model-provider';
 
 export interface VoiceEnv extends ChatModelEnv {
 	AI?: { run(model: string, input: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown> };
@@ -51,7 +51,7 @@ export function listenOptions(model: string, rate: number): Record<string, strin
 export async function voiceListen(request: Request, env: VoiceEnv, owner: () => Promise<boolean>): Promise<Response> {
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return refuse(426, 'Voice notes listen over a WebSocket.');
 	if (!sameOrigin(request)) return refuse(403, 'Forbidden');
-	if (!(await owner().catch(() => false))) return refuse(403, 'Only the owner can dictate here.');
+	if (!(await owner().catch(() => false))) return refuse(403, 'Sign in to use voice notes.');
 	if (!env.AI) return refuse(503, 'No speech model here.');
 	const asked = Number(new URL(request.url).searchParams.get('rate'));
 	const rate = Number.isFinite(asked) && asked >= 8000 && asked <= 48000 ? Math.round(asked) : 16000;
@@ -122,6 +122,6 @@ export async function refineSpeech(env: VoiceEnv, request: VoiceRefineRequest, s
 	const usd = used?.cost?.total ?? (input * (rates?.input ?? 0) + output * (rates?.output ?? 0)) / 1_000_000;
 	const answer = brief.back(parseRefine(text, brief.request));
 	// One line per answer (`voice_refine`): what was heard, what came back, how long it took.
-	console.log(JSON.stringify({ event: 'voice_refine', ...refineLog(request, text, answer, { ms: Date.now() - began, model: `${found.model.provider}:${found.model.id}`, input, output }), ...(retried ? { retried: true } : {}) }));
+	console.log(JSON.stringify({ event: 'voice_refine', ...withoutWords(refineLog(request, text, answer, { ms: Date.now() - began, model: `${found.model.provider}:${found.model.id}`, input, output })), ...(retried ? { retried: true } : {}) }));
 	return { ...answer, usage: { provider: found.model.provider, model: found.model.id, input, output, usd, speech: env.VOICE_MODEL || VOICE_MODEL } };
 }

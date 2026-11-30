@@ -1,3 +1,4 @@
+import type { SourceLink } from '../../source-links';
 /**
  * Runs the plugins: a few bounded steps at a time, so a first sync of thousands of documents is
  * spread over many short runs and a later one is a request or two. Between steps everything a
@@ -71,7 +72,7 @@ async function keepRaw(store: RawStore, items: { key: string; raw: unknown }[]):
 export async function syncSource(plugin: SourcePlugin, deps: SyncDeps): Promise<SyncReport> {
 	const { index, context } = deps;
 	const report: SyncReport = { source: plugin.id, steps: 0, added: 0, changed: 0, removed: 0, done: true };
-	if (!plugin.configured(context.env)) return { ...report, skipped: 'not-configured' };
+	if (!plugin.configured(context.link)) return { ...report, skipped: 'not-configured' };
 	const kept = index.state<Kept>(syncKey(plugin.id)) ?? {};
 	const now = context.now();
 	if (!kept.cursor && kept.finished && now.getTime() - Date.parse(kept.finished) < (deps.everyMinutes ?? 15) * 60_000) return { ...report, skipped: 'not-due' };
@@ -155,13 +156,13 @@ export interface PageText { text: string; links?: string[]; image?: string }
  * Reads the pages of links that came with few words of their own (a Raindrop bookmark, an Are.na
  * link block) and keeps their text. Each is tried once; a page that can't be read stays thin.
  */
-export async function fillThin(index: SourceIndex, read: (url: string) => Promise<PageText | null>, limit = 2): Promise<{ read: number; filled: number }> {
+export async function fillThin(index: SourceIndex, read: (url: string, isPublic: boolean) => Promise<PageText | null>, limit = 2): Promise<{ read: number; filled: number }> {
 	const thin = index.thin(limit);
 	let filled = 0;
 	// One at a time, and marked as tried before it is read: a page big enough to take the Worker down is then never asked for twice.
-	for (const { key, url } of thin) {
+	for (const { key, url, private: hidden } of thin) {
 		index.fill(key, null);
-		const page = await read(url).catch(() => null);
+		const page = await read(url, !hidden).catch(() => null);
 		if (page?.text) { index.fill(key, page); filled++; }
 	}
 	return { read: thin.length, filled };
@@ -175,7 +176,7 @@ export function progressOf(progress: SyncProgress): { label: string; fraction: n
 }
 
 /** Where each source's sync stands, for the owner's settings. */
-export function syncStatus(index: SourceIndex, plugins: SourcePlugin[], env: Record<string, unknown>) {
+export function syncStatus(index: SourceIndex, plugins: SourcePlugin[], links: Partial<Record<string, SourceLink>>) {
 	const stats = new Map(index.stats().map((entry) => [entry.source, entry]));
 	return plugins.map((plugin) => {
 		const kept = index.state<Kept>(syncKey(plugin.id)) ?? {};
@@ -183,7 +184,7 @@ export function syncStatus(index: SourceIndex, plugins: SourcePlugin[], env: Rec
 		const waiting = kept.waiting && Date.parse(kept.waiting) > Date.now() ? kept.waiting : undefined;
 		return {
 			...(kept.cursor && kept.progress ? { progress: progressOf(kept.progress) } : {}), ...(waiting ? { waiting } : {}), embedded: entry?.embedded ?? 0,
-			source: plugin.id, name: plugin.name, icon: plugin.icon, configured: plugin.configured(env), documents: entry?.documents ?? 0, private: entry?.private ?? 0, highlights: entry?.highlights ?? 0,
+			source: plugin.id, name: plugin.name, icon: plugin.icon, configured: plugin.configured(links[plugin.id]), documents: entry?.documents ?? 0, private: entry?.private ?? 0, highlights: entry?.highlights ?? 0,
 			withText: entry?.withText ?? 0, ...(entry?.newest ? { newest: entry.newest } : {}), ...(kept.finished ? { synced: kept.finished } : {}), syncing: !!kept.cursor || !!waiting, everything: !!kept.since
 		};
 	});

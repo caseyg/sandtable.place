@@ -17,7 +17,7 @@ export function useTablesCommands(options: () => { tables: TableSummary[]; mode:
 		return [{
 			label: 'Tables',
 			items: [
-				...(currentId ? [{ value: `go:/tables/${mode === 'demo' ? '?owner=demo' : ''}`, label: 'All tables', icon: '🗂️', keywords: ['list', 'browse'] }] : []),
+				...(currentId ? [{ value: 'go:/tables/', label: 'All tables', icon: '🗂️', keywords: ['list', 'browse'] }] : []),
 				...(onNew ? [{ value: 'tables:new', label: 'New table', icon: '➕', keywords: ['make', 'create', 'start'] }] : []),
 				...(onNameUntitled ? [{ value: 'tables:name', label: 'Name untitled tables', hint: untitled === 1 ? '1 table, from what is on it' : `${untitled} tables, from what is on them`, icon: '🏷️', keywords: ['rename', 'title', 'auto'] }] : []),
 				...tables.filter((table) => table.id !== currentId).slice(0, LISTED).map((table) => ({

@@ -1,5 +1,6 @@
 import type { RequestHandler } from './$types';
-import { ownerRequest } from '$lib/server/owner-request';
+import { userRequest } from '$lib/server/accounts/session';
+import { personBucket } from '$lib/server/sources/person-bucket';
 import { sourceBackend, sourceBlock, sourcesFor } from '$lib/server/sources/access';
 import type { SourceHit } from '$lib/server/sources/index';
 import { LIKE_SEEDS_MAX, LIKE_WORDS_MAX, type LikeSeed } from '$lib/table-feed';
@@ -25,9 +26,9 @@ const text = (value: unknown, max: number) => (typeof value === 'string' && valu
  * what reads like it), each line the whole list, then the last with `done`.
  */
 export const POST: RequestHandler = async ({ request, platform }) => {
-	const session = await ownerRequest(request, platform?.env);
+	const session = await userRequest(request, platform?.env);
 	if (session instanceof Response) return session;
-	const sources = sourcesFor(sourceBackend(platform?.env), { owner: true });
+	const sources = sourcesFor(sourceBackend(platform?.env, session.id), { owner: true });
 	if (!sources) return Response.json({ blocks: [] }, { headers: PRIVATE });
 	const body = (await request.json().catch(() => null)) as { seeds?: unknown; limit?: unknown } | null;
 	const seeds: LikeSeed[] = (Array.isArray(body?.seeds) ? body.seeds : [])

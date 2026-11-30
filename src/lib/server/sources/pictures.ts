@@ -14,16 +14,16 @@
  * Everything here is the owner's: the files are under `private/`, and the only way to one from a
  * browser is `/api/sources?picture=`, which refuses anyone else.
  */
-import { safePublicFetch, safePublicStream, type PublicFetcher } from '../publishing/public-fetch';
+import { safePublicFetch, safePublicStream, type PublicFetcher } from '../net/public-fetch';
 import type { SourceIndex } from './index';
 
-/** Where the files are in `PUBLISHING_STATE`: this, then the hash. */
+/** Where the files are in `STATE`: this, then the hash. */
 export const PICTURES_UNDER = 'private/sources/pictures/';
 export const pictureFile = (hash: string) => `${PICTURES_UNDER}${hash}`;
 
 export type PictureBucket = Pick<R2Bucket, 'get' | 'put' | 'delete'>;
 export interface PictureEnv {
-	PUBLISHING_STATE?: PictureBucket;
+	STATE?: PictureBucket;
 	/** How a picture is fetched from its address; tests give their own. */
 	fetchPicture?: PublicFetcher;
 	/** How a picture too large to hold is fetched, as a stream of declared length. */
@@ -120,7 +120,7 @@ async function keepLarge(index: SourceIndex, env: PictureEnv, bucket: PictureBuc
  * `PictureGone` and the try is recorded. Callers fetching many take a place with `inTurn` first.
  */
 export async function keepPicture(index: SourceIndex, env: PictureEnv, address: string, now = new Date().toISOString(), { large = true, referer }: { large?: boolean; /** The page that shows the picture, named as where the request comes from: many hosts answer no one else. */ referer?: string } = {}): Promise<KeptPicture & { data?: Uint8Array<ArrayBuffer> }> {
-	const bucket = env.PUBLISHING_STATE;
+	const bucket = env.STATE;
 	if (!bucket) throw new Error('There is nowhere to keep pictures here.');
 	const had = index.keptPicture(address);
 	if (had && had.bytes > FETCH_MAX_BYTES) return had;
@@ -174,7 +174,7 @@ export interface KeepReport { kept: number; failed: number; bytes: number; left:
  */
 export async function keepPending(index: SourceIndex, env: PictureEnv, { ms, most = Infinity }: { ms: number; most?: number }): Promise<KeepReport> {
 	const report: KeepReport = { kept: 0, failed: 0, bytes: 0, left: false };
-	if (!env.PUBLISHING_STATE || most < 1) return report;
+	if (!env.STATE || most < 1) return report;
 	const began = Date.now();
 	// Why pictures couldn't be fetched, counted by kind: the host's name is left out, so nothing says where one was saved from.
 	const why: Record<string, number> = {};

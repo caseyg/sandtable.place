@@ -1,13 +1,16 @@
 /**
- * The sources the site keeps a copy of. To add one, write a `SourcePlugin` in `plugins/` and list
- * it here: the sync, the index, the search and the chat's tools pick it up from this list.
+ * The sources a person can link. To add one, write a `SourcePlugin` in `plugins/`, list it here and
+ * describe it in `SOURCES` (`src/lib/source-links.ts`), which is what people read before linking.
  */
 import { arena } from './plugins/arena';
+import { bluesky } from './plugins/bluesky';
+import { mastodon } from './plugins/mastodon';
 import { raindrop } from './plugins/raindrop';
 import { readwise } from './plugins/readwise';
+import { websites } from './plugins/websites';
 import type { SourcePlugin } from './types';
 
-export const SOURCE_PLUGINS: SourcePlugin[] = [readwise, raindrop, arena];
+export const SOURCE_PLUGINS: SourcePlugin[] = [arena, bluesky, mastodon, raindrop, websites, readwise];
 
 export const sourcePlugin = (id: string): SourcePlugin | undefined => SOURCE_PLUGINS.find((plugin) => plugin.id === id);
 export const sourceName = (id: string): string => sourcePlugin(id)?.name ?? id;

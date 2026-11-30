@@ -1,11 +1,11 @@
 /**
- * Where the voice note's known words are kept: one private object in `PUBLISHING_STATE`
- * (`private/voice/words.json`), beside the site's other owner-only state, so the list is the same
- * on every device the owner signs in on. The site has one owner; the words are theirs alone.
+ * Where a person's voice-note known words are kept: one object in their own part of `STATE`
+ * (`people/<id>/voice/words.json`, through `personBucket`), so the list is the same on every device
+ * they sign in on, and is theirs alone.
  */
 import { cleanWords } from '../voice-notes';
 
-const KEY = 'private/voice/words.json';
+const KEY = 'voice/words.json';
 type Bucket = Pick<R2Bucket, 'get' | 'put'>;
 
 export async function readWords(bucket: Bucket | undefined): Promise<string[]> {

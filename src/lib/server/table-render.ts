@@ -4,7 +4,7 @@
  * so a page is drawn once), and whether an address is a PDF or a web page.
  */
 import { addressHash } from './screenshot';
-import { publicUrl, safePublicStream } from './publishing/public-fetch';
+import { publicUrl, safePublicStream } from './net/public-fetch';
 import { arenaFile, type SavesDeps } from './saves';
 import { MAX_PDF_BYTES, MAX_PDF_PAGE, PDF_PAGE_COPY, pdfPageSrc, type RenderedPage } from '../table-render';
 
@@ -64,7 +64,10 @@ export async function keepPdfPageCopy(bucket: R2Bucket, address: string, page: n
 	const bytes = new Uint8Array(image);
 	if (bytes.length > MAX_PAGE_BYTES) throw new RangeError('That picture is too large.');
 	if (!isJpeg(bytes)) throw new TypeError('A page’s picture must be a JPEG.');
-	await bucket.put(await pdfPageCopyKey(address, page), image, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { url: address.slice(0, 1000), width: String(PDF_PAGE_COPY) } });
+	// The first drawing of a page stands: pages are shared by address, so nobody's later upload replaces what others' tables show.
+	const key = await pdfPageCopyKey(address, page);
+	if (await bucket.head(key)) return;
+	await bucket.put(key, image, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { url: address.slice(0, 1000), width: String(PDF_PAGE_COPY) } });
 }
 
 /** Keeps one page's picture. The bytes must be a JPEG no larger than `MAX_PAGE_BYTES`. */
@@ -72,7 +75,11 @@ export async function keepPdfPage(bucket: R2Bucket, address: string, page: numbe
 	const bytes = new Uint8Array(image);
 	if (bytes.length > MAX_PAGE_BYTES) throw new RangeError('That picture is too large.');
 	if (!isJpeg(bytes)) throw new TypeError('A page’s picture must be a JPEG.');
-	await bucket.put(await pdfPageKey(address, page), image, {
+	// As above: the first drawing of a page stands.
+	const key = await pdfPageKey(address, page);
+	const had = await bucket.head(key);
+	if (had) return { page, src: pdfPageSrc(address, page), w: Number(had.customMetadata?.width) || size.w, h: Number(had.customMetadata?.height) || size.h, pages: Number(had.customMetadata?.pages) || size.pages };
+	await bucket.put(key, image, {
 		httpMetadata: { contentType: 'image/jpeg' },
 		customMetadata: { url: address.slice(0, 1000), width: String(size.w), height: String(size.h), pages: String(size.pages), renderedAt: new Date().toISOString() }
 	});
