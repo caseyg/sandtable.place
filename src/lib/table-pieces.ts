@@ -47,7 +47,7 @@ export function remotePiecesUrl(block: Pick<Block, 'kind' | 'url'>): string | nu
 	try {
 		const url = new URL(block.url);
 		if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-		if (url.hostname === 'caseyagollan.com' || url.hostname === 'www.caseyagollan.com') return null;
+		if (url.hostname === 'sandtable.place') return null;
 		url.hash = '';
 		// An are.na page is an app's shell, placeholder words until its script runs: nothing to take from it.
 		// A channel's pieces are its blocks, and a block's are those of the page it saved (or its own words), asked of Are.na itself.

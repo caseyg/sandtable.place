@@ -52,10 +52,10 @@ describe('reading the feed', () => {
 		expect(asked[0]).toContain('since=2026-11-21T05%3A00%3A00.000Z');
 	});
 
-	test('anyone the copy refuses gets none, and the feed still has the posts', async () => {
-		const fetcher = (async (url: string) => (url.startsWith('/api/sources') ? answer({}, false) : answer([item('/old', '2026-11-01T10:00:00Z'), item('/new', '2026-11-26T10:00:00Z')]))) as unknown as typeof fetch;
+	test('anyone the copy refuses gets an empty feed, not an error', async () => {
+		const fetcher = (async () => answer({}, false)) as unknown as typeof fetch;
 		const feed = await recentFeed({ saves: true, fetcher })(new Date('2026-11-21T05:00:00Z'));
-		expect(feed.map((one) => one.block.url)).toEqual(['/new']);
+		expect(feed).toEqual([]);
 	});
 });
 

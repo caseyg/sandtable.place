@@ -1,0 +1,332 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import type { PageData } from './$types';
+	import Nav from '$lib/components/Nav.svelte';
+	import SourceCard, { type LinkGiven, type Survey } from '$lib/components/account/SourceCard.svelte';
+	import { Button, ConfirmDialog, Notice, Page, PageHeader, ProgressBar, TextField } from '$lib/components/ui';
+	import Section from '$lib/components/ui/Section.svelte';
+	import { addPasskey, passkeyError, passkeysSupported, removePasskey, signOut, type PasskeySummary } from '$lib/account-client';
+	import { SOURCES, type SourceId, type SourceLinkView } from '$lib/source-links';
+	import { formatDollars, formatDuration, type SourceEstimate } from '$lib/source-estimate';
+	import type { SourceStatus } from '$lib/source-status';
+
+	let { data }: { data: PageData } = $props();
+
+	interface Overview {
+		available: boolean;
+		indexing?: boolean;
+		links?: SourceLinkView[];
+		estimate?: SourceEstimate;
+		surveys?: Partial<Record<SourceId, Survey>>;
+		status?: SourceStatus[];
+	}
+
+	const csrf = $derived(data.csrf);
+	let problem = $state('');
+	let saved = $state('');
+
+	async function call<T>(path: string, body: unknown): Promise<T> {
+		const response = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify(body) });
+		const result = (await response.json().catch(() => ({}))) as T & { error?: string };
+		if (!response.ok) throw new Error(result.error || 'That didn’t go through. Try again in a moment.');
+		return result;
+	}
+
+	/* Profile */
+	let name = $state('');
+	let handle = $state('');
+	$effect(() => {
+		name = data.user.name;
+		handle = data.user.handle ?? '';
+	});
+	async function saveProfile(event: SubmitEvent) {
+		event.preventDefault();
+		problem = saved = '';
+		try {
+			await call('/api/account/profile', { name, handle });
+			saved = 'Saved.';
+		} catch (cause) {
+			problem = (cause as Error).message;
+		}
+	}
+
+	/* Passkeys */
+	let passkeys = $state<PasskeySummary[]>([]);
+	let canPasskey = $state(false);
+	$effect(() => {
+		passkeys = data.passkeys;
+	});
+	async function newPasskey() {
+		problem = '';
+		try {
+			passkeys = await addPasskey(csrf, navigator.platform ? `Passkey on ${navigator.platform}` : 'Passkey');
+		} catch (cause) {
+			problem = passkeyError(cause);
+		}
+	}
+	async function dropPasskey(id: string) {
+		problem = '';
+		try {
+			passkeys = await removePasskey(csrf, id);
+		} catch (cause) {
+			problem = (cause as Error).message;
+		}
+	}
+
+	/* Sources */
+	let overview = $state<Overview | null>(null);
+	let busy = $state<SourceId | 'all' | null>(null);
+	const links = $derived(new Map((overview?.links ?? []).map((link) => [link.source, link])));
+	const statuses = $derived(new Map((overview?.status ?? []).map((status) => [status.source, status])));
+	const anyLinked = $derived(!!overview?.links?.length);
+	const copying = $derived(overview?.status?.some((status) => status.syncing) ?? false);
+	const progress = $derived.by(() => {
+		const status = overview?.status ?? [];
+		const syncing = status.filter((one) => one.progress);
+		if (!syncing.length) return null;
+		return { fraction: syncing.reduce((sum, one) => sum + (one.progress?.fraction ?? 0), 0) / syncing.length, label: syncing.map((one) => `${one.name}: ${one.progress?.label}`).join(' · ') };
+	});
+
+	async function load() {
+		try {
+			const response = await fetch('/api/sources/links', { credentials: 'same-origin', cache: 'no-store' });
+			overview = response.ok ? ((await response.json()) as Overview) : { available: false };
+		} catch {
+			overview = { available: false };
+		}
+	}
+
+	async function act(source: SourceId | 'all', body: Record<string, unknown>) {
+		problem = '';
+		busy = source;
+		try {
+			const result = await call<Overview>('/api/sources/links', body);
+			overview = { ...overview, ...result, available: true };
+			if (body.action !== 'survey') await load();
+		} catch (cause) {
+			problem = (cause as Error).message;
+		} finally {
+			busy = null;
+		}
+	}
+
+	let unlinking = $state<SourceId | null>(null);
+
+	onMount(() => {
+		canPasskey = passkeysSupported();
+		void load();
+		// While copying, check how it is going every so often.
+		const timer = setInterval(() => {
+			if (copying && document.visibilityState === 'visible') void load();
+		}, 15_000);
+		return () => clearInterval(timer);
+	});
+
+	/* Deleting */
+	let deleteSources = $state(false);
+	let deleteAccount = $state(false);
+	let confirmEmail = $state('');
+	let deleteProblem = $state('');
+	async function removeSources() {
+		deleteProblem = '';
+		try {
+			await call('/api/account/delete', { what: 'sources' });
+			deleteSources = false;
+			saved = 'Every source and everything copied from them is deleted.';
+			await load();
+		} catch (cause) {
+			deleteProblem = (cause as Error).message;
+		}
+	}
+	async function removeAccount() {
+		deleteProblem = '';
+		try {
+			await call('/api/account/delete', { what: 'account', confirm: confirmEmail });
+			location.assign('/');
+		} catch (cause) {
+			deleteProblem = (cause as Error).message;
+		}
+	}
+
+	async function leave() {
+		await signOut().catch(() => {});
+		location.assign('/');
+	}
+
+	const dateOnly = (iso: string) => new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+</script>
+
+<svelte:head>
+	<title>Your account - Sandtable</title>
+	<meta name="robots" content="noindex" />
+</svelte:head>
+
+<Nav />
+
+<Page as="main" width="wide" class="account-page">
+	<PageHeader
+		trail={[{ label: 'Sandtable', href: '/', icon: '⏳' }, { label: 'Account', href: '', current: true }]}
+		title="Your account"
+		description="Link the places you keep things, choose what is included, and see what we hold for you."
+	/>
+
+	{#if data.welcome}
+		<Notice role="status">Welcome to Sandtable. Link a source below to search your own things from any table, or <a href="/tables/">make a table</a> right away.</Notice>
+	{/if}
+	{#if problem}<Notice tone="error" role="alert">{problem}</Notice>{/if}
+	{#if saved}<Notice role="status">{saved}</Notice>{/if}
+
+	<Section title="Your sources">
+		<p class="lead">
+			Every source reads only what is already public, except Readwise, which you can choose to add with your own token. What is copied is
+			yours alone: it is searchable from your tables, nobody else can search it, and you can download or delete it here at any time.
+			<a href="/about/data/">How your data is handled</a>.
+		</p>
+
+		{#if overview && !overview.available}
+			<Notice tone="error">Sources aren’t available right now. Try again in a moment.</Notice>
+		{:else}
+			<div class="sources">
+				{#each SOURCES as info (info.id)}
+					<SourceCard
+						{info}
+						link={links.get(info.id)}
+						survey={overview?.surveys?.[info.id]}
+						status={statuses.get(info.id)}
+						busy={busy !== null}
+						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
+						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
+						onunlink={() => (unlinking = info.id)}
+					/>
+				{/each}
+			</div>
+		{/if}
+	</Section>
+
+	{#if anyLinked && overview?.estimate}
+		{@const estimate = overview.estimate}
+		<Section title="Copying and indexing">
+			<p class="estimate">
+				{estimate.approximate ? 'At most about' : 'About'} <strong>{estimate.items.toLocaleString('en-US')}</strong> items{estimate.pictures ? `, ${estimate.pictures.toLocaleString('en-US')} with pictures` : ''}.
+				The first copy should take <strong>{formatDuration(estimate.seconds)}</strong> and cost <strong>{formatDollars(estimate.dollars)}</strong>
+				to index, then {formatDollars(estimate.monthly)} a month to keep. Casey covers this, so it costs you nothing.
+			</p>
+			{#if estimate.parts.length > 1}
+				<ul class="parts">
+					{#each estimate.parts as part (part.source)}
+						<li>{SOURCES.find((one) => one.id === part.source)?.name}: {part.items.toLocaleString('en-US')} items, {formatDuration(part.seconds)}, {formatDollars(part.dollars)}</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if progress}
+				<ProgressBar value={progress.fraction} label={progress.label} />
+			{/if}
+			<div class="actions">
+				{#if overview.indexing}
+					<Button disabled={busy !== null} onclick={() => act('all', { action: 'pause' })}>Pause copying</Button>
+					<span class="muted">{copying ? 'Copying now.' : 'Kept up to date every few minutes.'}</span>
+				{:else}
+					<Button variant="primary" disabled={busy !== null} onclick={() => act('all', { action: 'start' })}>Start copying</Button>
+					<span class="muted">Nothing is copied until you press Start.</span>
+				{/if}
+			</div>
+		</Section>
+	{/if}
+
+	<Section title="Your data">
+		<p>Download everything we keep for you: your account, your links (without the Readwise token), every copied item with its text, and your tables. It is one JSON Lines file.</p>
+		<div class="actions">
+			<Button href="/api/sources/export" variant="secondary">Download my data</Button>
+		</div>
+		<p>Deleting is immediate and can’t be undone. Nothing is held back afterwards.</p>
+		<div class="actions">
+			<Button onclick={() => { deleteProblem = ''; deleteSources = true; }}>Delete all my sources</Button>
+			<Button onclick={() => { deleteProblem = ''; confirmEmail = ''; deleteAccount = true; }}>Delete my account</Button>
+		</div>
+	</Section>
+
+	<Section title="Profile">
+		<form class="profile" onsubmit={saveProfile}>
+			<TextField label="Name" hint="Shown on your tables and in calls." bind:value={name} autocomplete="name" />
+			<TextField label="Handle" hint="Optional. Letters, numbers and hyphens." bind:value={handle} autocomplete="username" spellcheck="false" />
+			<p class="muted">Signed in as {data.user.email}, since {dateOnly(data.user.created)}. Your email is never shown to anyone.</p>
+			<div class="actions"><Button type="submit">Save profile</Button></div>
+		</form>
+	</Section>
+
+	<Section title="Passkeys">
+		<p>A passkey lets this device sign you in without an email.</p>
+		{#if passkeys.length}
+			<ul class="passkeys">
+				{#each passkeys as passkey (passkey.id)}
+					<li><span>{passkey.name} <span class="muted">added {dateOnly(passkey.created)}</span></span> <Button variant="quiet" onclick={() => dropPasskey(passkey.id)}>Remove</Button></li>
+				{/each}
+			</ul>
+		{/if}
+		<div class="actions">
+			{#if canPasskey}<Button onclick={newPasskey}>Add a passkey</Button>{/if}
+			<Button variant="quiet" onclick={leave}>Sign out</Button>
+		</div>
+	</Section>
+
+	{#if data.user.admin}
+		<p class="muted"><a href="/admin/">Invites and people</a></p>
+	{/if}
+</Page>
+
+<ConfirmDialog open={!!unlinking} title="Remove this source?" confirm="Remove and delete" onconfirm={async () => { const source = unlinking; unlinking = null; if (source) await act(source, { action: 'unlink', source }); }} error={problem}>
+	<p>Everything copied from {SOURCES.find((one) => one.id === unlinking)?.name} is deleted now{unlinking === 'readwise' ? ', and so is your token' : ''}. Blocks already on your tables stay there.</p>
+</ConfirmDialog>
+
+<ConfirmDialog bind:open={deleteSources} title="Delete all your sources?" confirm="Delete everything copied" onconfirm={removeSources} error={deleteProblem}>
+	<p>Every link, token, copied item, index entry and kept picture is deleted now. Your account and tables stay.</p>
+</ConfirmDialog>
+
+<ConfirmDialog bind:open={deleteAccount} title="Delete your account?" confirm="Delete my account" onconfirm={removeAccount} error={deleteProblem}>
+	<p>This deletes your sources, everything copied from them, every table you made, and your account. Type your email to confirm.</p>
+	<TextField label="Your email" type="email" bind:value={confirmEmail} autocomplete="off" />
+</ConfirmDialog>
+
+<style>
+	.lead {
+		max-width: 46rem;
+	}
+
+	.sources {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(26rem, 100%), 1fr));
+		gap: var(--space-4);
+		margin-top: var(--space-4);
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin: var(--space-3) 0;
+	}
+
+	.muted {
+		color: var(--text-muted);
+	}
+
+	.parts,
+	.passkeys {
+		padding-left: var(--space-4);
+	}
+
+	.passkeys li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		max-width: 32rem;
+	}
+
+	.profile {
+		display: grid;
+		gap: var(--space-3);
+		max-width: 28rem;
+	}
+</style>

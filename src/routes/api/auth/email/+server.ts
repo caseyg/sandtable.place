@@ -20,7 +20,7 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
 	const invite = typeof body?.invite === 'string' ? body.invite.slice(0, 40) : null;
 	const returnTo = safeReturnTo(typeof body?.returnTo === 'string' ? body.returnTo : null, url.origin);
 	const joining = !(await userByEmail(env.DB, email));
-	const made = await createEmailLink(env.DB, email, { invite, returnTo });
+	const made = await createEmailLink(env.DB, email, { invite, returnTo, admin: env.ADMIN_EMAIL });
 	if ('refused' in made) return Response.json({ error: 'Sandtable is invite-only for now. Ask someone on it for an invite link.', refused: made.refused }, { status: 403, headers: PRIVATE });
 	const link = new URL('/auth/verify', url.origin);
 	link.searchParams.set('token', made.token);

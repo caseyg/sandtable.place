@@ -93,7 +93,7 @@ describe('the right-click menu', () => {
 		for (const layout of TABLE_LAYOUTS) expect(all).toContain(`layout:table:${layout.value}`);
 		for (const tool of TOOLS) expect(all).toContain(`tool:${tool.id}`);
 		for (const tool of MORE_TOOLS.flatMap((item) => item.items ?? [item])) expect(all).toContain(`more:${tool.value}`);
-		for (const value of ['add', 'auto', 'voice', 'voice:correct', 'voice:arrange', 'voice:commands', 'undo', 'redo', 'fit', 'post:embed', 'post:picture', 'publish']) expect(all).toContain(value);
+		for (const value of ['add', 'auto', 'voice', 'voice:correct', 'voice:arrange', 'voice:commands', 'undo', 'redo', 'fit', 'publish']) expect(all).toContain(value);
 		expect(new Set(all).size).toBe(all.length);
 	});
 

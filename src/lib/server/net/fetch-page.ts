@@ -99,8 +99,8 @@ export async function fetchPage(address: string, options: { origin: string; asse
 	let url: URL;
 	try { url = new URL(address, options.origin); } catch { throw new Error('That isn’t a web address.'); }
 	url.hash = '';
-	const own = url.origin === new URL(options.origin).origin || url.hostname === 'caseyagollan.com';
-	const headers = { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; caseyagollan.com chat; +https://caseyagollan.com/chat/)' };
+	const own = url.origin === new URL(options.origin).origin || url.hostname === 'sandtable.place';
+	const headers = { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; Sandtable; +https://sandtable.place/about/data/)' };
 	const response = own && options.assets
 		? await options.assets.fetch(new Request(new URL(url.pathname + url.search, options.origin), { headers }))
 		: await (options.fetcher ?? safePublicFetch)(url.href, { headers, redirect: 'follow' });

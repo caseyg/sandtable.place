@@ -50,7 +50,7 @@ export async function remotePagePieces(address: string, fetcher: typeof fetch = 
 		if (post) return socialPostPieces(post);
 	}
 	const response = await fetcher(url.href, {
-		headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; caseyagollan.com tables)' },
+		headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; Sandtable; +https://sandtable.place/about/data/)' },
 		redirect: 'follow',
 		signal: AbortSignal.timeout(TIMEOUT)
 	});

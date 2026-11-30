@@ -38,27 +38,31 @@ test('a result link names the thing to show', () => {
 });
 
 test('the server keeps what tables say, reads changed tables again, and hides drafts from visitors', async () => {
-	const { searchTables } = await import('../src/lib/server/tables');
+	const { searchTables, writeTable } = await import('../src/lib/server/tables');
+	const { memoryD1, person } = await import('./helpers/d1');
 	const objects = new Map<string, string>();
 	let reads = 0;
 	const bucket = {
 		get: async (key: string) => { reads++; const body = objects.get(key); return body === undefined ? null : { json: async () => JSON.parse(body) }; },
 		put: async (key: string, body: string) => void objects.set(key, body)
 	} as unknown as R2Bucket;
-	const summary = (id: string, name: string, updated: string, published: boolean) => ({ id, name, created: updated, updated, count: 1, preview: [], published });
-	objects.set('tables/index.json', JSON.stringify([summary('open1', 'Open', '2026-01-02', true), summary('draft1', 'Draft', '2026-01-01', false)]));
-	objects.set('tables/open1.json', JSON.stringify({ ...summary('open1', 'Open', '2026-01-02', true), document }));
-	objects.set('tables/draft1.json', JSON.stringify({ ...summary('draft1', 'Draft', '2026-01-01', false), document: { schema: {}, store: { n: shape('n', 'text', { richText: rich('Secret anarres notes') }) } } }));
+	const db = memoryD1();
+	const store = { db, bucket };
+	const owner = await person(db, 'u1');
+	const table = (id: string, name: string, updated: string, published: boolean, doc: unknown) => ({ id, owner, name, created: updated, updated, count: 1, preview: [], published, document: doc }) as never;
+	await writeTable(store, table('open1', 'Open', '2026-01-02', true, document));
+	await writeTable(store, table('draft1', 'Draft', '2026-01-01', false, { schema: {}, store: { n: shape('n', 'text', { richText: rich('Secret anarres notes') }) } }));
 
-	expect((await searchTables(bucket, 'anarres')).map((result) => result.table)).toEqual(['open1']);
-	expect((await searchTables(bucket, 'anarres', true)).map((result) => [result.table, result.item])).toEqual([['open1', 'a'], ['draft1', 'n']]);
-	// Nothing changed: the index and the kept words, no tables.
+	expect((await searchTables(store, owner, 'anarres')).map((result) => result.table)).toEqual(['open1']);
+	expect((await searchTables(store, owner, 'anarres', true)).map((result) => [result.table, result.item])).toEqual([['open1', 'a'], ['draft1', 'n']]);
+	// Nothing changed: only the kept words are read, no tables.
 	reads = 0;
-	await searchTables(bucket, 'anarres', true);
-	expect(reads).toBe(2);
-	// A table that changed is read again.
-	objects.set('tables/index.json', JSON.stringify([summary('open1', 'Open', '2026-01-03', true)]));
-	objects.set('tables/open1.json', JSON.stringify({ ...summary('open1', 'Open', '2026-01-03', true), document: { schema: {}, store: {} } }));
-	expect(await searchTables(bucket, 'anarres', true)).toEqual([]);
-	expect(Object.keys(JSON.parse(objects.get('tables/search.json')!))).toEqual(['open1']);
+	await searchTables(store, owner, 'anarres', true);
+	expect(reads).toBe(1);
+	// A table that changed is read again, and one deleted is forgotten.
+	await db.prepare('DELETE FROM tables WHERE id = ?').bind('draft1').run();
+	await writeTable(store, table('open1', 'Open', '2026-01-03', true, { schema: {}, store: {} }));
+	expect(await searchTables(store, owner, 'anarres', true)).toEqual([]);
+	const kept = [...objects.keys()].find((key) => key.includes('search'))!;
+	expect(Object.keys(JSON.parse(objects.get(kept)!))).toEqual(['open1']);
 });

@@ -148,7 +148,7 @@ export const PDF_PAGES_ALL = 96;
 
 /** Whether an address names a PDF outright; one that doesn't may still be one (`askKind`). */
 export function namesPdf(address: string | undefined): boolean {
-	try { return /\.pdf$/i.test(new URL(address ?? '', 'https://caseyagollan.com').pathname); } catch { return false; }
+	try { return /\.pdf$/i.test(new URL(address ?? '', 'https://sandtable.place').pathname); } catch { return false; }
 }
 
 /** Asks the site whether a block's address is a PDF or a web page, without rendering it (owner only). */

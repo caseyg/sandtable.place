@@ -15,17 +15,17 @@ describe('known words, kept by the site', () => {
 		expect(await changeWords(store, ['caseyagollan.com', 'OTSO'], ['PROPEL'])).toEqual(['caseyagollan.com', 'OTSO']);
 		// A word added again with other capitals takes the new spelling.
 		expect(await readWords(store)).toEqual(['caseyagollan.com', 'OTSO']);
-		expect([...store.kept.keys()]).toEqual(['private/voice/words.json']);
+		expect([...store.kept.keys()]).toEqual(['voice/words.json']);
 	});
 
 	test('nobody but the signed-in owner can read or change them', async () => {
 		const store = bucket();
 		await changeWords(store, ['Otso'], []);
-		const event = (method: string) => ({ request: new Request('https://caseyagollan.com/api/tables/voice/words', { method, headers: { origin: 'https://caseyagollan.com', 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify({ add: ['x'] }) } : {}) }), platform: { env: { STATE: store } }, url: new URL('https://caseyagollan.com/api/tables/voice/words') }) as never;
+		const event = (method: string) => ({ request: new Request('https://sandtable.place/api/tables/voice/words', { method, headers: { origin: 'https://sandtable.place', 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify({ add: ['x'] }) } : {}) }), platform: { env: { STATE: store } }, url: new URL('https://sandtable.place/api/tables/voice/words') }) as never;
 		const read = await GET(event('GET'));
-		expect(read.status).toBe(404);
+		expect(read.status).toBe(401);
 		expect(await read.text()).not.toContain('Otso');
-		expect((await POST(event('POST'))).status).toBe(404);
+		expect((await POST(event('POST'))).status).toBe(401);
 		expect(await readWords(store)).toEqual(['Otso']);
 	});
 });

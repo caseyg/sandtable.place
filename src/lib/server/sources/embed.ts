@@ -108,7 +108,7 @@ async function picture(env: EmbedEnv, url: string, index?: SourceIndex, { asIs =
 			const copy = kept?.data ? { type: kept.type, data: kept.data } : undefined;
 			if (copy && asIs && AS_IS.test(copy.type) && copy.data.length <= AS_IS_BYTES) return `data:${copy.type};base64,${base64(copy.data)}`;
 			shrunk?.();
-			const image = await viewImage(url, { origin: 'https://caseyagollan.com/', images: env.IMAGES, fetcher: copy ? async () => new Response(copy.data, { headers: { 'content-type': copy.type } }) : fetchPictureBytes });
+			const image = await viewImage(url, { origin: 'https://sandtable.place/', images: env.IMAGES, fetcher: copy ? async () => new Response(copy.data, { headers: { 'content-type': copy.type } }) : fetchPictureBytes });
 			return `data:${image.mimeType};base64,${image.data}`;
 		});
 	} catch (error) {

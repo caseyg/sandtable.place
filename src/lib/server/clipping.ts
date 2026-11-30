@@ -11,7 +11,7 @@ import { addressHash, ScreenshotError, screenshotTarget, type ScreenshotEnvironm
 const LOAD_TIMEOUT = 25_000;
 const FIND_TIMEOUT = 12_000;
 /** The site's own pages are photographed where the browser can reach them: production. */
-export const SITE_ORIGIN = 'https://caseyagollan.com';
+export const SITE_ORIGIN = 'https://sandtable.place';
 
 export interface Clipping { key: string; width: number; height: number; cached: boolean }
 

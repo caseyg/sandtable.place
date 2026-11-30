@@ -171,7 +171,7 @@
 				{#if failed}
 					The table couldn’t load. Reload the page to try again.
 				{:else}
-					Tables draw with tldraw, whose licence here covers caseyagollan.com. On this host the canvas only shows for a few seconds.
+					Tables draw with tldraw, and this host has no tldraw licence yet, so the canvas only shows for a few seconds.
 				{/if}
 			</Notice>
 		</div>

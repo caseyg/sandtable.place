@@ -383,7 +383,7 @@ describe('the log', () => {
 	test('what the browser sends is bounded and flat before it is written', () => {
 		expect(cleanVoiceLog(null)).toEqual([]);
 		expect(cleanVoiceLog({ events: [{ kind: 'passage', n: 2, heard: 'x'.repeat(900), ask_ms: 812.456, early: true, ops: ['a', 7], nested: { a: 1 }, 'Bad Key': 'x', event: 'spoofed' }, { n: 1 }, 'no'] })).toEqual([
-			{ kind: 'passage', n: 2, heard: `${'x'.repeat(400)}…`, ask_ms: 812.46, early: true, ops: ['a'] }
+			{ kind: 'passage', n: 2, ask_ms: 812.46, early: true }
 		]);
 		expect(cleanVoiceLog({ events: Array.from({ length: 80 }, () => ({ kind: 'odd' })) })).toHaveLength(40);
 	});

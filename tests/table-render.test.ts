@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { canRender, namesPdf, PDF_PAGES_ALL, pageRange, pdfName, pdfPageBlock, pdfPages, renderAsk, renderBlock, renderSize, screenshotBlock, screenshotWidth, sizedPicture, isFullScreenshot, isPdfPage, copyWidthFor, PDF_PAGE_COPY, SCREENSHOT_FULL, TOUCH_PIXELS, type RenderAnswer, type DrawPdf, type PdfReader, type PdfStore, type RenderedPage } from '../src/lib/table-render';
 import { keepPdfPage, keepPdfPageCopy, keptPdfPage, keptPdfPages, pageNumber, renderAddress, renderKind, renderTarget } from '../src/lib/server/table-render';
 import { copyWidth, fullScreenshotCopy, jpegSize, type ScreenshotEnvironment } from '../src/lib/server/screenshot';
-import { tableOpTimeout } from '../src/lib/server/chat/canvas';
 import type { TableOp } from '../src/lib/table-agent';
 
 const jpeg = (width: number, height: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc2, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
@@ -95,12 +94,6 @@ describe('rendering onto a table', () => {
 		expect(jpegSize(jpeg(1280, 5400))).toEqual({ width: 1280, height: 5400 });
 		expect(jpegSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
 		expect(jpegSize(new Uint8Array([0xff, 0xd8, 0xff]))).toBeNull();
-	});
-
-	test('drawing a PDF’s pages gets longer to answer than other changes', () => {
-		expect(tableOpTimeout('add_pdf_pages', false)).toBe(90_000);
-		expect(tableOpTimeout('arrange', false)).toBe(30_000);
-		expect(tableOpTimeout('add_pdf_pages', true)).toBe(12_000);
 	});
 
 	test('Screenshot is offered for a block with a page, not for a picture or a quote taken from one', () => {
@@ -219,6 +212,7 @@ describe('rendering onto a table', () => {
 
 		const objects = new Map<string, Record<string, string> | undefined>();
 		const bucket = {
+			head: async (key: string) => (objects.has(key) ? { key } : null),
 			put: async (key: string, _body: ArrayBuffer, options: { customMetadata?: Record<string, string> }) => void objects.set(key, options.customMetadata),
 			list: async ({ prefix }: { prefix: string }) => ({ truncated: false, objects: [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, customMetadata]) => ({ key, customMetadata })) })
 		} as unknown as R2Bucket;
@@ -232,8 +226,8 @@ describe('rendering onto a table', () => {
 	});
 
 	test('what to render: this site’s pages in full, and only public https addresses', async () => {
-		expect(await renderTarget({ env: {} }, 'https://caseyagollan.com', '/2026/a-post/', 'A post')).toEqual({ address: 'https://caseyagollan.com/2026/a-post/', title: 'A post', pdf: undefined });
-		expect(await renderTarget({ env: {} }, 'https://caseyagollan.com', 'http://localhost:8787/')).toEqual({ error: 'Only public https addresses can be rendered.' });
+		expect(await renderTarget({ env: {} }, 'https://sandtable.place', '/tables/abcd1234/', 'A post')).toEqual({ address: 'https://sandtable.place/tables/abcd1234/', title: 'A post', pdf: undefined });
+		expect(await renderTarget({ env: {} }, 'https://sandtable.place', 'http://localhost:8787/')).toEqual({ error: 'Only public https addresses can be rendered.' });
 	});
 });
 

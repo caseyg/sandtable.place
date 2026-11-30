@@ -5,7 +5,7 @@ import { SourceBusy, type SourcePlugin, type SyncContext, type SyncState, type S
 import { document, memoryIndex } from './helpers/sources';
 
 const context = (fetcher: (url: URL, init?: RequestInit) => Response | Promise<Response>, at = '2026-11-27T12:00:00.000Z'): SyncContext => ({
-	env: { READWISE_ACCESS_TOKEN: 'token' }, now: () => new Date(at), markdown: (html) => html.replace(/<[^>]+>/g, '').trim(),
+	env: {}, link: { source: 'readwise', token: 'token', scope: {}, linked: at }, now: () => new Date(at), markdown: (html) => html.replace(/<[^>]+>/g, '').trim(),
 	fetcher: (async (input: RequestInfo | URL, init?: RequestInit) => fetcher(new URL(String(input)), init)) as typeof fetch
 });
 

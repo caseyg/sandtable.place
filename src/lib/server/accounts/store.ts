@@ -4,7 +4,7 @@
  *
  * Sign-in is an emailed link; a signed-in person can then add passkeys. Joining needs an invite
  * unless an admin has opened sign-up (`settings.open_signup`). The very first person to sign in on
- * a fresh site becomes its admin, so a new deployment can be set up without touching the database.
+ * a fresh site becomes its admin, and only the address in the ADMIN_EMAIL secret may be that person.
  */
 import { randomToken, sha256 } from '../social/dpop';
 
@@ -145,12 +145,17 @@ export type LinkRefusal = 'invite_needed';
  * account always gets one; someone new needs a valid invite, unless sign-up is open or the site
  * has nobody yet.
  */
-export async function createEmailLink(db: D1Database, email: string, options: { invite?: string | null; returnTo?: string | null } = {}): Promise<{ token: string } | { refused: LinkRefusal }> {
+export async function createEmailLink(db: D1Database, email: string, options: { invite?: string | null; returnTo?: string | null; admin?: string | null } = {}): Promise<{ token: string } | { refused: LinkRefusal }> {
 	const existing = await userByEmail(db, email);
 	if (!existing) {
+		// The first account is the admin's: only the address in the ADMIN_EMAIL secret may make it.
 		const empty = !(await db.prepare('SELECT 1 FROM users LIMIT 1').first());
-		const { openSignup } = await siteSettings(db);
-		if (!empty && !openSignup && !(await inviteValid(db, options.invite))) return { refused: 'invite_needed' };
+		if (empty) {
+			if (!options.admin || normalEmail(options.admin) !== email) return { refused: 'invite_needed' };
+		} else {
+			const { openSignup } = await siteSettings(db);
+			if (!openSignup && !(await inviteValid(db, options.invite))) return { refused: 'invite_needed' };
+		}
 	}
 	const token = randomToken(32);
 	await db.prepare('DELETE FROM email_links WHERE expires < ?').bind(nowIso()).run();
@@ -176,11 +181,11 @@ export async function redeemEmailLink(db: D1Database, token: string): Promise<{ 
 
 /* Sessions */
 
-export async function startSession(db: D1Database, userId: string): Promise<{ cookie: string; csrf: string }> {
+export async function startSession(db: D1Database, userId: string): Promise<{ cookie: string; csrf: string; token: string }> {
 	const token = randomToken(32);
 	const csrf = randomToken(24);
 	await db.prepare('INSERT INTO sessions (token_hash, user_id, csrf, created, expires) VALUES (?, ?, ?, ?, ?)').bind(await sha256(token), userId, csrf, nowIso(), later(SESSION_DAYS * 86400_000)).run();
-	return { cookie: `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`, csrf };
+	return { cookie: `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`, csrf, token };
 }
 
 export const CLEAR_SESSION = `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;

@@ -6,6 +6,8 @@ import type { Viewer } from './lib/server/accounts/store';
 
 declare global {
 	/** The tldraw key for branch previews; empty in production builds. See src/lib/tldraw-license.ts. */
+	/** tldraw's key for sandtable.place, from the build variable PUBLIC_TLDRAW_LICENSE_KEY. */
+	const __TLDRAW_LICENSE_KEY__: string;
 	const __TLDRAW_PREVIEW_LICENSE_KEY__: string;
 	namespace App {
 		interface Locals {
@@ -21,6 +23,8 @@ declare global {
 				/** Sign-in emails (Cloudflare Email Service). Without it links are logged. */
 				EMAIL?: EmailBinding;
 				EMAIL_FROM?: string;
+				/** A secret: the address allowed to make the first account, which is the admin's. */
+				ADMIN_EMAIL?: string;
 				/** Live cursors and, on a table's page, its call: one room per page (`src/lib/server/cursors/room.ts`). */
 				CURSORS?: DurableObjectNamespace;
 				/** A table changed by several people at once (`src/lib/server/tables/sync-room.ts`). */
@@ -40,7 +44,7 @@ declare global {
 				/** A Cloudflare TURN key, for calls between networks that block direct connections. Without it calls use STUN alone. */
 				TURN_KEY_ID?: string;
 				TURN_KEY_API_TOKEN?: string;
-				/** Optional text model for tidying voice notes and naming tables; Workers AI is used without one. */
+				/** Optional text model for tidying voice notes and naming tables. Without one, voice notes are kept as heard and tables stay untitled until renamed. */
 				ANTHROPIC_API_KEY?: string;
 				INFERENCE_COOP_API_KEY?: string;
 				CEREBRAS_API_KEY?: string;

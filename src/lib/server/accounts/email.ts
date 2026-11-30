@@ -16,8 +16,12 @@ export async function sendSignInLink(env: EmailEnv, to: string, link: string, jo
 	const text = `${joining ? 'Welcome to Sandtable.' : 'Here is your sign-in link.'}\n\n${link}\n\nIt works once, for 15 minutes. If you didn’t ask for it, ignore this email.`;
 	const html = `<p>${joining ? 'Welcome to Sandtable.' : 'Here is your sign-in link.'}</p><p><a href="${escape(link)}">${subject}</a></p><p style="color:#666">It works once, for 15 minutes. If you didn’t ask for it, ignore this email.</p>`;
 	if (!env.EMAIL) {
-		console.log(JSON.stringify({ event: 'signin_link_local', link }));
-		return;
+		// Only in local development is the link written to the log: anywhere else a logged link would let whoever reads the logs sign in.
+		if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(link)) {
+			console.log(JSON.stringify({ event: 'signin_link_local', link }));
+			return;
+		}
+		throw new Error('Email sending isn’t set up.');
 	}
 	await env.EMAIL.send({ to, from: { email: env.EMAIL_FROM || 'hello@sandtable.place', name: 'Sandtable' }, subject, text, html });
 }

@@ -1,0 +1,84 @@
+<script lang="ts">
+	import Nav from '$lib/components/Nav.svelte';
+	import { Button, Page } from '$lib/components/ui';
+</script>
+
+<svelte:head>
+	<title>Sandtable</title>
+	<meta name="description" content="Sandtable is a shared canvas for the things you’ve saved: pull from Are.na, Bluesky, Mastodon, Raindrop, your website and Readwise, arrange it together on a table, and talk it through on a call." />
+</svelte:head>
+
+<Nav currentPage="home" />
+
+<Page as="main" class="home">
+	<section class="hero">
+		<h1>Sandtable</h1>
+		<p class="lede">A shared canvas for the things you’ve saved. Bring in what you keep on Are.na, Bluesky, Mastodon, Raindrop, your own website and Readwise, then spread it out on a table, arrange it with friends, and talk it through.</p>
+		<div class="actions">
+			<Button href="/signin/" variant="primary">Sign in</Button>
+			<Button href="/tables/">See published tables</Button>
+		</div>
+		<p class="small">Sandtable is invite-only for now.</p>
+	</section>
+
+	<section class="points">
+		<div>
+			<h2>Your things, findable</h2>
+			<p>Link your sources and search all of it from any table, by words or by likeness. Only public things are read, unless you choose to add Readwise.</p>
+		</div>
+		<div>
+			<h2>Tables together</h2>
+			<p>Everyone on a table moves things at once, with live cursors, a video call, and voice notes that turn into blocks.</p>
+		</div>
+		<div>
+			<h2>Private by default</h2>
+			<p>Your copy is yours alone. Download it or delete it any time. <a href="/about/data/">How your data is handled</a>.</p>
+		</div>
+	</section>
+</Page>
+
+<style>
+	.hero {
+		padding: var(--space-6, 3rem) 0 var(--space-5);
+	}
+
+	h1 {
+		margin: 0 0 var(--space-3);
+		font-size: clamp(2.2rem, 7vw, 3.6rem);
+		letter-spacing: -0.02em;
+	}
+
+	.lede {
+		max-width: 38rem;
+		font-size: 1.15rem;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin: var(--space-4) 0 var(--space-2);
+	}
+
+	.small {
+		color: var(--text-muted);
+		font-size: var(--font-size-sm, 0.875rem);
+	}
+
+	.points {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+		gap: var(--space-5);
+		padding-bottom: var(--space-6, 3rem);
+	}
+
+	.points h2 {
+		margin: 0 0 var(--space-2);
+		font-size: 1.05rem;
+	}
+
+	.points p {
+		margin: 0;
+		color: var(--text-muted);
+	}
+</style>

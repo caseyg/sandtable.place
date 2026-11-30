@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { applyStep, diffDocuments, dropHistory, historyIndexKey, historyReader, historySegmentKey, keepVersion, listVersions, segmentDocument, versionDue, versionLabel, type HistoryDocument, type HistorySegment, type HistoryStore } from '../src/lib/table-history';
-import { historyStore, readTable, tableHistorySegment, tableVersions, writeTable, writeTableDocument } from '../src/lib/server/tables';
+import { memoryD1, person } from './helpers/d1';
+import { historyStore, listTables, readTable, tableHistorySegment, tableVersions, writeTable, writeTableDocument } from '../src/lib/server/tables';
 import { emptyTable, toSummary, type Table } from '../src/lib/tables';
 
 /** A history store in memory, counting what is written. */
@@ -120,13 +121,21 @@ describe('table history', () => {
 	});
 });
 
+const OWNER = 'u1';
+async function withStore() {
+	const db = memoryD1();
+	await person(db, OWNER);
+	const raw = bucket();
+	return { store: { db, bucket: raw }, bucket: raw };
+}
+
 describe('table history on the server', () => {
 	const at = (seconds: number) => new Date(Date.parse('2026-11-01T10:00:00.000Z') + seconds * 1000);
 	const saved = (table: Table, document: unknown, when: Date): Table => ({ ...table, document, updated: when.toISOString() });
 
 	test('saving a canvas keeps the one it replaces, every little while', async () => {
-		const r2 = bucket();
-		let table = emptyTable('Reading', 'reading', at(0).toISOString());
+		const { store: r2 } = await withStore();
+		let table = emptyTable('Reading', OWNER, 'reading', at(0).toISOString());
 		await writeTable(r2, table);
 		const save = async (document: unknown, seconds: number, keep = false) => {
 			const prior = (await readTable(r2, 'reading'))!;
@@ -156,21 +165,21 @@ describe('table history on the server', () => {
 	});
 
 	test('when the history was last kept stays out of the list of tables', async () => {
-		const r2 = bucket();
-		const table = { ...emptyTable('Reading', 'reading'), document: doc({ a: 1 }) };
+		const { store: r2 } = await withStore();
+		const table = { ...emptyTable('Reading', OWNER, 'reading'), document: doc({ a: 1 }) };
 		await writeTable(r2, table);
 		await writeTableDocument(r2, { ...table, document: doc({ a: 2 }) }, table);
 		expect((await readTable(r2, 'reading'))!.versioned).toBeString();
-		expect(JSON.parse(r2.objects.get('tables/index.json')!)[0].versioned).toBeUndefined();
+		expect(((await listTables(r2, OWNER, { drafts: true }))[0] as unknown as Record<string, unknown>).versioned).toBeUndefined();
 		expect('versioned' in toSummary((await readTable(r2, 'reading'))!)).toBe(false);
 	});
 
 	test('a history that can’t be written never stops a save', async () => {
-		const r2 = bucket();
-		const table = { ...emptyTable('Reading', 'reading'), document: doc({ a: 1 }) };
+		const { store: r2, bucket: raw } = await withStore();
+		const table = { ...emptyTable('Reading', OWNER, 'reading'), document: doc({ a: 1 }) };
 		await writeTable(r2, table);
-		const put = r2.put.bind(r2);
-		(r2 as unknown as { put: unknown }).put = async (key: string, value: string) => {
+		const put = raw.put.bind(raw);
+		(raw as unknown as { put: unknown }).put = async (key: string, value: string) => {
 			if (key.startsWith('tables/history/')) throw new Error('no room');
 			return put(key, value);
 		};
@@ -179,6 +188,6 @@ describe('table history on the server', () => {
 		await writeTableDocument(r2, { ...table, document: doc({ a: 2 }) }, table);
 		console.error = error;
 		expect((await readTable(r2, 'reading'))!.document).toEqual(doc({ a: 2 }));
-		expect(await listVersions(historyStore(r2), 'reading')).toEqual([]);
+		expect(await listVersions(historyStore(raw), 'reading')).toEqual([]);
 	});
 });

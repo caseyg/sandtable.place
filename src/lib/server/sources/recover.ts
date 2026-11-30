@@ -55,7 +55,7 @@ export async function pagePicture(address: string, fetcher?: PublicFetcher): Pro
 	try { page = new URL(address); } catch { return undefined; }
 	if (!/^https?:$/.test(page.protocol)) return undefined;
 	if (page.protocol === 'http:' && !page.port) page.protocol = 'https:';
-	const headers = { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; caseyagollan.com; +https://caseyagollan.com/)' };
+	const headers = { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; Sandtable; +https://sandtable.place/about/data/)' };
 	const response = await (fetcher ?? ((target, init) => safePublicFetch(target, init, fetch, HEAD_BYTES)))(page.href, { headers, redirect: 'follow', signal: AbortSignal.timeout(PAGE_MS) });
 	if (!response.ok || !/html|xml/i.test(response.headers.get('content-type') ?? '')) { await response.body?.cancel(); return undefined; }
 	// A page that is gone often sends its visitors to the front page, whose picture is the site's and not the save's.

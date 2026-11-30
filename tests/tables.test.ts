@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { blockKey, blockUrl, nextPlaced, cleanBlock, isPublished, cleanName, emptyTable, linkBlock, summarizeDocument, typedLink, validDocument, validId, BLOCK_SHAPE, type Block, type Table } from '../src/lib/tables';
-import { blockFromSearch } from '../src/lib/table-sources';
+import { memoryD1, person } from './helpers/d1';
 import { arenaChannelSlug, passageUrl, pickPieces, piecesFrom, piecesPath, quoteLinks, quoteScore, quoteSize, remotePiecesUrl, siftPieces, withLinks, type Passage } from '../src/lib/table-pieces';
 import { parseHTML } from 'linkedom';
 import { arenaChannelPieces, piecesFromHtml, remotePagePieces, socialPostPieces } from '../src/lib/server/table-pieces';
@@ -39,13 +39,13 @@ describe('tables', () => {
 	test('names are trimmed and ids are plain', () => {
 		expect(cleanName('  Reading   room ')).toBe('Reading room');
 		expect(cleanName('   ')).toBeNull();
-		expect(validId(emptyTable('A').id)).toBe(true);
+		expect(validId(emptyTable('A', 'u1').id)).toBe(true);
 		expect(validId('../index')).toBe(false);
 	});
 
 	test('a pasted link becomes a link block; this site’s pages keep their path', () => {
 		expect(linkBlock('tabletop.grantcuster.com')).toMatchObject({ kind: 'link', url: 'https://tabletop.grantcuster.com/', title: 'tabletop.grantcuster.com' });
-		expect(linkBlock('https://caseyagollan.com/library/?x=1')).toMatchObject({ kind: 'link', url: '/library/?x=1', icon: '🏠' });
+		expect(linkBlock('https://sandtable.place/tables/?x=1')).toMatchObject({ kind: 'link', url: '/tables/?x=1', icon: '🏠' });
 		expect(linkBlock('not a url at all')).toBeNull();
 		expect(linkBlock('ftp://example.com')).toBeNull();
 	});
@@ -68,67 +68,54 @@ describe('tables', () => {
 		expect(validDocument({ store: { big: 'x'.repeat(2_000_001) }, schema: {} })).toBe(false);
 	});
 
-	test('search results become blocks without repeating their title', () => {
-		expect(blockFromSearch({ url: '/https://cag.wiki/Aesthetic+Crisis', excerpt: 'Aesthetic Crisis. Architects <mark>dressed</mark> up', meta: { title: 'Aesthetic Crisis', type: 'wiki' } })).toEqual({
-			kind: 'wiki',
-			url: 'https://cag.wiki/Aesthetic+Crisis',
-			title: 'Aesthetic Crisis',
-			meta: 'cag.wiki',
-			excerpt: 'Architects dressed up'
-		});
-		// Wiki pages are indexed at their wiki browser address, with the cag.wiki one kept as `source`.
-		expect(blockFromSearch({ url: '/wiki/aesthetic-crisis', excerpt: 'Architects', meta: { title: 'Aesthetic Crisis', type: 'wiki', source: 'https://cag.wiki/aesthetic-crisis' } })).toMatchObject({ kind: 'wiki', url: 'https://cag.wiki/aesthetic-crisis' });
-		expect(blockFromSearch({ url: '/https://www.are.na/block/2092617', excerpt: 'Light Phone 2. A phone', meta: { title: 'Light Phone 2', type: 'arena', kind: 'image', detail: 'Image · indiegogo.com', image: 'https://images.are.na/a.jpg' } })).toEqual({
-			kind: 'arena',
-			url: 'https://www.are.na/block/2092617',
-			title: 'Light Phone 2',
-			meta: 'Image · indiegogo.com',
-			excerpt: 'A phone',
-			image: 'https://images.are.na/a.jpg',
-			icon: '🖼️'
-		});
+	test('blocks keep only known kinds', () => {
 		expect(cleanBlock({ kind: 'arena', url: 'https://www.are.na/block/1', title: 'x' })).toMatchObject({ kind: 'arena' });
-		expect(blockFromSearch({ url: '/library/1', excerpt: '', meta: { title: 'Book', type: 'book', author: 'Hyde, Lewis', year: '2010', image: '/library/img/1.jpg' } })).toMatchObject({ kind: 'book', meta: 'Hyde, Lewis · 2010', image: '/library/img/1.jpg' });
-		expect(blockFromSearch({ url: '/2026/11/14/x/', excerpt: 'Hello', meta: { title: 'Note', type: 'note', date: '2026-11-14T12:00:00Z' } })).toMatchObject({ kind: 'post', meta: 'note · 2026-11-14', icon: '📝' });
 	});
 
-	test('tables are stored with an index, newest change first', async () => {
-		const store = bucket();
-		const first = { ...emptyTable('First', 'aaaa1111', '2026-11-01T00:00:00.000Z') };
-		const second = { ...emptyTable('Second', 'bbbb2222', '2026-11-02T00:00:00.000Z') };
+	test('tables are stored with an index, newest change first, each with its owner', async () => {
+		const db = memoryD1();
+		const store = { db, bucket: bucket() };
+		const owner = await person(db, 'u1', 'a@example.com', 'Ada');
+		const first = emptyTable('First', owner, 'aaaa1111', '2026-11-01T00:00:00.000Z');
+		const second = emptyTable('Second', owner, 'bbbb2222', '2026-11-02T00:00:00.000Z');
 		await writeTable(store, first);
 		await writeTable(store, second);
-		expect((await listTables(store)).map((table) => table.name)).toEqual(['Second', 'First']);
+		expect((await listTables(store, owner, { drafts: true })).map((table) => table.name)).toEqual(['Second', 'First']);
 		await writeTable(store, { ...first, name: 'Renamed', updated: '2026-11-03T00:00:00.000Z' });
-		const list = await listTables(store);
+		const list = await listTables(store, owner, { drafts: true });
 		expect(list.map((table) => table.name)).toEqual(['Renamed', 'Second']);
 		expect('document' in list[0]).toBe(false);
+		expect(list[0].ownerName).toBe('Ada');
 		expect((await readTable(store, 'aaaa1111'))?.name).toBe('Renamed');
 		expect(await readTable(store, '../x')).toBeNull();
-		expect(await listTables(undefined)).toEqual([]);
+		expect(await listTables(null, owner)).toEqual([]);
 	});
 
-	test('new tables are drafts that only the owner lists; older tables stay public', async () => {
-		const store = bucket();
-		const draft = emptyTable('Draft', 'cccc3333', '2026-11-01T00:00:00.000Z');
-		const { published: _published, ...older } = emptyTable('Older', 'dddd4444', '2026-11-02T00:00:00.000Z');
-		const shown = { ...emptyTable('Shown', 'eeee5555', '2026-11-03T00:00:00.000Z'), published: true };
+	test('new tables are drafts that only their owner lists', async () => {
+		const db = memoryD1();
+		const store = { db, bucket: bucket() };
+		const ada = await person(db, 'u1');
+		const bo = await person(db, 'u2');
+		const draft = emptyTable('Draft', ada, 'cccc3333', '2026-11-01T00:00:00.000Z');
+		const shown = { ...emptyTable('Shown', ada, 'eeee5555', '2026-11-03T00:00:00.000Z'), published: true };
+		const theirs = { ...emptyTable('Theirs', bo, 'ffff6666', '2026-11-02T00:00:00.000Z'), published: true };
 		expect(isPublished(draft)).toBe(false);
-		expect(isPublished(older as Table)).toBe(true);
-		for (const table of [draft, older as Table, shown]) await writeTable(store, table);
-		expect((await listPublishedTables(store)).map((table) => table.name)).toEqual(['Shown', 'Older']);
-		expect((await listTables(store)).map((table) => table.name)).toEqual(['Shown', 'Older', 'Draft']);
+		for (const table of [draft, shown, theirs]) await writeTable(store, table);
+		expect((await listPublishedTables(store)).map((table) => table.name)).toEqual(['Shown', 'Theirs']);
+		expect((await listTables(store, ada, { drafts: true })).map((table) => table.name)).toEqual(['Shown', 'Draft']);
+		expect((await listTables(store, ada)).map((table) => table.name)).toEqual(['Shown']);
+		await expect(writeTable(store, { ...draft, owner: '' })).rejects.toThrow();
 	});
 
 	test('a bare table link in a post becomes a framed table, with its link kept', () => {
-		const html = renderContent('Look:\n\nhttps://caseyagollan.com/tables/abcd1234\n\n[a table](https://caseyagollan.com/tables/abcd1234)');
-		expect(html).toContain('<iframe src="https://caseyagollan.com/tables/abcd1234/embed"');
-		expect(html).toContain('<a href="https://caseyagollan.com/tables/abcd1234">Open the table</a>');
+		const html = renderContent('Look:\n\nhttps://sandtable.place/tables/abcd1234\n\n[a table](https://sandtable.place/tables/abcd1234)');
+		expect(html).toContain('<iframe src="https://sandtable.place/tables/abcd1234/embed"');
+		expect(html).toContain('<a href="https://sandtable.place/tables/abcd1234">Open the table</a>');
 		// A labelled link stays a link.
 		expect(html).toContain('>a table</a>');
 		expect(html.match(/<iframe/g)).toHaveLength(1);
 		// Frames from elsewhere on the site, or other hosts, are dropped.
-		expect(renderContent('<iframe src="https://caseyagollan.com/account"></iframe>', 'html')).not.toContain('iframe');
+		expect(renderContent('<iframe src="https://sandtable.place/account"></iframe>', 'html')).not.toContain('iframe');
 		expect(renderContent('<iframe src="https://evil.example/tables/abcd1234/embed"></iframe>', 'html')).not.toContain('iframe');
 	});
 });
@@ -210,7 +197,7 @@ describe('pieces of other sites', () => {
 		expect(remotePiecesUrl({ kind: 'raindrop', url: 'https://example.com/a' })).toBe('https://example.com/a');
 		expect(remotePiecesUrl({ kind: 'quote', url: 'https://example.com/a#:~:text=x' })).toBe('https://example.com/a');
 		expect(remotePiecesUrl({ kind: 'link', url: '/library' })).toBeNull();
-		expect(remotePiecesUrl({ kind: 'link', url: 'https://caseyagollan.com/x' })).toBeNull();
+		expect(remotePiecesUrl({ kind: 'link', url: 'https://sandtable.place/x' })).toBeNull();
 		expect(remotePiecesUrl({ kind: 'book', url: 'https://example.com/a' })).toBeNull();
 		expect(remotePiecesUrl({ kind: 'link', url: 'javascript:alert(1)' })).toBeNull();
 	});
@@ -322,7 +309,7 @@ describe('an Are.na channel’s blocks as pieces', () => {
 		expect(remotePiecesUrl({ kind: 'arena', url: 'https://www.are.na/casey-gollan' })).toBeNull();
 	});
 
-	test('its blocks come from Are.na in the channel’s order, private ones marked, and only with the token', async () => {
+	test('its blocks come from Are.na in the channel’s order, private ones marked, and never with a token, even one in the environment', async () => {
 		const asked: { url: string; authorization: string | null }[] = [];
 		const item = (id: number, type: string, more: Record<string, unknown> = {}) => ({ id, type, title: `Block ${id}`, visibility: 'public', created_at: '2026-11-01T00:00:00Z', ...more });
 		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -345,7 +332,7 @@ describe('an Are.na channel’s blocks as pieces', () => {
 			'arena https://www.are.na/casey-gollan/inner Channel · 4 blocks'
 		]);
 		expect(pieces[0].image).toBe('https://images.are.na/1.jpg');
-		expect(asked.every((one) => one.authorization === 'Bearer token')).toBe(true);
+		expect(asked.every((one) => one.authorization === null)).toBe(true);
 		asked.length = 0;
 		await arenaChannelPieces('https://www.are.na/casey-gollan/calm-analytics', { env: {}, fetcher });
 		expect(asked.length).toBeGreaterThan(0);

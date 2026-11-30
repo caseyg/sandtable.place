@@ -38,32 +38,19 @@ describe('Raindrop bookmarks for the owner', () => {
 	});
 });
 
-describe('the owner’s Add menu sources', () => {
+describe('the Add menu search', () => {
 	const block = (kind: Block['kind'], title: string): Block => ({ kind, url: `https://${title}.example/`, title });
-	const site = async () => [block('post', 'site')];
-	const sources = { arena: async () => [block('arena', 'arena')], raindrop: async () => [block('raindrop', 'raindrop')] };
 
-	test('the Raindrop filter shows only bookmarks', async () => {
-		expect((await withOwnerSources(site, sources)('', 'raindrop'))?.map((b) => b.title)).toEqual(['raindrop']);
-	});
-
-	test('a search of everything adds private Are.na and Raindrop after the site', async () => {
-		expect((await withOwnerSources(site, sources)('web', 'all'))?.map((b) => b.title)).toEqual(['site', 'arena', 'raindrop']);
-		expect((await withOwnerSources(site, sources)('web', 'book'))?.map((b) => b.title)).toEqual(['site']);
-	});
-
-	test('Readwise follows them, and its filter shows only what was saved there', async () => {
-		const withReadwise = { ...sources, readwise: async () => [block('link', 'readwise')] };
-		expect((await withOwnerSources(site, withReadwise)('web', 'all'))?.map((b) => b.title)).toEqual(['site', 'arena', 'raindrop', 'readwise']);
-		expect((await withOwnerSources(site, withReadwise)('', 'readwise'))?.map((b) => b.title)).toEqual(['readwise']);
-		expect((await withOwnerSources(site, withReadwise)('web', 'raindrop'))?.map((b) => b.title)).toEqual(['raindrop']);
-	});
-
-	test('each source is told as it answers, under the site\'s and in the order they came', async () => {
-		const after = (ms: number, title: string) => async () => { await new Promise((resolve) => setTimeout(resolve, ms)); return [block('link', title)]; };
+	test('asks once, with the filter, and tells what came back', async () => {
+		const asked: [string, string][] = [];
 		const parts: string[][] = [];
-		const found = await withOwnerSources(site, { arena: after(30, 'arena'), raindrop: after(1, 'raindrop'), readwise: after(15, 'readwise') })('web', 'all', undefined, (blocks) => parts.push(blocks.map((b) => b.title)));
-		expect(parts).toEqual([['site'], ['site', 'raindrop'], ['site', 'raindrop', 'readwise']]);
-		expect(found?.map((b) => b.title)).toEqual(['site', 'raindrop', 'readwise', 'arena']);
+		const search = (async (query: string, filter: string) => { asked.push([query, filter]); return [block('raindrop', 'raindrop')]; }) as never;
+		expect((await withOwnerSources(search)('web', 'raindrop', undefined, (blocks) => parts.push(blocks.map((b) => b.title))))?.map((b) => b.title)).toEqual(['raindrop']);
+		expect(asked).toEqual([['web', 'raindrop']]);
+		expect(parts).toEqual([['raindrop']]);
+	});
+
+	test('someone signed out gets nothing, not an error', async () => {
+		expect(await withOwnerSources((async () => null) as never)('web')).toBeNull();
 	});
 });

@@ -97,7 +97,7 @@ describe('clippings', () => {
 
 describe('taking a clipping', () => {
 	test('site paths are photographed on production; private and odd addresses are refused', () => {
-		expect(clippingTarget('/2026/11/06/changelog/#:~:text=a', ' some\n words ')).toEqual({ page: 'https://caseyagollan.com/2026/11/06/changelog/', text: 'some words' });
+		expect(clippingTarget('/2026/11/06/changelog/#:~:text=a', ' some\n words ')).toEqual({ page: 'https://sandtable.place/2026/11/06/changelog/', text: 'some words' });
 		expect(clippingTarget('https://example.com/a#b', 'some words')?.page).toBe('https://example.com/a');
 		expect(clippingTarget('http://localhost:8787/a', 'some words')).toBeNull();
 		expect(clippingTarget('//evil.example/a', 'some words')?.page ?? null).not.toBe('https://caseyagollan.com//evil.example/a');
