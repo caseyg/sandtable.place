@@ -79,6 +79,12 @@ const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 /* Are.na and Raindrop: plain OAuth 2 with a client secret */
 
 const ARENA = { authorize: 'https://www.are.na/oauth/authorize', token: 'https://api.are.na/v3/oauth/token', me: 'https://api.are.na/v3/me' };
+/**
+ * Reading, and adding blocks when the person sends something from a table (`send.ts`). Are.na gives
+ * `read` alone when nothing is asked; a token from before is refused when it writes, and the person
+ * connects again.
+ */
+const ARENA_SCOPE = 'read write';
 const RAINDROP = { authorize: 'https://raindrop.io/oauth/authorize', token: 'https://raindrop.io/oauth/access_token', me: 'https://api.raindrop.io/rest/v1/user' };
 
 /** New Raindrop tokens from a refresh token; Raindrop's last two weeks. */
@@ -235,7 +241,7 @@ export async function startConnect(env: ConnectEnv, origin: string, user: string
 		const app = source === 'arena' ? { url: ARENA.authorize, id: env.ARENA_CLIENT_ID! } : { url: RAINDROP.authorize, id: env.RAINDROP_CLIENT_ID! };
 		await savePending(env.DB, state, user, source, { verifier });
 		const target = new URL(app.url);
-		target.search = new URLSearchParams({ client_id: app.id, redirect_uri: redirect, response_type: 'code', state, ...(source === 'arena' ? { code_challenge: await challenge(verifier), code_challenge_method: 'S256' } : {}) }).toString();
+		target.search = new URLSearchParams({ client_id: app.id, redirect_uri: redirect, response_type: 'code', state, ...(source === 'arena' ? { scope: ARENA_SCOPE, code_challenge: await challenge(verifier), code_challenge_method: 'S256' } : {}) }).toString();
 		return target.href;
 	}
 	if (source === 'mastodon') {

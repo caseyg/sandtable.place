@@ -49,7 +49,7 @@ import { tagRef } from '$lib/tag-edits';
 import { canClip, clippingOf, reclipped, isClipping } from '$lib/table-clipping';
 import { quoteSize } from '$lib/table-pieces';
 import { clipSource, installClipSelection, type ClipChoice } from './clipSelection';
-import { SiteBlockShapeUtil, TableImageShapeUtil, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
+import { SiteBlockShapeUtil, TableImageShapeUtil, unplacedAddresses, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
 import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
 import { installMindMap, setOutTreeOf } from './mindMap';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
@@ -190,6 +190,10 @@ export interface TableApi {
 	selectedIds(): string[];
 	/** Clears the selection. */
 	deselect(): void;
+	/** Every block on the page, as it is. */
+	blocks(): Block[];
+	/** Marks the blocks at these addresses as in none of the viewer's places (`$lib/table-send`); an empty set marks none. Only this canvas sees it. */
+	markUnplaced(addresses: Set<string>): void;
 	/**
 	 * Says which picture blocks are waiting for pictures being made (a PDF's pages as they are drawn):
 	 * they are drawn as empty pages that shimmer until `setPicture` or `arriving(ids, false)`.
@@ -586,6 +590,8 @@ function apiFor(editor: Editor): TableApi {
 			});
 		},
 		deselect: () => editor.selectNone(),
+		blocks: () => editor.getCurrentPageShapes().filter((shape): shape is SiteBlockShape => editor.isShapeOfType<SiteBlockShape>(shape, BLOCK_SHAPE)).map((shape) => blockOf(shape.props)),
+		markUnplaced: (addresses) => unplacedAddresses.set(new Set(addresses)),
 		goToBlock(block) {
 			const same = placedTest(placedKeys(block));
 			const spots = editor

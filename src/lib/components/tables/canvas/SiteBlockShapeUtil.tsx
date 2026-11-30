@@ -29,6 +29,9 @@ export type SiteBlockShape = TLShape<typeof BLOCK_SHAPE>;
  * arrives (the tab was closed) isn't left shimmering for good.
  */
 export const picturesArriving = atom('pictures arriving', new Set<string>());
+/** The addresses on the table that aren't in any of the viewer's places, marked while they ask to see them (`TableApi.markUnplaced`). */
+export const unplacedAddresses = atom('unplaced addresses', new Set<string>());
+const hrefOf = (url: string) => { try { return new URL(url).href; } catch { return url; } };
 
 export function blockOf(props: SiteBlockProps): Block {
 	return {
@@ -338,6 +341,7 @@ function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 	const live = useRef<ReturnType<typeof blockState> | null>(null);
 	const pictureWidth = usePictureWidth(shape);
 	const arriving = useValue('picture arriving', () => picturesArriving.get().has(shape.id.replace(/^shape:/, '')), [shape.id]);
+	const unplaced = useValue('unplaced', () => !props.ref && unplacedAddresses.get().has(hrefOf(props.url)), [props.url, props.ref]);
 	useEffect(() => {
 		if (!target.current) return;
 		const state = blockState({ block: blockOf({ ...props }), details: !hideMeta, crop, pictureWidth, arriving });
@@ -382,7 +386,7 @@ function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 	return (
 		<>
 			{cropping && <CropGhost shape={shape} target={target} pictureWidth={pictureWidth} />}
-			<div ref={target} className={selecting ? 'site-block site-block--selecting' : 'site-block'} />
+			<div ref={target} className={['site-block', selecting && 'site-block--selecting', unplaced && 'site-block--unplaced'].filter(Boolean).join(' ')} title={unplaced ? 'Not in any of your places yet' : undefined} />
 		</>
 	);
 }

@@ -5,7 +5,7 @@
 	import FloatingButton from '../ui/FloatingButton.svelte';
 	import { keepBars, keptBars, nextBars, type TableBars } from '$lib/table-bars';
 	import { keepCamera, keptCamera, type TableCamera } from '$lib/table-camera';
-	import type { LineChange, LineStyle, SelectionAction, SelectionArrange } from '$lib/table-menus';
+	import type { LineChange, LineStyle, SelectionAction, SelectionArrange, TableMenuItem } from '$lib/table-menus';
 	import ClipChooser from './ClipChooser.svelte';
 	import ClipOffer from './ClipOffer.svelte';
 	import type { PdfPages } from '$lib/table-render';
@@ -63,6 +63,13 @@
 		onstop?: () => void;
 		/** With it, Duplicate, Delete and a ⋯ menu show while anything is selected; `arrange` says which grouping applies. */
 		onselection?: (action: SelectionAction) => void;
+		/** The Send to menu for what is selected (`TableSelectionBar`), and whether something is being sent. */
+		send?: TableMenuItem[];
+		onsend?: (value: string) => void;
+		sending?: boolean;
+		/** The switch that marks what isn't in the viewer's places (`TableViewBar`). */
+		unplaced?: { on: boolean; count?: number; busy?: boolean };
+		onunplaced?: (on: boolean) => void;
 		arrange?: SelectionArrange;
 		/**
 		 * Where the selection is in the window (`TableApi.subscribeSelectionBox`). With it, the
@@ -87,7 +94,7 @@
 		compact?: boolean;
 	}
 
-	let { editable = false, canUndo, canRedo, onundo, onredo, onfit, details, ondetails, clipping, onclipping, clip, onclip, onclipwords, crop, oncrop, area, onarea, line, online, panel, onscreenshot, pdf, shooting, progress, onstop, onselection, arrange, selectionBox, bars = $bindable(), camera = $bindable(), compact: forced, selection = [], adding = false, onadd, ...tools }: Props = $props();
+	let { editable = false, canUndo, canRedo, onundo, onredo, onfit, details, ondetails, clipping, onclipping, clip, onclip, onclipwords, crop, oncrop, area, onarea, line, online, panel, onscreenshot, pdf, shooting, progress, onstop, onselection, arrange, send, onsend, sending, unplaced, onunplaced, selectionBox, bars = $bindable(), camera = $bindable(), compact: forced, selection = [], adding = false, onadd, ...tools }: Props = $props();
 
 	let width = $state(0);
 	/** Below this the tools take the whole row, so history and view move up above them. */
@@ -161,7 +168,7 @@
 	is put away, that button stays where it was.
 -->
 {#snippet selectionBar()}
-	{#if panel}{@render panel()}{:else}<TableSelectionBar onadd={editable ? onadd : undefined} {adding} {details} {ondetails} {clipping} {onclipping} {crop} {oncrop} {area} {onarea} {line} {online} {onscreenshot} {pdf} {shooting} onaction={onselection} {arrange} {compact} />{/if}
+	{#if panel}{@render panel()}{:else}<TableSelectionBar onadd={editable ? onadd : undefined} {adding} {details} {ondetails} {clipping} {onclipping} {crop} {oncrop} {area} {onarea} {line} {online} {onscreenshot} {pdf} {shooting} onaction={onselection} {arrange} {send} {onsend} {sending} {compact} />{/if}
 {/snippet}
 
 {#if editable && clip?.words && onclip}
@@ -174,7 +181,7 @@
 {/if}
 <span class="lane" aria-hidden="true" bind:offsetHeight={lane} bind:offsetWidth={width}></span>
 <div class="table-controls" class:stacked class:compact class:zen={showing === 'none'} bind:this={root}>
-	<div class="view"><TableViewBar {canUndo} {canRedo} onundo={editable ? onundo : undefined} onredo={editable ? onredo : undefined} {onfit} {camera} oncamera={editable ? point : undefined} bars={showing} onbars={turn} /></div>
+	<div class="view"><TableViewBar {canUndo} {canRedo} onundo={editable ? onundo : undefined} onredo={editable ? onredo : undefined} {onfit} {camera} oncamera={editable ? point : undefined} bars={showing} onbars={turn} {unplaced} {onunplaced} /></div>
 	{#if editable && showing !== 'none'}
 		{#if progress}
 			<div class="progress"><TableProgress label="Drawing pages" done={progress.done} of={progress.of} {onstop} /></div>
