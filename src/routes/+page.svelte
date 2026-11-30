@@ -2,6 +2,7 @@
 	import Nav from '$lib/components/Nav.svelte';
 	import { Button, Page } from '$lib/components/ui';
 	import FallingSand from '$lib/components/home/FallingSand.svelte';
+	import ServiceMark from '$lib/components/home/ServiceMark.svelte';
 </script>
 
 <svelte:head>
@@ -16,7 +17,7 @@
 <Page as="main" class="home">
 	<section class="hero">
 		<h1>Sandtable</h1>
-		<p class="lede">A shared canvas for the things you’ve saved. Bring in what you keep on Are.na, Bluesky, Mastodon, Raindrop, your own website and Readwise, then spread it out on a table, arrange it with friends, and talk it through.</p>
+		<p class="lede">A shared canvas for the things you’ve saved. Bring in what you keep on <span class="service"><ServiceMark service="arena" />Are.na</span>, <span class="service"><ServiceMark service="bluesky" />Bluesky</span>, <span class="service"><ServiceMark service="mastodon" />Mastodon</span>, <span class="service"><ServiceMark service="raindrop" />Raindrop</span>, your own website and Readwise, then spread it out on a table, arrange it with friends, and talk it through.</p>
 		<div class="actions">
 			<Button href="/signin/" variant="primary">Sign in</Button>
 			<Button href="/tables/">See published tables</Button>
@@ -67,6 +68,11 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin: var(--space-4) 0 var(--space-2);
+	}
+
+	/* Keep each mark on the same line as its name. */
+	.service {
+		white-space: nowrap;
 	}
 
 	.small {

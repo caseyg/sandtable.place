@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Sand that trickles down behind the homepage and piles up along the bottom of the window. Moving
-	 * the pointer pours more from under it. One small canvas, drawn at a quarter of the window's
+	 * the pointer pours more from under it. The page's words, buttons and links are solid: sand
+	 * settles on each line of text and slips through the gaps between them. One small canvas, drawn at a quarter of the window's
 	 * resolution and scaled up, so it costs little. It sits still while the tab is hidden, and when
 	 * someone prefers reduced motion it draws one settled dune and never animates.
 	 */
@@ -21,6 +22,10 @@
 	const MAX_PILE = 0.12;
 	/** Most grains the pointer can pour in one frame. */
 	const POUR = 14;
+	/** A cell the page's content fills. Grains never enter it and it is never drawn. */
+	const SOLID = 255;
+	/** Boxes that are solid as a whole, beside the text, which is solid line by line. */
+	const SOLID_BOXES = '.home .actions a, .site-nav a';
 
 	let canvas: HTMLCanvasElement;
 
@@ -36,6 +41,7 @@
 		let frame = 0;
 		let running = false;
 		let pointer: { x: number; y: number; px: number; py: number } | null = null;
+		let solidsStale = true;
 
 		const tone = () => 1 + ((Math.random() * (TONES.length - 1)) | 0);
 
@@ -62,7 +68,7 @@
 			const phase = Math.random() * Math.PI * 2;
 			for (let x = 0; x < cols; x++) {
 				const h = Math.round(height * (0.55 + 0.3 * Math.sin(x / 37 + phase) + 0.15 * Math.sin(x / 11 + phase * 2)));
-				for (let y = rows - h; y < rows; y++) if (y >= 0) cells[y * cols + x] = tone();
+				for (let y = Math.max(0, rows - h); y < rows; y++) if (cells[y * cols + x] !== SOLID) cells[y * cols + x] = tone();
 			}
 		};
 
@@ -77,10 +83,59 @@
 			let tallest = 0;
 			for (let x = 0; x < cols; x += 16) {
 				let y = rows - 1;
-				while (y >= 0 && cells[y * cols + x]) y--;
+				while (y >= 0 && cells[y * cols + x] && cells[y * cols + x] !== SOLID) y--;
 				tallest = Math.max(tallest, rows - 1 - y);
 			}
 			return tallest / rows;
+		};
+
+		/** The page's content, in window pixels: each line of text, and the boxes in SOLID_BOXES. */
+		const contentRects = () => {
+			const rects: DOMRect[] = [];
+			const root = document.querySelector('.home');
+			if (root) {
+				const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+				const range = document.createRange();
+				for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+					if (!node.textContent?.trim()) continue;
+					range.selectNodeContents(node);
+					// A line's box runs from the font's ascent to its descent; trim it to the letters so
+					// sand rests on the tops of capitals rather than floating above them.
+					for (const r of range.getClientRects()) rects.push(new DOMRect(r.x, r.y + r.height * 0.18, r.width, r.height * 0.7));
+				}
+			}
+			for (const el of document.querySelectorAll(SOLID_BOXES)) rects.push(el.getBoundingClientRect());
+			return rects;
+		};
+
+		/**
+		 * Mark the cells the content covers as solid. When content moves into sand (on scroll or
+		 * resize) the grains there are lifted to the first open cell above, so they ride on top.
+		 */
+		const buildSolids = () => {
+			solidsStale = false;
+			for (let i = 0; i < cells.length; i++) if (cells[i] === SOLID) cells[i] = 0;
+			const mask = new Uint8Array(cells.length);
+			for (const r of contentRects()) {
+				if (r.width === 0 || r.height === 0) continue;
+				const x0 = Math.max(0, Math.round(r.left / GRAIN));
+				const x1 = Math.min(cols, Math.round(r.right / GRAIN));
+				const y0 = Math.max(0, Math.round(r.top / GRAIN));
+				const y1 = Math.min(rows, Math.round(r.bottom / GRAIN));
+				for (let y = y0; y < y1; y++) mask.fill(1, y * cols + x0, y * cols + x1);
+			}
+			for (let i = 0; i < cells.length; i++) {
+				if (!mask[i]) continue;
+				const c = cells[i];
+				cells[i] = SOLID;
+				if (!c) continue;
+				for (let j = i - cols; j >= 0; j -= cols) {
+					if (!mask[j] && !cells[j]) {
+						cells[j] = c;
+						break;
+					}
+				}
+			}
 		};
 
 		const step = () => {
@@ -92,7 +147,7 @@
 				for (let n = 0; n < cols; n++) {
 					const x = leftFirst ? n : cols - 1 - n;
 					const c = cells[row + x];
-					if (!c) continue;
+					if (!c || c === SOLID) continue;
 					if (!cells[below + x]) {
 						cells[below + x] = c;
 						cells[row + x] = 0;
@@ -117,7 +172,7 @@
 			for (let i = 0; i < cells.length; i++) {
 				const c = cells[i];
 				const o = i * 4;
-				if (c) {
+				if (c && c !== SOLID) {
 					const t = TONES[c];
 					data[o] = t[0];
 					data[o + 1] = t[1];
@@ -131,6 +186,7 @@
 		const tick = () => {
 			if (!running) return;
 			frame++;
+			if (solidsStale) buildSolids();
 
 			// A few thin streams from the top while the pile is low.
 			if (pileHeight() < MAX_PILE) {
@@ -143,8 +199,8 @@
 				}
 			} else if (Math.random() < 0.5) {
 				// Once it is full, let the floor drain a little so the pile keeps shifting.
-				const x = (Math.random() * cols) | 0;
-				cells[(rows - 1) * cols + x] = 0;
+				const i = (rows - 1) * cols + ((Math.random() * cols) | 0);
+				if (cells[i] !== SOLID) cells[i] = 0;
 			}
 
 			// Pour from the pointer along the path it moved this frame.
@@ -186,24 +242,40 @@
 			}
 		};
 		const onLeave = () => (pointer = null);
+		const onContentMove = () => {
+			solidsStale = true;
+			if (!running) {
+				buildSolids();
+				draw();
+			}
+		};
 		const onVisibility = () => (document.hidden ? stop() : start());
 		const onResize = () => {
 			resize();
-			if (!running) draw();
+			onContentMove();
 		};
 		const onMotionPref = () => {
 			if (still.matches) {
 				stop();
 				cells.fill(0);
+				buildSolids();
 				dune(rows * 0.08);
 				draw();
 			} else start();
 		};
 
 		resize();
+		buildSolids();
 		dune(rows * (still.matches ? 0.08 : 0.04));
 		draw();
 		start();
+
+		// Text reflows when the web font arrives, and moves when the page scrolls.
+		const reflow = new ResizeObserver(onContentMove);
+		const home = document.querySelector('.home');
+		if (home) reflow.observe(home);
+		document.fonts?.ready.then(onContentMove);
+		addEventListener('scroll', onContentMove, { passive: true });
 
 		addEventListener('pointermove', onMove, { passive: true });
 		document.documentElement.addEventListener('pointerleave', onLeave);
@@ -216,6 +288,8 @@
 			removeEventListener('pointermove', onMove);
 			document.documentElement.removeEventListener('pointerleave', onLeave);
 			removeEventListener('resize', onResize);
+			removeEventListener('scroll', onContentMove);
+			reflow.disconnect();
 			document.removeEventListener('visibilitychange', onVisibility);
 			still.removeEventListener('change', onMotionPref);
 		};
