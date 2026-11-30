@@ -21,7 +21,8 @@ export const CLIP_MARK = 'table-clipping-box';
 const squash = (text: string) => text.replace(/­/g, '').replace(/\s+/g, ' ').trim();
 
 /** Whether a block can be drawn as a clipping: a quote with words and a page they are on. */
-export const canClip = (block: Pick<Block, 'kind' | 'excerpt' | 'image'>) => block.kind === 'quote' && !!block.excerpt?.trim() && !block.image;
+/** A quote pulled out of a transcript (its address is the table it is on) has no page to be photographed on. */
+export const canClip = (block: Pick<Block, 'kind' | 'excerpt' | 'image'> & { url?: string }) => block.kind === 'quote' && !!block.excerpt?.trim() && !block.image && !block.url?.startsWith('/tables/');
 export const isClipping = (block: Pick<Block, 'kind' | 'excerpt' | 'image' | 'form'>) => block.form === 'clip' && canClip(block);
 
 /** The page a quote's words are on, without the passage its address points at: a site path or a whole address. */

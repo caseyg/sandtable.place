@@ -11,6 +11,7 @@
  */
 import { VOICE_MODEL, VOICE_TERMS_MAX, cleanWords, parseRefine, readable, refineLog, withoutWords, refinePrompt, shortIds, type VoiceRefineAnswer, type VoiceRefineRequest } from '../voice-notes';
 import type { ChatModelEnv } from './net/model-provider';
+import { parseSummary, summaryPrompt, type SummaryAnswer, type SummaryRequest } from '../transcript';
 import { textModel } from './text-model';
 
 export interface VoiceEnv extends ChatModelEnv {
@@ -100,4 +101,23 @@ export async function refineSpeech(env: VoiceEnv, request: VoiceRefineRequest, s
 	// One line per answer (`voice_refine`): what was heard, what came back, how long it took.
 	console.log(JSON.stringify({ event: 'voice_refine', ...withoutWords(refineLog(request, text, answer, { ms: Date.now() - began, model: `${found.provider}:${found.model}`, input, output })), ...(retried ? { retried: true } : {}) }));
 	return { ...answer, usage: { provider: found.provider, model: found.model, input, output, usd, speech: env.VOICE_MODEL || VOICE_MODEL } };
+}
+
+/**
+ * A transcript summarised (`$lib/transcript`): an outline in Markdown and the passages most worth
+ * quoting. `null` when no model can answer here; throws when one fails. Nothing is kept: the words
+ * go to the model and the answer comes back, and the log says only how long it was.
+ */
+export async function summarizeTranscript(env: VoiceEnv, request: SummaryRequest, signal?: AbortSignal, options: { cooperative?: boolean } = {}): Promise<SummaryAnswer | null> {
+	const found = fastTextModel(env, options);
+	if (!found) return null;
+	const { system, user } = summaryPrompt(request);
+	const began = Date.now();
+	const ask = () => found.complete(system, user, { maxTokens: 1500, signal: signal ?? AbortSignal.timeout(45_000) });
+	let reply = await ask();
+	let answer = parseSummary(reply.text, request);
+	if (!answer) answer = parseSummary((reply = await ask()).text, request);
+	console.log(JSON.stringify({ event: 'transcript_summary', ms: Date.now() - began, lines: request.lines.length, model: `${found.provider}:${found.model}`, input: reply.input, output: reply.output, ok: !!answer }));
+	if (!answer) throw new Error('The model’s summary couldn’t be read');
+	return { ...answer, usage: { provider: found.provider, model: found.model, input: reply.input, output: reply.output, usd: reply.usd } };
 }

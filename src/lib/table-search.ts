@@ -32,6 +32,8 @@ export interface TableSearchResult {
 
 const MAX_TEXTS = 400;
 const MAX_WORDS = 1200;
+/** A transcript is searched through to its end: a word said late in a long call is still found. */
+const MAX_TRANSCRIPT_WORDS = 200_000;
 const SHAPE_ICON: Record<string, string> = { note: '🗒️', text: '🔤', frame: '🔲', geo: '⬜', arrow: '↗️' };
 const tidy = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
@@ -49,7 +51,7 @@ export function tableTexts(document: unknown): TableText[] {
 		const text = block ? [tidy(props.excerpt), tidy(props.meta)].filter(Boolean).join(' · ') : shape.type === 'frame' ? tidy(props.name) : tidy(plainText(props.richText));
 		if (!title && !text) continue;
 		const icon = block ? tidy(props.icon) || (isBlockKind(props.kind) ? KIND_ICON[props.kind] : '🔗') : (SHAPE_ICON[shape.type] ?? '✏️');
-		found.push({ id: shape.id.replace(/^shape:/, ''), icon, title, text: text.slice(0, MAX_WORDS), x: Number(shape.x) || 0, y: Number(shape.y) || 0 });
+		found.push({ id: shape.id.replace(/^shape:/, ''), icon, title, text: text.slice(0, block && props.kind === 'transcript' ? MAX_TRANSCRIPT_WORDS : MAX_WORDS), x: Number(shape.x) || 0, y: Number(shape.y) || 0 });
 	}
 	found.sort((a, b) => a.y - b.y || a.x - b.x);
 	return found.slice(0, MAX_TEXTS).map(({ x: _x, y: _y, ...text }) => text);

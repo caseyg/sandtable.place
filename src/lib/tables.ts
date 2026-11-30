@@ -3,8 +3,11 @@
  * Shared by the browser and the server; the canvas itself is a tldraw document.
  */
 
-/** `image` and `quote` are pieces taken out of a page: one of its pictures, or one of its paragraphs. `arena` is Casey's Are.na. */
-export type BlockKind = 'post' | 'book' | 'wiki' | 'arena' | 'raindrop' | 'link' | 'image' | 'quote';
+/**
+ * `image` and `quote` are pieces taken out of a page: one of its pictures, or one of its paragraphs. `arena` is Casey's Are.na.
+ * `transcript` is a voice note or a call kept as one block, its passages in its excerpt (`$lib/transcript`).
+ */
+export type BlockKind = 'post' | 'book' | 'wiki' | 'arena' | 'raindrop' | 'link' | 'image' | 'quote' | 'transcript';
 
 /** What a block shows, saved with it so a table reads the same if the source moves or changes. */
 export interface Block {
@@ -78,10 +81,10 @@ export const BLOCK_SHAPE = 'site-block';
 export type LinkAs = 'piece' | 'alike';
 export const isLinkAs = (value: unknown): value is LinkAs => value === 'piece' || value === 'alike';
 /** A piece that is another page, one its block links out to; a picture or a passage is part of the block's own page. */
-export const linksOut = (block: Pick<Block, 'kind'>) => block.kind !== 'image' && block.kind !== 'quote';
+export const linksOut = (block: Pick<Block, 'kind'>) => block.kind !== 'image' && block.kind !== 'quote' && block.kind !== 'transcript';
 export const LINK_MARK = '🔗';
-export const KIND_ICON: Record<BlockKind, string> = { post: '📡', book: '📚', wiki: '🌱', arena: '✳️', raindrop: '💧', link: '🔗', image: '🖼️', quote: '✂️' };
-export const KIND_LABEL: Record<BlockKind, string> = { post: 'Post', book: 'Book', wiki: 'Wiki', arena: 'Are.na', raindrop: 'Raindrop', link: 'Link', image: 'Image', quote: 'Excerpt' };
+export const KIND_ICON: Record<BlockKind, string> = { post: '📡', book: '📚', wiki: '🌱', arena: '✳️', raindrop: '💧', link: '🔗', image: '🖼️', quote: '✂️', transcript: '🎙️' };
+export const KIND_LABEL: Record<BlockKind, string> = { post: 'Post', book: 'Book', wiki: 'Wiki', arena: 'Are.na', raindrop: 'Raindrop', link: 'Link', image: 'Image', quote: 'Excerpt', transcript: 'Transcript' };
 /** Are.na blocks' emoji by their type; channels have their own. */
 export const ARENA_ICON: Record<string, string> = { channel: '✳️', image: '🖼️', link: '🔗', text: '📝', embed: '🎬', attachment: '📎' };
 /** Post types' emoji, as in the posts feed. */
