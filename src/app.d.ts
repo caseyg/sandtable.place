@@ -6,7 +6,7 @@ import type { Viewer } from './lib/server/accounts/store';
 
 declare global {
 	/** The tldraw key for branch previews; empty in production builds. See src/lib/tldraw-license.ts. */
-	/** tldraw's key for sandtable.place, from the build variable PUBLIC_TLDRAW_LICENSE_KEY. */
+	/** tldraw's key for sandtable.place, from the build variable PUBLIC_TLDRAW_LICENSE_KEY, if the build had one. */
 	const __TLDRAW_LICENSE_KEY__: string;
 	const __TLDRAW_PREVIEW_LICENSE_KEY__: string;
 	namespace App {
@@ -25,6 +25,8 @@ declare global {
 				EMAIL_FROM?: string;
 				/** A secret: the address allowed to make the first account, which is the admin's. */
 				ADMIN_EMAIL?: string;
+				/** tldraw's key for sandtable.place, read when a table's page is served (`src/lib/tldraw-license.ts`). A build variable of the same name works too. */
+				PUBLIC_TLDRAW_LICENSE_KEY?: string;
 				/** Live cursors and, on a table's page, its call: one room per page (`src/lib/server/cursors/room.ts`). */
 				CURSORS?: DurableObjectNamespace;
 				/** A table changed by several people at once (`src/lib/server/tables/sync-room.ts`). */

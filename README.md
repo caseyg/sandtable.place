@@ -77,8 +77,10 @@ You need a Cloudflare account with `sandtable.place` on it.
      does those two jobs with inference.coop's GLM Flash instead. `VOICE_TEXT_MODEL` (such as
      `anthropic:claude-haiku-5-5`) with that provider's key replaces the corporate default.
 
-6. Set the build variable `PUBLIC_TLDRAW_LICENSE_KEY` to a tldraw licence key for `sandtable.place`.
-   Without it the canvas hides itself after five seconds everywhere but localhost.
+6. Give the Worker a tldraw licence key for `sandtable.place` as `PUBLIC_TLDRAW_LICENSE_KEY`, either
+   as a secret (`bunx wrangler secret put PUBLIC_TLDRAW_LICENSE_KEY`), read when a table's page is
+   served, or as a Workers Builds build variable, baked into the build. Without it the canvas hides
+   itself after five seconds everywhere but localhost.
 
 7. Deploy, or connect the repository to Workers Builds with `bun run build` as the build command
    and `bunx wrangler deploy` as the deploy command:

@@ -24,7 +24,7 @@
 <!-- A table inside a post: read-only, drag to pan, pinch to zoom, double-click a block to open it. -->
 <main class="frame">
 	{#if data.table}
-		<TableCanvas document={data.table.document} embedded />
+		<TableCanvas document={data.table.document} embedded licenseKey={data.tldrawKey} />
 		<div class="open"><Button {href} variant="secondary" size="sm" target="_top" title="Open the whole table">{data.table.name} ↗</Button></div>
 	{:else}
 		<div class="missing"><Notice>This table isn’t published.</Notice></div>

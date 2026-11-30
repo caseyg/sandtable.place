@@ -9,7 +9,7 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { cleanBlock, isLinkAs, type Block, type LinkAs } from '$lib/tables';
-	import { tldrawLicenseKey, tldrawLicensed } from '$lib/tldraw-license';
+	import { TLDRAW_LICENSE_KEY, TLDRAW_PREVIEW_LICENSE_KEY, tldrawLicenseKey, tldrawLicensed } from '$lib/tldraw-license';
 	import Notice from '../ui/Notice.svelte';
 	import TableWireframe from './TableWireframe.svelte';
 	import type { TableApi } from './canvas/TableEditor';
@@ -30,10 +30,12 @@
 		onmenu?: (point: { x: number; y: number }) => void;
 		/** Someone else's view is being followed: their color, drawn round the canvas for as long as it is. */
 		following?: string;
+		/** tldraw's key for this site, as the server has it (`siteLicenseKey`); the key baked into the build otherwise. */
+		licenseKey?: string;
 		class?: string;
 	}
 
-	let { document, editable = false, embedded = false, keeper, onchange, onready, onmenu, following, class: className = '' }: Props = $props();
+	let { document, editable = false, embedded = false, keeper, onchange, onready, onmenu, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
 
 	let host: HTMLDivElement;
 	let api: TableApi | undefined;
@@ -55,7 +57,7 @@
 	}
 
 	onMount(() => {
-		unlicensed = !tldrawLicensed(location.hostname);
+		unlicensed = !tldrawLicensed(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, new Date(), siteKey);
 		let root: import('react-dom/client').Root | undefined;
 		let cancelled = false;
 		// React and tldraw load with the table page only, and never on the server.
@@ -70,7 +72,7 @@
 						editable,
 						embedded,
 						keeper: keeper ? { csrf: keeper } : undefined,
-						licenseKey: tldrawLicenseKey(location.hostname),
+						licenseKey: tldrawLicenseKey(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, siteKey),
 						onChange: (next: () => unknown) => onchange?.(next),
 						onMenu: (point: { x: number; y: number }) => menu(point),
 						onReady: (ready: TableApi) => {

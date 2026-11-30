@@ -5,6 +5,7 @@ import { keepPass, passFor, PASS_COOKIE, PASS_COOKIE_OPTIONS, PASS_PARAM } from 
 import { userById } from '$lib/server/accounts/store';
 import { joinTable, tableAi } from '$lib/server/ai-settings';
 import type { AiChoice } from '$lib/ai-features';
+import { siteLicenseKey } from '$lib/tldraw-license';
 import type { PageServerLoad } from './$types';
 
 export const prerender = false;
@@ -37,13 +38,15 @@ export const load: PageServerLoad = async ({ params, platform, url, setHeaders, 
 	const ai: AiChoice = await tableAi(env?.DB, table.id).catch(() => ({}));
 	const person = env?.DB ? await userById(env.DB, table.owner).catch(() => null) : null;
 	const by = person ? { name: person.name, handle: person.handle } : null;
+	// tldraw's key, which the canvas needs on sandtable.place; it is public by design.
+	const tldrawKey = siteLicenseKey(env);
 	// A draft is its owner's alone: anyone else finds nothing here.
 	if (!isPublished(table)) {
 		if (!owner && !pass) error(404, 'No such table');
 		setHeaders({ 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' });
-		return { id: params.id, table, pass, calls, by, owner, ai };
+		return { id: params.id, table, pass, calls, by, owner, ai, tldrawKey };
 	}
 	// Who is signed in changes the page, so it isn't shared between people.
 	setHeaders({ 'cache-control': locals.viewer || pass ? 'private, no-cache' : 'no-cache' });
-	return { id: params.id, table, pass, calls, by, owner, ai };
+	return { id: params.id, table, pass, calls, by, owner, ai, tldrawKey };
 };
