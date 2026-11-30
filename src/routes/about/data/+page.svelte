@@ -88,6 +88,10 @@
 			Tables you make are drafts, seen only by you, until you publish one or invite someone to it. A published table, and everything on it, can be
 			seen by anyone with the link. People you invite to a call can change that one table while the invitation lasts.
 		</p>
+		<p>
+			When you paste a link onto a table, Sandtable reads the head of that public page once for its title and a line about it, so the card shows
+			those instead of the address. That reading is kept for a day under the page’s address alone, never with who pasted it.
+		</p>
 
 		<h2>Cookies</h2>
 		<p>
