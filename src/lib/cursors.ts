@@ -55,9 +55,21 @@ export interface CursorView {
 	following?: string;
 }
 
+/**
+ * Where a cursor is on a table's canvas, in tldraw's page space: the same spot on the table for
+ * everyone, however each of them has the view panned or zoomed. Only sent while the pointer is
+ * over the canvas itself.
+ */
+export interface TablePoint {
+	x: number;
+	y: number;
+}
+
 export interface Cursor {
-	/** Unset while the pointer is outside the window or the visitor is on a touch screen. */
+	/** Unset while the pointer is outside the window, on a table's page (`point` instead), or the visitor is on a touch screen. */
 	position?: CursorPosition;
+	/** On a table's page: where on the canvas the pointer is. Unset while it is off the canvas. */
+	point?: TablePoint;
 	color: string;
 	/** What the visitor is typing or just said. */
 	message?: string;
@@ -68,6 +80,7 @@ export interface Cursor {
 /** A page to its room. */
 export type ClientMessage =
 	| { type: 'move'; x: number; y: number }
+	| { type: 'point'; x: number; y: number }
 	| { type: 'leave' }
 	| { type: 'chat'; message: string }
 	| { type: 'view'; view: CursorView };
@@ -97,6 +110,11 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
 		const { x, y } = message;
 		if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
 		return { type: 'move', x: clamp(x, 0, 1), y: clamp(y, 0, MAX_Y) };
+	}
+	if (message.type === 'point') {
+		const { x, y } = message;
+		if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+		return { type: 'point', x: clamp(x, -MAX_REACH, MAX_REACH), y: clamp(y, -MAX_REACH, MAX_REACH) };
 	}
 	if (message.type === 'view') {
 		const view = cleanView(message.view);

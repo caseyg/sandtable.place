@@ -56,8 +56,9 @@ import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dro
 import { homeArrows, installArrowHomes } from './arrowHomes';
 import { tableChanged } from './tableChanges';
 import { tableSync, type TableSyncOptions } from './tableSync';
-import { followingOf, followPerson, setPeople, watchView } from './follow';
-import type { Cursor, CursorView } from '$lib/cursors';
+import { followingOf, followPerson, setPeople, tablePoint, watchView } from './follow';
+import { TableCursor } from './TableCursor';
+import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
 import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
 import type { AreaLayout } from '$lib/table-stack';
@@ -141,6 +142,8 @@ export interface TableApi {
 	follow(id: string | null): void;
 	/** Tells `listener` what this canvas sees, now and at each change, for the others to follow. */
 	watchView(listener: (view: CursorView) => void): () => void;
+	/** Where a point in the window falls on the table, in page space; null off the canvas (`./follow`). */
+	tablePoint(x: number, y: number): TablePoint | null;
 	/** Takes up a tool; `geo` is the shape the geo tool draws. */
 	setTool(tool: TableTool, geo?: string): void;
 	/** Sets pictures or videos from this device down in the middle of the view. */
@@ -328,9 +331,10 @@ function clippingState(blocks: SiteBlockShape[]): TableState['clipping'] {
 /**
  * tldraw's own menu is left out: the table has the site's. tldraw wraps the canvas in its menu to hear
  * a right-click or a long press, so without it the canvas is drawn bare, a right-click reaches the page
- * as any other does, and a long press is heard here (`installLongPressMenu`).
+ * as any other does, and a long press is heard here (`installLongPressMenu`). The others' pointers are
+ * tldraw's collaborator cursors, in the site's look (`./TableCursor`).
  */
-const components = { ContextMenu: null };
+const components = { ContextMenu: null, CollaboratorCursor: TableCursor };
 
 /**
  * A finger held still on the canvas asks for the menu, as a right-click does: a phone sends no
@@ -389,6 +393,8 @@ const dropLinks: DropLinkDeps = {
 };
 
 function apiFor(editor: Editor): TableApi {
+	/** Who else is on the table, as last told, for after sync has cleared them (`sync`). */
+	let people: Record<string, Cursor> = {};
 	const api: TableApi = {
 		addBlocks(blocks, at, { columns = blocks.length, select = true, near, page = false, sizes, plain = false, linkFrom, linkAs } = {}) {
 			if (!blocks.length) return [];
@@ -433,10 +439,12 @@ function apiFor(editor: Editor): TableApi {
 			if (op.op === 'read' || op.op === 'look' || op.op === 'select') return performOp(editor, op, this);
 			return attend(editor, 'zoom' in op && op.zoom === false, () => performOp(editor, op, this));
 		},
-		sync: (options) => tableSync(editor, options),
-		setPeople: (people) => setPeople(editor, people),
+		// Connecting, tldraw's sync clears every presence record, the others' cursors among them: they are put back.
+		sync: (options) => tableSync(editor, { ...options, onstatus: (status) => { options.onstatus?.(status); if (status === 'live') setPeople(editor, people); } }),
+		setPeople: (next) => setPeople(editor, (people = next)),
 		follow: (id) => followPerson(editor, id),
 		watchView: (listener) => watchView(editor, listener),
+		tablePoint: (x, y) => tablePoint(editor, x, y),
 		voice: voiceCanvas(editor, { openSpot, pushAside, perform: (op, quiet) => (quiet ? quietly(() => api.perform(op)) : api.perform(op)) }),
 		setTool(tool, geo) {
 			if (tool === 'geo' && geo) editor.setStyleForNextShapes(GeoShapeGeoStyle, geo as TLGeoShapeGeoStyle);

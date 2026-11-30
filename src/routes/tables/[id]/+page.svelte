@@ -281,8 +281,11 @@
 			mutual = !on && here.cursors[person]?.view?.following === here.self;
 			canvas.follow(on ? null : person);
 		};
+		// Pointers on a table are placed on the canvas, and drawn there (`tables/canvas/TableCursor`).
+		here.toTable = (x, y) => canvas.tablePoint(x, y);
 		return () => {
 			stop();
+			here.toTable = null;
 			here.follow = null;
 			here.view = null;
 			here.following = '';

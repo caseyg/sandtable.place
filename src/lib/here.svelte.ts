@@ -5,7 +5,7 @@
  *
  * Only ever written in the browser, so nothing here is shared between visitors on the server.
  */
-import type { Cursor, CursorView } from './cursors';
+import type { Cursor, CursorView, TablePoint } from './cursors';
 
 class Here {
 	/** This page's own connection, while it has one. */
@@ -18,6 +18,12 @@ class Here {
 	following = $state('');
 	/** Follows someone's view, or stops when it is already theirs; set by a page that can. */
 	follow = $state.raw<((id: string) => void) | null>(null);
+	/**
+	 * On a table: where a point in the window falls on the canvas, in tldraw's page space, or null
+	 * when it is off the canvas. Set by the table's page; while it is, cursors are sent this way
+	 * and drawn by the canvas itself, not the page's cursor layer.
+	 */
+	toTable = $state.raw<((x: number, y: number) => TablePoint | null) | null>(null);
 }
 
 export const here = new Here();
