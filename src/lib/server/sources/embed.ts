@@ -16,6 +16,8 @@ import type { Commons } from '../commons';
 import { LIKE_SEEDS_MAX, type LikeSeed } from '../../table-feed';
 import { READ_MARK, pictureKey, type SourceHit, type SourceIndex } from './index';
 import { FETCH_AT_ONCE, PictureGone, fetchPictureBytes, inTurn, keepPicture, type PictureBucket, type PictureEnv } from './pictures';
+import type { Coop } from '../coop';
+import { COOP_EMBED_DIMENSIONS, COOP_EMBED_MODEL, COOP_VISION_MODEL } from '../../ai-features';
 
 export const EMBED_MODEL = '@cf/google/embeddinggemma-2';
 /** Shorter vectors than the model's 768: a third of the storage for a small cost in quality. */
@@ -45,10 +47,22 @@ export interface EmbedEnv {
 	fetchPicture?: PictureEnv['fetchPicture'];
 	/** The shared cache of public work (`../commons.ts`); only public items are looked up in it or added. */
 	COMMONS?: Commons;
+	/**
+	 * inference.coop, when the person chose cooperative AI (`../coop.ts`): words are embedded and
+	 * pictures read there instead. It has no model for pictures' likeness, so none is worked out.
+	 */
+	COOP?: Coop;
 }
+
+/** The embedding model and size this copy's vectors are made with: the shared cache keeps each apart. */
+const embedding = (env: EmbedEnv): [string, number] => (env.COOP ? [COOP_EMBED_MODEL, COOP_EMBED_DIMENSIONS] : [EMBED_MODEL, EMBED_DIMENSIONS]);
+/** The model pictures are read with here. */
+const readModel = (env: EmbedEnv) => (env.COOP ? COOP_VISION_MODEL : env.SOURCES_READ_MODEL || READ_MODEL);
 
 /** Reads the words in a picture: small, made for it, and keeps nothing it is sent. */
 export const READ_MODEL = '@cf/moondream/moondream3.1-9B-A2B';
+/** What a general vision model (inference.coop's) is asked for in place of Moondream's own captioning. */
+const ABOUT_PROMPT = 'Describe what this image shows in one to three plain sentences. Reply with the description alone.';
 const READ_PROMPT = 'Transcribe the text that can be clearly read in this image, exactly as written, in reading order. Leave out any text that is too small or too blurred to read for certain, and never guess at words. Reply with the text alone. If the image has no readable text, reply with the single word NONE.';
 /** Pictures read for the first time in one question: each is a call to the model. */
 const READ_AT_ONCE = 4;
@@ -57,6 +71,10 @@ const READ_WORTH = 12;
 
 /** Vectors for the inputs, and the tokens the model counted for them (0 when it didn't say). */
 async function counted(env: EmbedEnv, input: Omit<EmbedInput, 'dimensions'>): Promise<{ vectors: number[][]; tokens: number }> {
+	if (env.COOP) {
+		if (!input.input) throw new Error('inference.coop has no model for what pictures look like.');
+		return env.COOP.embed(input.input);
+	}
 	const answer = (await env.AI!.run(EMBED_MODEL, { ...input, dimensions: EMBED_DIMENSIONS } as never)) as { data?: { index?: number; embedding?: number[] }[]; usage?: unknown };
 	const data = [...(answer.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((entry) => entry.embedding ?? []);
 	if (!data.length || data.some((vector) => !vector.length)) throw new Error('The embedding model sent no vectors.');
@@ -243,7 +261,11 @@ async function ask(env: EmbedEnv, input: Record<string, unknown>): Promise<{ sai
  * answer, the model skipped the words or ran the two together.
  */
 async function read(env: EmbedEnv, data: string, index?: SourceIndex): Promise<{ words: string; about: string }> {
-	const [words, about] = await Promise.all([
+	const coop = env.COOP;
+	const [words, about] = await Promise.all(coop ? [
+		coop.see(data, READ_PROMPT, 1200),
+		coop.see(data, ABOUT_PROMPT, 160)
+	] : [
 		ask(env, { task: 'query', image: data, question: READ_PROMPT, reasoning: false, temperature: 0, max_tokens: 1200 }),
 		// The model's own captioning, kept short: a little chance in the sampling keeps it out of loops.
 		ask(env, { task: 'caption', image: data, caption_length: 'normal', temperature: 0.2, max_tokens: 160 })
@@ -278,11 +300,11 @@ export async function imageWords(index: SourceIndex, env: EmbedEnv, url: string,
 		return index.imageText(url);
 	}
 	// The model fetches a public picture itself, which costs no shrinking; one it can't reach is read from the site's own copy
-	// (fetched and kept first when there is none), shrunk only when it is large.
-	const direct = !data && !env.see && /^https:\/\//.test(url);
+	// (fetched and kept first when there is none), shrunk only when it is large. inference.coop is always sent the picture.
+	const direct = !data && !env.see && !env.COOP && /^https:\/\//.test(url);
 	const { words, about } = direct ? await read(env, url, index).catch(async (reason) => { if (BUSY.test(String((reason as Error)?.message ?? reason))) throw reason; return read(env, await picture(env, url, index, { asIs: true }), index); }) : await read(env, data ?? (await picture(env, url, index, { asIs: true })), index);
-	index.setImageText(url, words, (env.SOURCES_READ_MODEL || READ_MODEL) + READ_MARK, undefined, about);
-	if (shared) await env.COMMONS!.keepReading(shared, { words, about, model: (env.SOURCES_READ_MODEL || READ_MODEL) + READ_MARK });
+	index.setImageText(url, words, readModel(env) + READ_MARK, undefined, about);
+	if (shared) await env.COMMONS!.keepReading(shared, { words, about, model: readModel(env) + READ_MARK });
 	return index.imageText(url);
 }
 
@@ -336,7 +358,7 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 	const sent = await Promise.allSettled(calls.map(async (batch) => {
 		const inputs = batch.map((document) => asDocument(document.title, [document.summary, document.highlights, document.seen, document.text].filter(Boolean).join('\n\n').slice(0, TEXT_CHARS)));
 		// Public documents whose exact words were embedded before, in anyone's copy, take that vector; only the rest are sent.
-		const shared = env.COMMONS ? await env.COMMONS.vectors(EMBED_MODEL, EMBED_DIMENSIONS, batch.map((document, at) => (document.private ? '' : inputs[at]))) : batch.map(() => null);
+		const shared = env.COMMONS ? await env.COMMONS.vectors(...embedding(env), batch.map((document, at) => (document.private ? '' : inputs[at]))) : batch.map(() => null);
 		const vectors: (ArrayLike<number> | null)[] = batch.map((document, at) => (document.private ? null : shared[at]));
 		const missing = batch.map((_, at) => at).filter((at) => !vectors[at]);
 		if (missing.length) {
@@ -344,14 +366,14 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 			used(index, 'text', missing.length, spent);
 			missing.forEach((at, i) => (vectors[at] = made[i] ?? null));
 			const keep = missing.filter((at) => !batch[at].private && vectors[at]).map((at) => ({ input: inputs[at], vector: vectors[at]! }));
-			if (keep.length) await env.COMMONS?.keepVectors(EMBED_MODEL, EMBED_DIMENSIONS, keep);
+			if (keep.length) await env.COMMONS?.keepVectors(...embedding(env), keep);
 		}
 		batch.forEach((document, at) => { if (vectors[at]) index.saveVector(document.key, 'text', vectors[at]!); });
 		index.embedded('text', batch.map((document) => document.key), stamp);
 	}));
 	const failed = sent.find((call): call is PromiseRejectedResult => call.status === 'rejected');
 	if (failed) throw failed.reason;
-	const pictured = wanted.images === false ? [] : index.unembedded('image', IMAGE_BATCH);
+	const pictured = wanted.images === false || env.COOP ? [] : index.unembedded('image', IMAGE_BATCH);
 	let images = 0;
 	// Each on its own: a picture that can't be fetched or read is marked and not tried again.
 	const one = async (document: (typeof pictured)[number]) => {
@@ -359,7 +381,7 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 		index.embedded('image', [document.key], 'failed');
 		try {
 			const shareable = env.COMMONS && !document.private && index.pictureIsPublic(document.image!) ? `image:${pictureKey(document.image!) ?? document.image!}` : null;
-			const [had] = shareable ? await env.COMMONS!.vectors(EMBED_MODEL, EMBED_DIMENSIONS, [shareable]) : [null];
+			const [had] = shareable ? await env.COMMONS!.vectors(...embedding(env), [shareable]) : [null];
 			if (had) {
 				index.saveVector(document.key, 'image', had);
 				index.embedded('image', [document.key], stamp);
@@ -380,7 +402,7 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 			used(index, 'images', 1, spent, shrunk ? 1 : 0);
 			index.saveVector(document.key, 'image', vector);
 			index.embedded('image', [document.key], stamp);
-			if (shareable) await env.COMMONS!.keepVectors(EMBED_MODEL, EMBED_DIMENSIONS, [{ input: shareable, vector }]);
+			if (shareable) await env.COMMONS!.keepVectors(...embedding(env), [{ input: shareable, vector }]);
 			images++;
 			// While the picture is in hand its words are read too, so it is found by them. A picture that can't be read still has its vector.
 			await imageWords(index, env, document.image!, { data }).catch(() => undefined);
@@ -425,7 +447,7 @@ export async function similar(index: SourceIndex, env: EmbedEnv, options: Simila
 		if (!document) return [];
 		not = document.key;
 		vector = (options.what === 'image' ? index.vectorOf(document.key, 'image') : undefined) ?? index.vectorOf(document.key, 'text') ?? index.vectorOf(document.key, 'image');
-	} else if (env.AI && options.image) {
+	} else if (env.AI && !env.COOP && options.image) {
 		[vector] = await run(env, { messages: [[{ role: 'user', content: [{ type: 'image_url', image_url: { url: await picture(env, options.image, index) } }] }]] });
 	} else if (env.AI && options.query?.trim()) {
 		[vector] = await run(env, { input: [asQuery(options.query.trim().slice(0, QUERY_CHARS))] });

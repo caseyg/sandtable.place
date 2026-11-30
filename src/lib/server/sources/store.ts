@@ -21,7 +21,8 @@ import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
 import { cleanScope, inScope, isSourceId, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
 import { estimateFor, type SourceEstimate } from '../../source-estimate';
-import { cleanAiChoice, type AiChoice } from '../../ai-features';
+import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
+import { coop } from '../coop';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
@@ -75,6 +76,8 @@ const INDEXING = 'indexing';
 const SURVEYS = 'surveys';
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
+/** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
+const LIKENESS = 'likeness:model';
 
 export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private readonly index: SourceIndex;
@@ -249,14 +252,30 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	async similar(options: SimilarOptions): Promise<(SourceHit & { score: number })[]> {
 		const ai = this.ai();
 		if (!ai.similar || (options.image && !ai.pictures)) return [];
-		return similar(this.index, this.env, options);
+		return similar(this.index, this.work(), options);
 	}
 	/** Documents like several things at once (blocks, words, pictures), what is near more of them first. Pictures are looked at only with reading pictures on. */
 	async alike(options: AlikeOptions, onpart?: AlikePart): Promise<(SourceHit & { score: number })[]> {
 		const ai = this.ai();
 		if (!ai.similar) return [];
 		const seeds = ai.pictures ? options.seeds : options.seeds.map(({ picture: _picture, ...seed }) => seed);
-		return alike(this.index, this.env, { ...options, seeds }, onpart);
+		return alike(this.index, this.work(), { ...options, seeds }, onpart);
+	}
+
+	/**
+	 * What the AI work here runs with: inference.coop where the person chose cooperative and its key is
+	 * set, else Workers AI. Vectors from one can't be compared with the other's, so when that changes
+	 * they are all forgotten and made again.
+	 */
+	private work(): SourceStoreEnv {
+		const cooperative = this.ai().cooperative ? coop(this.raw as { INFERENCE_COOP_API_KEY?: string }) : undefined;
+		const env = cooperative ? { ...this.env, COOP: cooperative } : this.env;
+		const space = cooperative ? COOP_EMBED_MODEL : 'workers-ai';
+		if ((this.index.state<string>(LIKENESS) ?? 'workers-ai') !== space) {
+			this.index.forgetLikeness();
+			this.index.setState(LIKENESS, space);
+		}
+		return env;
 	}
 
 	/** Which AI features the person has on, as their account says (`setAi`). Everything is off until they choose. */
@@ -347,7 +366,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const filled = fetching ? { read: 0, filled: 0 } : await fillThin(this.index, (url, isPublic) => this.pageText(url, isPublic)).catch(() => ({ read: 0, filled: 0 }));
 		this.index.setState(DOING, 'likeness');
 		const ai = this.ai();
-		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.env, { text: !!ai.similar, images: !!ai.pictures }).catch(() => ({ text: 0, images: 0, left: false }));
+		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.work(), { text: !!ai.similar, images: !!ai.pictures }).catch(() => ({ text: 0, images: 0, left: false }));
 		if (filled.read || embedded.text || embedded.images) console.log(JSON.stringify({ event: 'source_enrich', pages: filled.read, filled: filled.filled, embedded: embedded.text, images: embedded.images }));
 		const reading = fetching || !ai.pictures ? false : await this.readRound();
 		const keeping = fetching ? false : await this.keepRound(reading);
@@ -406,7 +425,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		while (budget > 0 && Date.now() - began < READ_MS) {
 			// One picture first: if the model isn't answering, that is found out on one and not on ten at once.
 			const batch = Math.min(budget, answered ? this.atOnce : probe);
-			const result: Awaited<ReturnType<typeof readPending>> = await readPending(this.index, this.env, batch).catch((error) => ({ read: 0, failed: 1, gone: 0, busy: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 240) }));
+			const result: Awaited<ReturnType<typeof readPending>> = await readPending(this.index, this.work(), batch).catch((error) => ({ read: 0, failed: 1, gone: 0, busy: 0, left: false, error: String((error as Error)?.message ?? error).slice(0, 240) }));
 			read += result.read;
 			answered ||= result.read > 0;
 			// Pictures that are gone say nothing about the model: the next try takes twice as many, so a run of them
