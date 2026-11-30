@@ -32,7 +32,8 @@
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
 	import CallDock from '$lib/components/call/CallDock.svelte';
 	import { here, yields } from '$lib/here.svelte';
-	import { browserSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
+	import { browserSource, streamSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
+	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 
 	let { data }: { data: PageData } = $props();
@@ -221,7 +222,7 @@
 	 * A finished voice note block, asked of a model: corrected, and placed after the block it follows.
 	 * Nothing to ask (a Worker with no model) answers null and the block stays as heard.
 	 */
-	const refineVoice = voiceRefiner(() => session?.csrf ?? '');
+	const refineVoice = voiceRefiner(() => session?.csrf ?? '', `${VOICE_REFINE_PATH}?table=${encodeURIComponent(id)}`);
 
 	/*
 	 * A call at this table (`$lib/call`): the owner, and guests the owner sent an invitation to.
@@ -311,9 +312,9 @@
 	// Known words come from the site, so they are the same on every device.
 	$effect(() => { if (session?.user) void voice.syncWords(); });
 	const logVoice = voiceLogger(() => session?.csrf ?? '');
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(undefined, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, refine: refineVoice, log: logVoice, turn, storage: kept });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept });
 	$effect(() => callVoices.sync());
 	$effect(() => {
 		const on = voice.listening;
@@ -893,7 +894,7 @@
 					pdf: isPdf(view.selected),
 					origin: origin ?? undefined,
 					media: true,
-					voice: !limited ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
+					voice: !limited && data.ai?.voice ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
 					history: !limited
 				}}
@@ -976,7 +977,7 @@
 			onselection={selectionAction}
 			arrange={selectionArrange}
 			{selectionBox}
-			voice={editable && !limited ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
+			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
 			onvoice={voice.toggle}
 			onvoicecorrect={(on) => (voice.correct = on)}
 			onvoicearrange={(on) => (voice.arrange = on)}
@@ -1007,7 +1008,7 @@
 					pdf={isPdf(source)}
 					{shooting}
 					{recent}
-					similar={session.user ? ownerSimilar : undefined}
+					similar={session.user && data.ai?.similar ? ownerSimilar : undefined}
 					{pinned}
 					onpin={pin}
 					{prefer}

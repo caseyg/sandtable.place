@@ -4,6 +4,7 @@ import { emptyTable, type Table } from '../src/lib/tables';
 import { IDLE_MS, nameIdleTables, nameTable, nameUntitled, RECENT_MS } from '../src/lib/server/table-names';
 import { listTables as listOwned, readTable, writeTable, type TablesStore } from '../src/lib/server/tables';
 import { memoryD1, person } from './helpers/d1';
+import { joinTable } from '../src/lib/server/ai-settings';
 
 /** An R2 bucket in memory, with the etags a conditional write needs. */
 function bucket() {
@@ -53,9 +54,11 @@ describe('table names', () => {
 });
 
 const OWNER = 'u1';
-async function store(): Promise<TablesStore> {
+/** The owner has naming on, as every test here but the one about it being off wants. */
+async function store(naming = true): Promise<TablesStore> {
 	const db = memoryD1();
 	await person(db, OWNER);
+	if (naming) await db.prepare('UPDATE users SET ai = ? WHERE id = ?').bind('{"naming":true}', OWNER).run();
 	return { db, bucket: bucket() };
 }
 const listTables = (r2: TablesStore) => listOwned(r2, OWNER, { drafts: true });
@@ -107,6 +110,20 @@ describe('naming saved tables', () => {
 		expect(await nameIdleTables({ DB: r2.db, STATE: r2.bucket }, now, async (lines) => `About ${lines[0].slice(-1)}`)).toEqual({ named: 1, failed: 0 });
 		const names = Object.fromEntries((await listTables(r2)).map((one) => [one.id, one.name]));
 		expect(names).toEqual({ busy1: UNTITLED, left1: 'About B', old11: UNTITLED, mine1: 'Mine' });
+	});
+
+	test('nothing is named while the owner, or anyone who has joined, has naming off', async () => {
+		const now = Date.parse('2026-11-28T12:00:00.000Z');
+		const off = await store(false);
+		await writeTable(off, table('left1', UNTITLED, doc('B'), new Date(now - IDLE_MS - 1000).toISOString()));
+		expect(await nameIdleTables({ DB: off.db, STATE: off.bucket }, now, async () => 'X')).toEqual({ skipped: true, named: 0, failed: 0 });
+		const joined = await store();
+		await writeTable(joined, table('left1', UNTITLED, doc('B'), new Date(now - IDLE_MS - 1000).toISOString()));
+		await person(joined.db, 'u2', 'two@example.com');
+		await joinTable(joined.db, 'left1', 'u2');
+		expect(await nameIdleTables({ DB: joined.db, STATE: joined.bucket }, now, async () => 'X')).toEqual({ skipped: true, named: 0, failed: 0 });
+		await joined.db.prepare('UPDATE users SET ai = ? WHERE id = ?').bind('{"naming":true}', 'u2').run();
+		expect(await nameIdleTables({ DB: joined.db, STATE: joined.bucket }, now, async () => 'X')).toEqual({ named: 1, failed: 0 });
 	});
 
 	test('a table with nothing to name it by is not read again until it changes', async () => {

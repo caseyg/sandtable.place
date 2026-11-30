@@ -1,6 +1,8 @@
 /**
- * Are.na: a person's public channels and the blocks in them, read without a token, so only what
- * anyone visiting their profile can see. Private channels are never asked for.
+ * Are.na: a person's public channels and the blocks in them. They link it by signing in to Are.na,
+ * so it is their own account, and it is read with their sign-in, so the requests count against their
+ * own limit, not the site's. Signing in could reach private channels; they are never kept: every
+ * channel and block is checked to be open or closed (`isVisible`) before anything is copied.
  *
  * A pass lists the person's channels, keeps those that are public (and among the ones they chose),
  * then reads each channel's contents a page at a time; that is also what says which channels a
@@ -46,10 +48,13 @@ export function arenaSourceDocument(item: ArenaRecord, user: string): SourceDocu
 	};
 }
 
+/** The person's own sign-in, for every request. */
+const signedIn = (context: SyncContext): Record<string, string> => (context.link?.auth?.token ? { authorization: `Bearer ${context.link.auth.token}` } : {});
+
 async function publicChannels(context: SyncContext, user: string): Promise<Channel[]> {
 	const channels: Channel[] = [];
 	for (let page = 1; page <= 20; page++) {
-		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/users/${encodeURIComponent(user)}/contents?type=Channel&per=${PAGE}&page=${page}&sort=updated_at_desc`);
+		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/users/${encodeURIComponent(user)}/contents?type=Channel&per=${PAGE}&page=${page}&sort=updated_at_desc`, signedIn(context));
 		for (const item of data) if (isPublicChannel(item) && item.slug && (!item.owner?.slug || item.owner.slug === user)) channels.push({ slug: item.slug, title: item.title?.trim() || item.slug, count: item.counts?.contents });
 		if (!meta?.has_more_pages || !data.length) break;
 	}
@@ -60,17 +65,17 @@ export const arena: SourcePlugin = {
 	id: 'arena',
 	name: 'Are.na',
 	icon: '◼︎',
-	configured: (link) => !!link?.account,
+	configured: (link) => !!link?.account && !!link.auth?.token,
 	async survey(context): Promise<SourceSurvey> {
 		const user = context.link?.account;
-		if (!user) return { items: 0, pictures: 0, problem: 'No username.' };
+		if (!user) return { items: 0, pictures: 0, problem: 'Connect Are.na first.' };
 		try {
 			const channels = await publicChannels(context, user);
 			const items = channels.reduce((sum, channel) => sum + (channel.count ?? 0), 0);
 			// Most Are.na blocks are pictures or links with a picture.
 			return { items, pictures: Math.round(items * 0.7), approximate: true, places: channels.map((channel) => ({ id: channel.slug, name: channel.title, count: channel.count })) };
 		} catch (error) {
-			return { items: 0, pictures: 0, problem: String(error).includes('404') ? 'There’s no Are.na user by that name.' : 'Are.na couldn’t be reached.' };
+			return { items: 0, pictures: 0, problem: String(error).includes('401') ? 'Are.na needs connecting again.' : 'Are.na couldn’t be reached.' };
 		}
 	},
 	async sync(context: SyncContext, state): Promise<SyncStep> {
@@ -86,7 +91,7 @@ export const arena: SourcePlugin = {
 		}
 
 		const [channel, ...rest] = cursor.channels;
-		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/channels/${encodeURIComponent(channel.slug)}/contents?per=${PAGE}&page=${cursor.page}`);
+		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/channels/${encodeURIComponent(channel.slug)}/contents?per=${PAGE}&page=${cursor.page}`, signedIn(context));
 		const blocks = data.filter((item) => item.type !== 'Channel' && available(item) && isVisible(item));
 		const documents: SourceRecord[] = blocks
 			.map((item) => ({ document: arenaSourceDocument(item, user), raw: item, keepPlaces: true }))

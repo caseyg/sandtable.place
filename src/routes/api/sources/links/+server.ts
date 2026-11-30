@@ -2,7 +2,8 @@ import type { RequestHandler } from './$types';
 import { PRIVATE, userRequest } from '$lib/server/accounts/session';
 import { sourceBackend } from '$lib/server/sources/access';
 import { setIndexing } from '$lib/server/sources/indexing';
-import { cleanAccount, cleanUrls, isSourceId, sourceInfo } from '$lib/source-links';
+import { aiOf } from '$lib/server/ai-settings';
+import { cleanAccount, cleanUrls, isSourceId, NOT_CONNECTED, sourceInfo, type LinkGiven } from '$lib/source-links';
 
 export const prerender = false;
 
@@ -19,7 +20,7 @@ export const GET: RequestHandler = async ({ request, platform }) => {
 
 /**
  * `{ action: 'link', source, account?, urls?, token?, scope? }` links a source or changes what is
- * included; `{ action: 'unlink', source }` removes it and everything copied from it;
+ * included (for a source linked by signing in, only what is included: see `connect/[source]`); `{ action: 'unlink', source }` removes it and everything copied from it;
  * `{ action: 'survey', source }` looks again; `{ action: 'start' }` and `{ action: 'pause' }` start
  * and stop copying.
  */
@@ -31,6 +32,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 	const action = body?.action;
 	try {
+		// The copy works with the person's AI choice as their account has it, even if it was deleted and made again since.
+		if (action === 'link' || action === 'start') await backend.setAi?.(viewer.id, await aiOf(platform?.env?.DB, viewer.id));
 		if (action === 'start') {
 			const overview = await backend.start(viewer.id);
 			await setIndexing(platform?.env?.DB, viewer.id, true);
@@ -50,7 +53,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 		if (action !== 'link') return fail('Nothing to do.');
 		const info = sourceInfo(source)!;
-		const given: { source: typeof source; account?: string; urls?: string[]; token?: string; scope?: unknown } = { source, scope: body?.scope };
+		// Sources linked by signing in take only what to include here: who they are comes from the sign-in.
+		const given: LinkGiven = { source, scope: body?.scope };
 		if (info.ask.kind === 'account' && body?.account !== undefined) {
 			const account = cleanAccount(source, body.account);
 			if (!account) return fail(`That doesn’t look like a ${info.ask.label.toLowerCase()}.`);
@@ -68,6 +72,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 		return Response.json(await backend.link(viewer.id, given), { headers: PRIVATE });
 	} catch (error) {
+		if (String((error as Error)?.message ?? '').includes(NOT_CONNECTED)) return fail(NOT_CONNECTED, 409);
 		console.error(JSON.stringify({ event: 'source_link_failed', action, message: String((error as Error)?.message ?? error).slice(0, 160) }));
 		return fail('That didn’t go through. Try again in a moment.', 500);
 	}
