@@ -2,6 +2,7 @@
 	import Nav from '$lib/components/Nav.svelte';
 	import { Page, PageHeader, Prose } from '$lib/components/ui';
 	import { SOURCES } from '$lib/source-links';
+	import { AI_FEATURES, AI_PROVIDERS } from '$lib/ai-features';
 </script>
 
 <svelte:head>
@@ -21,7 +22,8 @@
 	<Prose>
 		<h2>The short version</h2>
 		<ul>
-			<li><strong>Only public things are read.</strong> Sandtable reads what anyone can already see on Are.na, Bluesky, Mastodon, public Raindrop collections and the websites you list. It never asks for those passwords or tokens, and never reads private channels, messages, likes or follows.</li>
+			<li><strong>Only public things are read.</strong> Sandtable reads what anyone can already see on Are.na, Bluesky, Mastodon, public Raindrop collections and the websites you list. It never reads private channels, private collections, messages, likes or follows.</li>
+			<li><strong>Only your own accounts.</strong> You link Are.na, Bluesky, Mastodon and Raindrop by signing in to them on their own pages, so nobody can bring in someone else’s account by typing its name. Sandtable never sees those passwords. For Are.na, Mastodon and Raindrop the sign-in is kept in your copy, so it can keep up to date and so those services count the requests against you rather than everyone at once; signing in could reach private things, so every item is checked to be public before it is kept. For Bluesky the sign-in only proves who you are and is handed straight back. Removing a source deletes its sign-in.</li>
 			<li><strong>Readwise is the one exception, and only if you choose it.</strong> Readwise and Reader have no public side, so linking them means pasting your own access token. That source is labeled private everywhere it appears, and you choose which parts are included.</li>
 			<li><strong>Your copy is yours alone.</strong> What is copied from your sources is searchable only by you, from your own tables. Other people never search it. They see a piece of it only when you put that piece on a table and publish the table or invite them to it.</li>
 			<li><strong>You can download or delete it at any time</strong>, from <a href="/account/">your account</a>. Deleting is immediate and nothing is held back.</li>
@@ -50,15 +52,23 @@
 			removes what no longer fits.
 		</p>
 
-		<h2>How it is indexed</h2>
+		<h2>AI, only if you turn it on</h2>
 		<p>
-			Indexing makes your things findable by meaning as well as by words. Text is turned into numbers that capture what it is about, with Google’s
-			EmbeddingGemma model, run on Cloudflare Workers AI. Pictures are read for any words in them and a short description, with the Moondream model,
-			also on Workers AI, unless you turn pictures off. Nothing is sent to any other AI company, and none of it trains anyone’s model.
+			Every AI feature starts off, and you turn each on or off in <a href="/account/">your account</a>. With all of them off, your things are copied
+			and found by their words, and nothing you saved, said or drew is sent to a model. On a table, a feature works only while its owner and everyone
+			who has joined it have that feature on.
 		</p>
+		<ul>
+			{#each AI_FEATURES as feature (feature.id)}
+				<li>
+					<strong>{feature.name}.</strong> {feature.enables} Sent: {feature.sends}
+					Models: {feature.models.map((model) => `${model.name} by ${model.maker} on ${model.provider}${model.cooperative ? `, or ${model.cooperative.name} by ${model.cooperative.maker} on ${model.cooperative.provider} if you choose cooperative` : ''}`).join('; ')}.
+				</li>
+			{/each}
+		</ul>
 		<p>
-			Voice notes on tables are transcribed by Deepgram’s model on Workers AI as you speak, and tidied into blocks by Meta’s Llama model, also on
-			Workers AI. The audio is not kept. The words become a block on your table. Untitled tables are named the same way, from what is on them.
+			{AI_PROVIDERS.corporate.provider}: {AI_PROVIDERS.corporate.about} {AI_PROVIDERS.cooperative.provider}: {AI_PROVIDERS.cooperative.about}
+			Voice audio is not kept; the words become a block on your table.
 		</p>
 
 		<h2>The shared cache</h2>

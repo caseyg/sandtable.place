@@ -83,7 +83,8 @@ export function workerSource(path = VOICE_LISTEN_PATH, words: () => string[] = (
 			if ((!given && !navigator.mediaDevices?.getUserMedia) || typeof AudioWorkletNode === 'undefined') throw new VoiceError('This browser can’t share its microphone here.');
 			// The socket first: without a speech model behind it there is no reason to ask for the microphone.
 			const context = new AudioContext({ sampleRate: 16000 });
-			const address = new URL(`${path}?rate=${context.sampleRate}`, location.href);
+			const address = new URL(path, location.href);
+			address.searchParams.set('rate', String(context.sampleRate));
 			// Known words go to the speech model as key terms, so a name is heard as it is spelled.
 			for (const word of words().slice(0, VOICE_TERMS_MAX)) address.searchParams.append('term', word);
 			address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';

@@ -24,7 +24,7 @@
 	const sections = $derived(visibleSections(who));
 	// The account (or signing in) closes the row, an emoji alone. It is not a section.
 	const account = $derived(who.signedIn ? [{ href: '/account/', label: 'Account', icon: '👤', iconOnly: true, current: currentPage === 'account' }] : who.checked ? [{ href: '/signin/', label: 'Sign in', current: false }] : []);
-	const segments = $derived([...sections.map(({ id, href, label, icon }) => ({ href, label, icon, current: currentPage === id })), ...account]);
+	const segments = $derived([...sections.map(({ id, href, label, icon, iconOnly }) => ({ href, label, icon, iconOnly, current: currentPage === id })), ...account]);
 
 	// Condensed, the places fold into one menu that names the one being viewed.
 	const current = $derived(sections.find(({ id }) => id === currentPage));

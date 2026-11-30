@@ -4,7 +4,8 @@
  * provider is used only when `VOICE_TEXT_MODEL` names one (`anthropic:claude-haiku-5-5`) and its key
  * is set.
  */
-import { CHAT_PROVIDERS } from '../chat-models';
+import { CHAT_PROVIDERS, modelKey } from '../chat-models';
+import { COOP_TEXT_MODEL } from '../ai-features';
 import { chatModels, type ChatModelEnv } from './net/model-provider';
 
 /** Workers AI's model, unless `VOICE_TEXT_MODEL` names another `@cf/` one. */
@@ -61,8 +62,18 @@ function keyedModel(env: TextModelEnv, wanted: string): TextModel | undefined {
 	};
 }
 
-/** The model that answers here, or undefined where none can. */
-export function textModel(env: TextModelEnv): TextModel | undefined {
+/** Whether the cooperative text model can answer here: inference.coop's key is set. */
+export const cooperativeReady = (env: TextModelEnv | undefined) => !!env?.INFERENCE_COOP_API_KEY;
+
+/**
+ * The model that answers here, or undefined where none can. With `cooperative` (the person chose
+ * cooperative AI, `$lib/ai-features`) inference.coop answers where its key is set; otherwise Workers AI.
+ */
+export function textModel(env: TextModelEnv, options: { cooperative?: boolean } = {}): TextModel | undefined {
+	if (options.cooperative && cooperativeReady(env)) {
+		const coop = keyedModel(env, modelKey('inference-coop', COOP_TEXT_MODEL));
+		if (coop) return coop;
+	}
 	const wanted = env.VOICE_TEXT_MODEL?.trim();
 	if (wanted && !wanted.startsWith('@cf/')) {
 		const keyed = keyedModel(env, wanted);

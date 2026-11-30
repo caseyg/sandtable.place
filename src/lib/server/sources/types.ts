@@ -1,4 +1,4 @@
-import type { SourceLink } from '../../source-links';
+import type { SourceAuth, SourceLink } from '../../source-links';
 /**
  * The shared shape of everything Casey keeps in other services, and what a source has to do to be
  * part of the site's own copy of it (`index.ts`, `sync.ts`). A source is a plugin: one file in
@@ -130,6 +130,8 @@ export interface SyncContext {
 	now: () => Date;
 	/** Turns a page's HTML into Markdown. */
 	markdown: (html: string, base: string) => string;
+	/** Keeps a renewed sign-in for this link (Raindrop's run out after two weeks). */
+	saveAuth?: (auth: SourceAuth) => void;
 }
 
 export interface SourcePlugin {

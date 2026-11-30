@@ -3,6 +3,8 @@ import { readTable, tablesStore } from '$lib/server/tables';
 import { isPublished, validId } from '$lib/tables';
 import { keepPass, passFor, PASS_COOKIE, PASS_COOKIE_OPTIONS, PASS_PARAM } from '$lib/server/table-pass';
 import { userById } from '$lib/server/accounts/store';
+import { joinTable, tableAi } from '$lib/server/ai-settings';
+import type { AiChoice } from '$lib/ai-features';
 import type { PageServerLoad } from './$types';
 
 export const prerender = false;
@@ -27,16 +29,21 @@ export const load: PageServerLoad = async ({ params, platform, url, setHeaders, 
 	const owner = !!locals.viewer && locals.viewer.id === table.owner;
 	// A pass lets this browser see the table, and change it where the pass says so; the owner needs none.
 	const held = !owner ? await passFor(request, state, table.id) : null;
-	const pass = held ? { edit: held.edit, call: held.call, ...(held.edit ? { csrf: held.csrf } : {}) } : null;
+	// Joining a call needs signing in, so the guest's own AI choice applies (`server/call.ts`).
+	const pass = held ? { edit: held.edit, call: held.call && !!locals.viewer, ...(held.call && !locals.viewer ? { callNeedsSignIn: true } : {}), ...(held.edit ? { csrf: held.csrf } : {}) } : null;
+	// Someone signed in who reached it by an invitation has joined it: from now on, what AI may do here needs their yes too.
+	if (held && locals.viewer) await joinTable(env?.DB, table.id, locals.viewer.id);
+	// Which AI features work here: those the owner and everyone who has joined have on.
+	const ai: AiChoice = await tableAi(env?.DB, table.id).catch(() => ({}));
 	const person = env?.DB ? await userById(env.DB, table.owner).catch(() => null) : null;
 	const by = person ? { name: person.name, handle: person.handle } : null;
 	// A draft is its owner's alone: anyone else finds nothing here.
 	if (!isPublished(table)) {
 		if (!owner && !pass) error(404, 'No such table');
 		setHeaders({ 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' });
-		return { id: params.id, table, pass, calls, by, owner };
+		return { id: params.id, table, pass, calls, by, owner, ai };
 	}
 	// Who is signed in changes the page, so it isn't shared between people.
 	setHeaders({ 'cache-control': locals.viewer || pass ? 'private, no-cache' : 'no-cache' });
-	return { id: params.id, table, pass, calls, by, owner };
+	return { id: params.id, table, pass, calls, by, owner, ai };
 };

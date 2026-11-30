@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { watchKeyboardGhost } from '$lib/keyboard-ghost';
+	import { blockOrigin } from '$lib/block-origin';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
 	import { BlockPicker, MindMapHelp, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
@@ -31,7 +32,8 @@
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
 	import CallDock from '$lib/components/call/CallDock.svelte';
 	import { here, yields } from '$lib/here.svelte';
-	import { browserSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
+	import { browserSource, streamSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
+	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 
 	let { data }: { data: PageData } = $props();
@@ -220,7 +222,7 @@
 	 * A finished voice note block, asked of a model: corrected, and placed after the block it follows.
 	 * Nothing to ask (a Worker with no model) answers null and the block stays as heard.
 	 */
-	const refineVoice = voiceRefiner(() => session?.csrf ?? '');
+	const refineVoice = voiceRefiner(() => session?.csrf ?? '', `${VOICE_REFINE_PATH}?table=${encodeURIComponent(id)}`);
 
 	/*
 	 * A call at this table (`$lib/call`): the owner, and guests the owner sent an invitation to.
@@ -313,9 +315,9 @@
 	// Known words come from the site, so they are the same on every device.
 	$effect(() => { if (session?.user) void voice.syncWords(); });
 	const logVoice = voiceLogger(() => session?.csrf ?? '');
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(undefined, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, refine: refineVoice, log: logVoice, turn, storage: kept });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept });
 	$effect(() => callVoices.sync());
 	$effect(() => {
 		const on = voice.listening;
@@ -747,6 +749,8 @@
 	}
 
 	/** A whole-page screenshot can be taken of the block selected on its own, by someone signed in: it runs a browser and keeps a file. */
+	// Where the one selected block came from, for Open on Are.na and the like.
+	const origin = $derived(view.selection.length === 1 ? blockOrigin(view.selected) : null);
 	const canShoot = $derived(editable && !!session?.user && canRender(view.selected));
 	let shooting = $state(false);
 	// Which addresses are PDFs: one named `.pdf` is known at once, the rest are asked of the site once each.
@@ -891,8 +895,9 @@
 					arrange: selectionArrange,
 					screenshot: canShoot ? (shooting ? 'busy' : 'ready') : undefined,
 					pdf: isPdf(view.selected),
+					origin: origin ?? undefined,
 					media: true,
-					voice: !limited ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
+					voice: !limited && data.ai?.voice ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
 					history: !limited
 				}}
@@ -903,6 +908,7 @@
 				onmindmap={(on) => api?.setMindMap(on)}
 				onmindmapkeys={() => (mindKeys = !mindKeys)}
 				onadd={add}
+				onorigin={() => { if (origin) window.open(origin.url, '_blank', 'noopener,noreferrer'); }}
 				ondetails={(shown) => api?.setDetails(shown)}
 				oncrop={(on) => api?.setCrop(on)}
 				onresetcrop={() => api?.resetCrop()}
@@ -974,7 +980,7 @@
 			onselection={selectionAction}
 			arrange={selectionArrange}
 			{selectionBox}
-			voice={editable && !limited ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
+			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
 			onvoice={voice.toggle}
 			onvoicecorrect={(on) => (voice.correct = on)}
 			onvoicearrange={(on) => (voice.arrange = on)}
@@ -1005,7 +1011,7 @@
 					pdf={isPdf(source)}
 					{shooting}
 					{recent}
-					similar={session.user ? ownerSimilar : undefined}
+					similar={session.user && data.ai?.similar ? ownerSimilar : undefined}
 					{pinned}
 					onpin={pin}
 					{prefer}
@@ -1016,6 +1022,11 @@
 					ongoto={goTo}
 					onclose={() => showAdding(false)}
 				/>
+			</div>
+		{/if}
+		{#if data.pass?.callNeedsSignIn}
+			<div class="dock dock--call call-sign-in">
+				<p>You’re invited to this table’s call. <a href="/signin/?return={encodeURIComponent(`/tables/${id}`)}">Sign in to join it</a>.</p>
 			</div>
 		{/if}
 		{#if callAs && call.status !== 'closed'}
@@ -1095,6 +1106,14 @@
 		top: calc(var(--nav-lane) + 2 * var(--nav-inset) + var(--floating-bar-height));
 		right: var(--nav-inset);
 		max-width: calc(100% - 2 * var(--nav-inset));
+	}
+
+	.call-sign-in p {
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md, 10px);
+		background: var(--bg-primary);
 	}
 
 	/* The Add menu has the corner while it is open; the call goes on unseen. */

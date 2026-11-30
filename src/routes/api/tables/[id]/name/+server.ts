@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { ownerWrite, PRIVATE } from '$lib/server/tables-api';
 import { namer, nameTable } from '$lib/server/table-names';
+import { aiOf, tableAi } from '$lib/server/ai-settings';
 
 export const prerender = false;
 
@@ -11,7 +12,9 @@ export const prerender = false;
 export const POST: RequestHandler = async ({ params, request, platform }) => {
 	const allowed = await ownerWrite(request, platform?.env, params.id);
 	if (allowed instanceof Response) return allowed;
-	const ask = namer(platform?.env ?? {});
+	// Only where the owner and everyone who has joined have naming on, by the kind of AI the owner chose.
+	if (!(await tableAi(platform?.env?.DB, params.id)).naming) return Response.json({ name: null, off: true }, { headers: PRIVATE });
+	const ask = namer(platform?.env ?? {}, { cooperative: (await aiOf(platform?.env?.DB, allowed.viewer.id)).cooperative });
 	if (!ask) return Response.json({ name: null }, { headers: PRIVATE });
 	try {
 		const outcome = await nameTable(allowed.store, ask, params.id);

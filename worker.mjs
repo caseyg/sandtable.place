@@ -9,6 +9,7 @@ import { nameIdleTables } from './src/lib/server/table-names.ts';
 import { indexingPeople } from './src/lib/server/sources/indexing.ts';
 import { voiceListen } from './src/lib/server/voice.ts';
 import { VOICE_LISTEN_PATH } from './src/lib/voice-notes.ts';
+import { aiAllowed } from './src/lib/server/ai-settings.ts';
 
 export { CursorRoom } from './src/lib/server/cursors/room.ts';
 export { TableRoom } from './src/lib/server/tables/sync-room.ts';
@@ -25,8 +26,13 @@ export default {
     // Live cursors and cursor chat: one Durable Object per page, at /parties/cursors/<page>.
     // A table's call is a second kind of connection to the same room, for the table's owner and invited guests only.
     if (pathname.startsWith('/parties/')) return cursorRequest(request, env, (table) => ownsTableId(request, env, table));
-    // Voice notes on tables: a signed-in person's microphone, as a WebSocket straight to the speech model.
-    if (pathname === VOICE_LISTEN_PATH) return voiceListen(request, env, async () => !!(await viewerOf(request, env)));
+    // Voice notes on tables: a signed-in person's microphone, as a WebSocket straight to the speech model,
+    // only while they and everyone on the table (`?table=`) have voice notes on.
+    if (pathname === VOICE_LISTEN_PATH) return voiceListen(request, env, async () => {
+      const viewer = await viewerOf(request, env);
+      const table = new URL(request.url).searchParams.get('table');
+      return !!viewer && !!table && (await aiAllowed(env.DB, viewer.id, 'voice', table));
+    });
     return application.fetch(request, env, context);
   },
   async scheduled(event, env, _context) {

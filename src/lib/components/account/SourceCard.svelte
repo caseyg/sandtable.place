@@ -24,12 +24,20 @@
 		survey?: Survey;
 		status?: SourceStatus;
 		busy?: boolean;
+		/** Sources linked by signing in: whether that is set up here, and how to begin it. */
+		connectReady?: boolean;
+		onconnect?: (input: string) => unknown;
 		onlink: (given: LinkGiven) => unknown;
 		onunlink: () => unknown;
 		onsurvey: () => unknown;
 	}
 
-	let { info, link, survey, status, busy = false, onlink, onunlink, onsurvey }: Props = $props();
+	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey }: Props = $props();
+	const connects = $derived(info.ask.kind === 'connect');
+	let input = $state('');
+	function begin() {
+		void onconnect?.(input.trim());
+	}
 
 	const linked = $derived(!!link);
 	let account = $state('');
@@ -102,8 +110,34 @@
 		<dd>{info.never}</dd>
 	</dl>
 
+	{#if connects}
+		<div class="connect">
+			{#if linked}
+				<p>Signed in as <strong>{link?.account}</strong>{link?.connected ? '' : ', but the sign-in needs doing again'}.</p>
+			{:else if connectReady}
+				{#if info.ask.input}
+					<TextField label={info.ask.label} placeholder={info.ask.placeholder} bind:value={input} autocomplete="off" spellcheck="false" />
+				{/if}
+			{:else}
+				<p class="muted">Signing in to {info.name} isn’t set up here yet.</p>
+			{/if}
+			{#if connectReady && (!linked || !link?.connected || info.ask.input)}
+				<div class="actions">
+					<Button variant={linked ? 'quiet' : 'primary'} disabled={busy || (!!info.ask.input && !linked && !input.trim())} onclick={begin}>{linked ? 'Sign in again' : `Connect ${info.name}`}</Button>
+					{#if !linked}<span class="muted">You’ll sign in on {info.name}’s own page, then come back here.</span>{/if}
+				</div>
+			{/if}
+			{#if linked && info.ask.input}
+				<TextField label={`To sign in again, your ${info.ask.label.toLowerCase()}`} placeholder={info.ask.placeholder} bind:value={input} autocomplete="off" spellcheck="false" />
+			{/if}
+		</div>
+	{/if}
+
+	{#if !connects || linked}
 	<form onsubmit={save}>
-		{#if info.ask.kind === 'account'}
+		{#if connects}
+			<!-- Who they are came from signing in; only what to include is chosen here. -->
+		{:else if info.ask.kind === 'account'}
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} bind:value={account} autocomplete="off" spellcheck="false" />
 		{:else if info.ask.kind === 'urls'}
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} hint="One per line, up to 20." multiline bind:value={urls} spellcheck="false" />
@@ -150,13 +184,14 @@
 		{/if}
 
 		<div class="actions">
-			<Button type="submit" variant={linked ? 'secondary' : 'primary'} disabled={busy}>{linked ? 'Save' : `Link ${info.name}`}</Button>
+			{#if linked || !connects}<Button type="submit" variant={linked ? 'secondary' : 'primary'} disabled={busy}>{linked ? 'Save' : `Link ${info.name}`}</Button>{/if}
 			{#if linked}
 				<Button variant="quiet" disabled={busy} onclick={onsurvey}>Look again</Button>
 				<Button variant="quiet" disabled={busy} onclick={onunlink}>Remove and delete its copy</Button>
 			{/if}
 		</div>
 	</form>
+	{/if}
 </article>
 
 <style>
@@ -211,6 +246,7 @@
 	}
 
 	form,
+	.connect,
 	.include {
 		display: grid;
 		gap: var(--space-3);

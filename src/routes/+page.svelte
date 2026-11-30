@@ -28,7 +28,7 @@
 	<section class="points">
 		<div>
 			<h2>Your things, findable</h2>
-			<p>Link your sources and search all of it from any table, by words or by likeness. Only public things are read, unless you choose to add <span class="service"><ServiceMark service="readwise" />Readwise</span>.</p>
+			<p>Link your sources and search all of it from any table, by words, or by likeness if you turn that on. Only public things are read, unless you choose to add <span class="service"><ServiceMark service="readwise" />Readwise</span>.</p>
 		</div>
 		<div>
 			<h2>Tables together</h2>
@@ -37,6 +37,10 @@
 		<div>
 			<h2>Private by default</h2>
 			<p>Your copy is yours alone. Download it or delete it any time. <a href="/about/data/">How your data is handled</a>.</p>
+		</div>
+		<div>
+			<h2>AI only if you ask</h2>
+			<p>Voice notes, naming tables, finding similar things and reading pictures all use AI, and all start off. Turn on just the parts you want, and choose a corporate or a cooperative provider. On a shared table, a part works only if everyone there has it on.</p>
 		</div>
 	</section>
 </Page>

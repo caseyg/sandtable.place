@@ -3,6 +3,8 @@
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
 	import SourceCard, { type LinkGiven, type Survey } from '$lib/components/account/SourceCard.svelte';
+	import AiSettings from '$lib/components/account/AiSettings.svelte';
+	import type { AiChoice } from '$lib/ai-features';
 	import { Button, ConfirmDialog, Notice, Page, PageHeader, ProgressBar, TextField } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
 	import { addPasskey, passkeyError, passkeysSupported, removePasskey, signOut, type PasskeySummary } from '$lib/account-client';
@@ -112,6 +114,45 @@
 
 	let unlinking = $state<SourceId | null>(null);
 
+	/* Linking by signing in: the service's own page, then back here. */
+	async function connect(source: SourceId, input: string) {
+		problem = '';
+		busy = source;
+		try {
+			const { url } = await call<{ url: string }>(`/api/sources/connect/${source}`, { input });
+			location.assign(url);
+		} catch (cause) {
+			problem = (cause as Error).message;
+			busy = null;
+		}
+	}
+
+	/* AI */
+	let ai = $state<AiChoice>({});
+	let aiChosen = $state<string | null>(null);
+	let aiBusy = $state(false);
+	let aiSaved = $state('');
+	$effect(() => {
+		ai = data.ai.choice;
+		aiChosen = data.ai.chosen;
+	});
+	async function saveAi(choice: AiChoice) {
+		problem = aiSaved = '';
+		aiBusy = true;
+		try {
+			const result = await call<{ choice: AiChoice; chosen: string }>('/api/account/ai', { choice });
+			ai = result.choice;
+			aiChosen = result.chosen;
+			aiSaved = Object.keys(result.choice).some((key) => key !== 'cooperative') ? 'Saved. Only the parts you turned on are used.' : 'Saved. AI stays off.';
+		} catch (cause) {
+			problem = (cause as Error).message;
+		} finally {
+			aiBusy = false;
+		}
+	}
+	// The first time, AI is asked about before anything else; once answered it moves down the page.
+	const aiFirst = $derived(!aiChosen || (!!aiSaved && !data.ai.chosen));
+
 	onMount(() => {
 		canPasskey = passkeysSupported();
 		void load();
@@ -173,8 +214,20 @@
 	{#if data.welcome}
 		<Notice role="status">Welcome to Sandtable. Link a source below to search your own things from any table, or <a href="/tables/">make a table</a> right away.</Notice>
 	{/if}
+	{#if data.connected}
+		<Notice role="status">{SOURCES.find((one) => one.id === data.connected)?.name ?? 'That source'} is linked. Choose what to include below, then press Start copying.</Notice>
+	{/if}
+	{#if data.connectError}<Notice tone="error" role="alert">{data.connectError}</Notice>{/if}
 	{#if problem}<Notice tone="error" role="alert">{problem}</Notice>{/if}
 	{#if saved}<Notice role="status">{saved}</Notice>{/if}
+
+	{#if aiFirst}
+		<Section title="First, AI">
+			<p>Sandtable has a few things AI can help with. None of them are on. Here is what each one does, so you can choose.</p>
+			{#if aiSaved}<Notice role="status">{aiSaved}</Notice>{/if}
+			<AiSettings choice={ai} cooperativeReady={data.ai.cooperativeReady} busy={aiBusy} firstTime onsave={saveAi} />
+		</Section>
+	{/if}
 
 	<Section title="Your sources">
 		<p class="lead">
@@ -194,6 +247,8 @@
 						survey={overview?.surveys?.[info.id]}
 						status={statuses.get(info.id)}
 						busy={busy !== null}
+						connectReady={data.connect[info.id] ?? false}
+						onconnect={(input: string) => connect(info.id, input)}
 						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
 						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
 						onunlink={() => (unlinking = info.id)}
@@ -230,6 +285,13 @@
 					<span class="muted">Nothing is copied until you press Start.</span>
 				{/if}
 			</div>
+		</Section>
+	{/if}
+
+	{#if !aiFirst}
+		<Section title="AI">
+			{#if aiSaved}<Notice role="status">{aiSaved}</Notice>{/if}
+			<AiSettings choice={ai} cooperativeReady={data.ai.cooperativeReady} busy={aiBusy} onsave={saveAi} />
 		</Section>
 	{/if}
 

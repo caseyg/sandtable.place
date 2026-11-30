@@ -1,8 +1,10 @@
 /**
- * Mastodon: a person's posts marked Public, from their own server's public API, with no sign-in.
- * Unlisted, followers-only and direct posts, boosts of other people's posts, favourites and
- * bookmarks are never read. Some servers refuse to list posts to anyone signed out; then there is
- * nothing to copy and the survey says so.
+ * Mastodon: a person's posts marked Public. They link it by signing in to their server, which asks
+ * them to allow Sandtable only to read their account and posts (`connect.ts`), and it is read with
+ * that sign-in, so servers that hide posts from signed-out visitors still work and the requests count
+ * against the person's own limit. Signing in could reach more, so every post is checked: unlisted,
+ * followers-only and direct posts, and boosts of other people's posts, are never kept. Favourites and
+ * bookmarks are never asked for.
  */
 import { inScope } from '../../../source-links';
 import { getJson as getAny, iso, plainText, publicContext, wantsFull, webUrl } from './http';
@@ -10,8 +12,9 @@ import type { SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncCont
 
 const PAGE = 40;
 
-/** A person's server is a host they named, so it is asked only over the public-Internet fetch. */
-const getJson = <T>(context: SyncContext, source: string, url: string) => getAny<T>(publicContext(context), source, url);
+/** A person's server is a host they named, so it is asked only over the public-Internet fetch, with their own sign-in. */
+const getJson = <T>(context: SyncContext, source: string, url: string) =>
+	getAny<T>(publicContext(context), source, url, context.link?.auth?.token ? { authorization: `Bearer ${context.link.auth.token}` } : {});
 
 interface Status {
 	id: string;
@@ -32,16 +35,13 @@ interface Status {
 interface Account { id: string; statuses_count?: number; created_at?: string }
 interface Cursor { account: string; maxId?: string; full: boolean; page: number }
 
-function split(account: string): { user: string; server: string } | null {
-	const [user, server] = account.split('@');
-	return user && server ? { user, server } : null;
-}
-
-async function lookup(context: SyncContext, account: string): Promise<{ server: string; found: Account }> {
-	const parts = split(account);
-	if (!parts) throw new Error('Mastodon: 400');
-	const found = await getJson<Account>(context, 'Mastodon', `https://${parts.server}/api/v1/accounts/lookup?acct=${encodeURIComponent(parts.user)}`);
-	return { server: parts.server, found };
+/** The account signed in to, as its server describes it now. */
+async function lookup(context: SyncContext): Promise<{ server: string; found: Account }> {
+	const server = context.link?.auth?.server;
+	if (!server) throw new Error('Mastodon: 400');
+	const found = await getJson<Account>(context, 'Mastodon', `https://${server}/api/v1/accounts/verify_credentials`);
+	if (context.link?.auth?.id && found.id !== context.link.auth.id) throw new Error('Mastodon: 401');
+	return { server, found };
 }
 
 export function mastodonDocument(status: Status, server: string): SourceDocument {
@@ -64,25 +64,21 @@ export const mastodon: SourcePlugin = {
 	id: 'mastodon',
 	name: 'Mastodon',
 	icon: '🐘',
-	configured: (link) => !!link?.account && !!split(link.account),
+	configured: (link) => !!link?.account && !!link.auth?.token && !!link.auth.server,
 	async survey(context): Promise<SourceSurvey> {
-		const account = context.link?.account;
-		if (!account) return { items: 0, pictures: 0, problem: 'No address.' };
+		if (!context.link?.auth?.token) return { items: 0, pictures: 0, problem: 'Connect Mastodon first.' };
 		try {
-			const { server, found } = await lookup(context, account);
-			// Whether the server lists posts to someone signed out at all.
-			await getJson<Status[]>(context, 'Mastodon', `https://${server}/api/v1/accounts/${found.id}/statuses?limit=1&exclude_reblogs=true`);
+			const { found } = await lookup(context);
 			const items = found.statuses_count ?? 0;
 			return { items, pictures: Math.round(items * 0.2), approximate: true, ...(found.created_at ? { earliest: found.created_at } : {}) };
 		} catch (error) {
-			return { items: 0, pictures: 0, problem: String(error).includes('401') || String(error).includes('403') ? 'That server doesn’t show posts to people who aren’t signed in, so there’s nothing public to copy.' : 'There’s no Mastodon account at that address, or its server couldn’t be reached.' };
+			return { items: 0, pictures: 0, problem: String(error).includes('401') || String(error).includes('403') ? 'Mastodon needs connecting again.' : 'Your Mastodon server couldn’t be reached.' };
 		}
 	},
 	async sync(context, state): Promise<SyncStep> {
 		const scope = context.link?.scope ?? {};
-		const account = context.link?.account ?? '';
 		const begun = state.cursor as Cursor | undefined;
-		const { server, found } = begun ? { server: split(account)!.server, found: { id: begun.account } } : await lookup(context, account);
+		const { server, found } = begun ? { server: context.link?.auth?.server ?? '', found: { id: begun.account } } : await lookup(context);
 		const cursor: Cursor = begun ?? { account: found.id, full: wantsFull(state, context.now()), page: 0 };
 		const statuses = await getJson<Status[]>(context, 'Mastodon', `https://${server}/api/v1/accounts/${cursor.account}/statuses?limit=${PAGE}&exclude_reblogs=true${cursor.maxId ? `&max_id=${cursor.maxId}` : ''}`);
 		const since = cursor.full ? 0 : Date.parse(state.since ?? '') || 0;

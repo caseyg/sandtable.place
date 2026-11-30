@@ -5,6 +5,9 @@
  *
  * Every source but Readwise reads only what is public on the service. Readwise and Reader have no
  * public side, so linking them is an opt-in exception: the person pastes their own access token.
+ *
+ * Are.na, Bluesky, Mastodon and Raindrop are linked by signing in to them (`server/sources/connect.ts`),
+ * so a person can only bring in their own accounts, never someone else's.
  */
 
 export type SourceId = 'arena' | 'bluesky' | 'mastodon' | 'raindrop' | 'websites' | 'readwise';
@@ -22,6 +25,19 @@ export interface SourceScope {
 	pictures?: boolean;
 }
 
+/** What signing in to a source left to read with. Kept in the person's own copy, never sent to a browser. */
+export interface SourceAuth {
+	/** Are.na, Raindrop and Mastodon: the access token. Bluesky keeps none. */
+	token?: string;
+	/** Raindrop: the token that renews it, and when it runs out (ms). */
+	refresh?: string;
+	expires?: number;
+	/** Mastodon: the server signed in to. */
+	server?: string;
+	/** Their id there: a Bluesky DID, a Mastodon or Raindrop account id. */
+	id?: string;
+}
+
 /** One linked source: who they are there, and what they chose. */
 export interface SourceLink {
 	source: SourceId;
@@ -31,13 +47,26 @@ export interface SourceLink {
 	urls?: string[];
 	/** Readwise only: the person's own access token. Never shown again once saved. */
 	token?: string;
+	/** Sources linked by signing in: what it left to read with. */
+	auth?: SourceAuth;
 	scope: SourceScope;
 	/** ISO time it was linked. */
 	linked: string;
 }
 
-/** What a link looks like to the browser: the token is never sent back. */
-export type SourceLinkView = Omit<SourceLink, 'token'> & { hasToken?: boolean };
+/** What a link looks like to the browser: no token is ever sent back. */
+export type SourceLinkView = Omit<SourceLink, 'token' | 'auth'> & { hasToken?: boolean; connected?: boolean };
+
+/** What linking a source is given: from the person's page, or (`auth`) from a finished sign-in. */
+export interface LinkGiven { source: SourceId; account?: string; urls?: string[]; token?: string; auth?: SourceAuth; scope?: unknown }
+
+/** Why a source that is linked by signing in can't be linked or changed yet. */
+export const NOT_CONNECTED = 'Sign in to it first, with Connect.';
+
+/** A link as its owner's page may see it. */
+export function linkView({ token, auth, ...link }: SourceLink): SourceLinkView {
+	return { ...link, ...(token ? { hasToken: true } : {}), ...(auth ? { connected: true } : {}) };
+}
 
 export interface SourceInfo {
 	id: SourceId;
@@ -46,7 +75,11 @@ export interface SourceInfo {
 	/** Whether what it reads is private to the person on the service. */
 	private: boolean;
 	/** What to ask for to link it. */
-	ask: { label: string; placeholder: string; kind: 'account' | 'urls' | 'token' };
+	/**
+	 * What to ask for to link it. `connect` is signing in to the service; its label and placeholder,
+	 * when there are any, are for what has to be known first (a Bluesky handle, a Mastodon server).
+	 */
+	ask: { label: string; placeholder: string; kind: 'account' | 'urls' | 'token' | 'connect'; input?: boolean };
 	/** Plain statements of what is read, kept and not touched. */
 	reads: string;
 	keeps: string;
@@ -60,31 +93,31 @@ export interface SourceInfo {
 export const SOURCES: readonly SourceInfo[] = [
 	{
 		id: 'arena', name: 'Are.na', icon: '◼︎', private: false, tags: false, placesLabel: 'Channels',
-		ask: { label: 'Are.na username', placeholder: 'your-name', kind: 'account' },
-		reads: 'Your open and closed channels and the blocks in them, as anyone visiting your Are.na profile sees them.',
-		keeps: 'Each block’s title, text, link and picture, and which channels it is in.',
-		never: 'Private channels, your followers, or anything that needs you to sign in. We never ask for your Are.na password or a token.'
+		ask: { label: 'Connect Are.na', placeholder: '', kind: 'connect' },
+		reads: 'You sign in to Are.na to show the account is yours. Then your open and closed channels and the blocks in them, as anyone visiting your Are.na profile sees them.',
+		keeps: 'Each block’s title, text, link and picture, and which channels it is in. The sign-in is kept so your copy can stay up to date.',
+		never: 'Private channels, even though signing in could reach them, or your followers. Sandtable never sees your Are.na password, and nothing is ever posted or changed on Are.na.'
 	},
 	{
 		id: 'bluesky', name: 'Bluesky', icon: '🦋', private: false, tags: false,
-		ask: { label: 'Bluesky handle', placeholder: 'you.bsky.social', kind: 'account' },
-		reads: 'Your public posts and replies, from Bluesky’s public API.',
-		keeps: 'Each post’s text, links and pictures, and when you posted it.',
-		never: 'Likes, follows, lists, direct messages, or anything that needs you to sign in.'
+		ask: { label: 'Bluesky handle', placeholder: 'you.bsky.social', kind: 'connect', input: true },
+		reads: 'You sign in to Bluesky only to show the account is yours. Then your public posts and replies, from Bluesky’s public API.',
+		keeps: 'Each post’s text, links and pictures, and when you posted it. Nothing from the sign-in is kept: it is handed back as soon as it has said who you are.',
+		never: 'Likes, follows, lists, direct messages, or anything that isn’t public. Sandtable never sees your Bluesky password, and can’t post or change anything.'
 	},
 	{
 		id: 'mastodon', name: 'Mastodon', icon: '🐘', private: false, tags: true,
-		ask: { label: 'Mastodon address', placeholder: 'you@mastodon.social', kind: 'account' },
-		reads: 'Your posts marked Public, from your server’s public API.',
-		keeps: 'Each post’s text, hashtags, links and pictures, and when you posted it.',
-		never: 'Unlisted, followers-only or direct posts, favourites, bookmarks, or anything that needs you to sign in.'
+		ask: { label: 'Mastodon server', placeholder: 'mastodon.social', kind: 'connect', input: true },
+		reads: 'You sign in to your server to show the account is yours, allowing Sandtable only to read your profile and posts. Then your posts marked Public.',
+		keeps: 'Each post’s text, hashtags, links and pictures, and when you posted it. The sign-in is kept so your copy can stay up to date.',
+		never: 'Unlisted, followers-only or direct posts, favourites or bookmarks. Sandtable never sees your password, and can’t post or change anything.'
 	},
 	{
 		id: 'raindrop', name: 'Raindrop', icon: '💧', private: false, tags: true, placesLabel: 'Collections',
-		ask: { label: 'Public collection links', placeholder: 'https://raindrop.io/you/reading-123', kind: 'urls' },
-		reads: 'Only the collections you have made public and paste here, from their public feed.',
-		keeps: 'Each bookmark’s title, link, excerpt, tags and picture; for thin bookmarks, the text of the page it links to.',
-		never: 'Private collections, highlights, or your account. We never ask for a Raindrop token.'
+		ask: { label: 'Connect Raindrop', placeholder: '', kind: 'connect' },
+		reads: 'You sign in to Raindrop to show the account is yours. Then only the collections you have made public, and the bookmarks in them.',
+		keeps: 'Each bookmark’s title, link, excerpt, tags and picture; for thin bookmarks, the text of the page it links to. The sign-in is kept so your copy can stay up to date.',
+		never: 'Private collections, even though signing in could reach them, or your highlights. Sandtable never sees your Raindrop password, and nothing is ever saved or changed on Raindrop.'
 	},
 	{
 		id: 'websites', name: 'Websites', icon: '🌐', private: false, tags: false, placesLabel: 'Sites',

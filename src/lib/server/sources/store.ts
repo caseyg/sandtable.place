@@ -19,8 +19,9 @@ import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
-import { cleanScope, inScope, isSourceId, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
+import { cleanScope, inScope, isSourceId, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
 import { estimateFor, type SourceEstimate } from '../../source-estimate';
+import { cleanAiChoice, type AiChoice } from '../../ai-features';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
@@ -72,6 +73,8 @@ const OWNER = 'owner';
 const INDEXING = 'indexing';
 /** The last survey of each source, for the estimate. */
 const SURVEYS = 'surveys';
+/** Which AI features the person has on (`$lib/ai-features`). */
+const AI = 'ai';
 
 export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private readonly index: SourceIndex;
@@ -89,7 +92,16 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 
 	private links(): Partial<Record<SourceId, SourceLink>> { return this.index.state<Partial<Record<SourceId, SourceLink>>>(LINKS) ?? {}; }
 	private context(source?: SourceId) {
-		return { env: this.env as Record<string, unknown>, link: source ? this.links()[source] : undefined, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown };
+		return {
+			env: this.env as Record<string, unknown>, link: source ? this.links()[source] : undefined, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown,
+			// A source whose sign-in renews itself (Raindrop) keeps the new one here.
+			saveAuth: (auth: SourceAuth) => {
+				const links = this.links();
+				if (!source || !links[source]) return;
+				links[source] = { ...links[source]!, auth };
+				this.index.setState(LINKS, links);
+			}
+		};
 	}
 	private claim(owner: string): void {
 		const had = this.index.state<string>(OWNER);
@@ -102,7 +114,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 
 	/** The person's links as their page shows them: never a token. */
 	linked(): SourceLinkView[] {
-		return Object.values(this.links()).map(({ token, ...link }) => ({ ...link, ...(token ? { hasToken: true } : {}) }));
+		return Object.values(this.links()).map(linkView);
 	}
 
 	/** Whether copying has been started, and the estimate from the last surveys. */
@@ -114,17 +126,23 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	/**
 	 * Links a source, or changes what is included from it. A token, once saved, is kept unless a new
 	 * one is given. Something that no longer fits the person's choice is taken out of the copy now.
+	 * A source linked by signing in takes its account only with the sign-in (`auth`), which only the
+	 * sign-in's callback gives, so nobody can link an account by typing its name.
 	 */
-	async link(owner: string, given: { source: SourceId; account?: string; urls?: string[]; token?: string; scope?: unknown }): Promise<ReturnType<SourceStore['overview']>> {
+	async link(owner: string, given: LinkGiven): Promise<ReturnType<SourceStore['overview']>> {
 		this.claim(owner);
 		if (!isSourceId(given.source)) throw new Error('No such source.');
 		const links = this.links();
 		const had = links[given.source];
+		if (sourceInfo(given.source)?.ask.kind === 'connect') {
+			if (given.auth ? !given.account : given.account !== undefined || !had?.auth) throw new Error(NOT_CONNECTED);
+		}
 		const link: SourceLink = {
-			source: given.source, scope: cleanScope(given.scope), linked: had?.linked ?? new Date().toISOString(),
+			source: given.source, scope: given.scope === undefined && had ? had.scope : cleanScope(given.scope), linked: had?.linked ?? new Date().toISOString(),
 			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
 			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
-			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {})
+			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {}),
+			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {})
 		};
 		// A different account, or different addresses, is a different source: what was copied from the old one goes.
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
@@ -185,7 +203,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		this.claim(owner);
 		this.index.setState(INDEXING, true);
 		// Words in pictures are read along with everything else, unless a source said not to.
-		if (Object.values(this.links()).some((link) => link.scope.pictures !== false)) this.index.setState(READ_BUDGET, 1_000_000);
+		if (this.ai().pictures && Object.values(this.links()).some((link) => link.scope.pictures !== false)) this.index.setState(READ_BUDGET, 1_000_000);
 		await this.tick({ force: true });
 		return this.overview();
 	}
@@ -228,15 +246,36 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	}
 
 	/** Documents like one already here, like some words, or like a picture, nearest first. */
-	async similar(options: SimilarOptions): Promise<(SourceHit & { score: number })[]> { return similar(this.index, this.env, options); }
-	/** Documents like several things at once (blocks, words, pictures), what is near more of them first. */
-	async alike(options: AlikeOptions, onpart?: AlikePart): Promise<(SourceHit & { score: number })[]> { return alike(this.index, this.env, options, onpart); }
+	async similar(options: SimilarOptions): Promise<(SourceHit & { score: number })[]> {
+		const ai = this.ai();
+		if (!ai.similar || (options.image && !ai.pictures)) return [];
+		return similar(this.index, this.env, options);
+	}
+	/** Documents like several things at once (blocks, words, pictures), what is near more of them first. Pictures are looked at only with reading pictures on. */
+	async alike(options: AlikeOptions, onpart?: AlikePart): Promise<(SourceHit & { score: number })[]> {
+		const ai = this.ai();
+		if (!ai.similar) return [];
+		const seeds = ai.pictures ? options.seeds : options.seeds.map(({ picture: _picture, ...seed }) => seed);
+		return alike(this.index, this.env, { ...options, seeds }, onpart);
+	}
+
+	/** Which AI features the person has on, as their account says (`setAi`). Everything is off until they choose. */
+	private ai(): AiChoice { return cleanAiChoice(this.index.state<AiChoice>(AI) ?? {}); }
+	/** Keeps the person's AI choice here, where their copy is worked on. Turning something off stops it from the next round. */
+	async setAi(owner: string, choice: AiChoice): Promise<AiChoice> {
+		this.claim(owner);
+		const clean = cleanAiChoice(choice);
+		this.index.setState(AI, clean);
+		if (!clean.pictures) this.index.setState(READ_BUDGET, 0);
+		return clean;
+	}
 
 	/**
 	 * Has the words read in up to `count` more stored pictures (0 stops). Like syncing, the reading
 	 * itself is done in the alarm, a few batches a round, until the count is used up or none are left.
 	 */
 	async readPictures(count: number): Promise<PictureReading> {
+		if (!this.ai().pictures) count = 0;
 		// Asked for them all: the ones that couldn't be read before are tried once more with the rest.
 		if (count > READ_TRIAL) { count += this.index.pictureCounts().failed; this.index.forgetFailedPictures(); }
 		this.index.setState(READ_BUDGET, Math.max(0, Math.floor(count)));
@@ -307,9 +346,10 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		this.index.setState(DOING, 'pages');
 		const filled = fetching ? { read: 0, filled: 0 } : await fillThin(this.index, (url, isPublic) => this.pageText(url, isPublic)).catch(() => ({ read: 0, filled: 0 }));
 		this.index.setState(DOING, 'likeness');
-		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.env).catch(() => ({ text: 0, images: 0, left: false }));
+		const ai = this.ai();
+		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.env, { text: !!ai.similar, images: !!ai.pictures }).catch(() => ({ text: 0, images: 0, left: false }));
 		if (filled.read || embedded.text || embedded.images) console.log(JSON.stringify({ event: 'source_enrich', pages: filled.read, filled: filled.filled, embedded: embedded.text, images: embedded.images }));
-		const reading = fetching ? false : await this.readRound();
+		const reading = fetching || !ai.pictures ? false : await this.readRound();
 		const keeping = fetching ? false : await this.keepRound(reading);
 		// Looking again for pictures that couldn't be fetched waits until nothing else is being read or kept.
 		const recovering = fetching || reading || keeping ? false : await this.recoverRound();

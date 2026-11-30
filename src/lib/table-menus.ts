@@ -241,6 +241,8 @@ export interface TableContextState {
 	arrange?: SelectionArrange;
 	/** Whether the selected block's page can be pictured, and whether one is being taken; left out, it isn't offered. */
 	screenshot?: 'ready' | 'busy';
+	/** Where the one selected block came from, to open it there (`blockOrigin`). */
+	origin?: { name: string };
 	/** The selected block is a PDF: its pages are offered in place of a screenshot. */
 	pdf?: boolean;
 	/** Pictures and videos can be added from this device. */
@@ -257,7 +259,7 @@ export interface TableContextState {
  * The canvas's right-click menu: everything the toolbar does, by the same names. What applies to
  * the selection comes first; layouts for the whole table, the tools and the rest follow.
  * Values: `layout:<scope>:<layout>`, `auto`, `tool:<id>`, `more:<More value>`, `voice[:<choice>]`,
- * `post:<as>`, and `area:<layout>`, `add`, `details`, `select:<SelectionAction>`, `screenshot`, `pdf:<first|all>`, `crop`, `crop-reset`, `mindmap`, `mindmap-keys`, `undo`, `redo`, `fit`, `history`, `publish`.
+ * `post:<as>`, and `area:<layout>`, `add`, `origin`, `details`, `select:<SelectionAction>`, `screenshot`, `pdf:<first|all>`, `crop`, `crop-reset`, `mindmap`, `mindmap-keys`, `undo`, `redo`, `fit`, `history`, `publish`.
  */
 export function contextItems(state: TableContextState): TableContextItem[] {
 	const scopes = layoutScopes(state.selection);
@@ -279,6 +281,7 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 	const items: TableContextItem[] = [];
 	if (scopes.selection) items.push({ value: 'layout:selection', label: scopes.label === 'Inside this area' ? 'Lay out inside this area' : 'Lay out the selection', icon: 'layout', items: layouts('selection') });
 	if (state.area) items.push({ value: 'area', label: 'Area layout', icon: 'frame', items: AREA_LAYOUTS.map(({ value, label, icon }) => ({ value: `area:${value}`, label, icon, radio: true, checked: state.area === value })) });
+	if (state.origin) items.push({ value: 'origin', label: `Open on ${state.origin.name}`, icon: 'share' });
 	if (state.details) items.push({ value: 'details', label: state.details === 'shown' ? 'Hide details' : 'Show details', icon: 'properties' });
 	if (state.screenshot && state.pdf) items.push({ value: 'pdf', label: 'PDF pages', icon: 'camera', disabled: state.screenshot === 'busy', items: PDF_PAGE_CHOICES.map(({ value, label, icon }) => ({ value: `pdf:${value}`, label, icon })) });
 	else if (state.screenshot) items.push({ value: 'screenshot', label: 'Screenshot', icon: 'camera', disabled: state.screenshot === 'busy' });

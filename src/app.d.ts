@@ -42,6 +42,11 @@ declare global {
 				CLOUDFLARE_ACCOUNT_ID?: string;
 				CLOUDFLARE_API_TOKEN?: string;
 				/** A Cloudflare TURN key, for calls between networks that block direct connections. Without it calls use STUN alone. */
+				/** Are.na and Raindrop's OAuth apps, for linking those sources by signing in (`server/sources/connect.ts`). */
+				ARENA_CLIENT_ID?: string;
+				ARENA_CLIENT_SECRET?: string;
+				RAINDROP_CLIENT_ID?: string;
+				RAINDROP_CLIENT_SECRET?: string;
 				TURN_KEY_ID?: string;
 				TURN_KEY_API_TOKEN?: string;
 				/** Optional: a keyed provider for tidying voice notes and naming tables, used only when VOICE_TEXT_MODEL names it. Workers AI answers otherwise. */

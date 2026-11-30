@@ -82,8 +82,8 @@ export const fastTextModel = textModel;
 export const canRefine = (env: VoiceEnv) => !!fastTextModel(env);
 
 /** A finished block, corrected and placed by a model; `null` when no model can answer here. Throws when one fails. */
-export async function refineSpeech(env: VoiceEnv, request: VoiceRefineRequest, signal?: AbortSignal): Promise<VoiceRefineAnswer | null> {
-	const found = fastTextModel(env);
+export async function refineSpeech(env: VoiceEnv, request: VoiceRefineRequest, signal?: AbortSignal, options: { cooperative?: boolean } = {}): Promise<VoiceRefineAnswer | null> {
+	const found = fastTextModel(env, options);
 	if (!found) return null;
 	// The model is shown short ids (`b1`…) in place of the canvas's long random ones, and its answer is read back into them.
 	const brief = shortIds(request);

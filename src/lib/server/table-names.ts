@@ -7,6 +7,7 @@
  * anyone's, that were changed lately and have since sat still, and names those. Older untitled
  * tables are left alone until their owner asks for them (`nameUntitled`).
  */
+import { tableAi } from './ai-settings';
 import { isUntitled, nameLines, namePrompt, parseName } from '../table-names';
 import type { TableSummary } from '../tables';
 import { textModel as fastTextModel, type TextModelEnv } from './text-model';
@@ -21,8 +22,8 @@ export interface TableNamesEnv extends TextModelEnv {
 export type AskName = (lines: string[], signal?: AbortSignal) => Promise<string | null>;
 
 /** The text model as a namer (Workers AI by default), or undefined where no model can answer. */
-export function namer(env: TextModelEnv): AskName | undefined {
-	const found = fastTextModel(env);
+export function namer(env: TextModelEnv, options: { cooperative?: boolean } = {}): AskName | undefined {
+	const found = fastTextModel(env, options);
 	if (!found) return undefined;
 	return async (lines, signal) => {
 		const { system, user } = namePrompt(lines);
@@ -99,18 +100,27 @@ export const RECENT_MS = 3 * 60 * 60_000;
 const PER_PASS = 5;
 
 /** The pass the Worker makes every few minutes: anyone's untitled tables changed lately that have since sat still. */
-export async function nameIdleTables(env: TableNamesEnv, now = Date.now(), ask = namer(env)): Promise<{ skipped?: true; named: number; failed: number }> {
+export async function nameIdleTables(env: TableNamesEnv, now = Date.now(), given?: AskName): Promise<{ skipped?: true; named: number; failed: number }> {
 	const store = tablesStore(env);
-	if (!store || !ask) return { skipped: true, named: 0, failed: 0 };
+	const corporate = given ?? namer(env), cooperative = given ?? namer(env, { cooperative: true });
+	if (!store || !corporate || !cooperative) return { skipped: true, named: 0, failed: 0 };
 	const { results } = await store.db
 		.prepare('SELECT id, name, updated FROM tables WHERE updated BETWEEN ? AND ? ORDER BY updated DESC LIMIT 50')
 		.bind(new Date(now - RECENT_MS).toISOString(), new Date(now - IDLE_MS).toISOString())
 		.all<{ id: string; name: string; updated: string }>();
 	const tried = await readTried(store.bucket);
-	const due = results.filter((table) => isUntitled(table) && tried[table.id] !== table.updated).slice(0, PER_PASS);
-	if (!due.length) return { skipped: true, named: 0, failed: 0 };
-	const { named, failed } = await nameEach(store, ask, due);
-	return { named: named.length, failed };
+	// Only tables where the owner and everyone who has joined have naming on.
+	const untitled = results.filter((table) => isUntitled(table) && tried[table.id] !== table.updated);
+	// Each named by the kind of AI its owner chose.
+	const due: { coop: typeof untitled; corp: typeof untitled } = { coop: [], corp: [] };
+	for (const table of untitled) {
+		if (due.coop.length + due.corp.length >= PER_PASS) break;
+		const ai = await tableAi(store.db, table.id);
+		if (ai.naming) due[ai.cooperative ? 'coop' : 'corp'].push(table);
+	}
+	if (!due.coop.length && !due.corp.length) return { skipped: true, named: 0, failed: 0 };
+	const passes = await Promise.all([nameEach(store, corporate, due.corp), nameEach(store, cooperative, due.coop)]);
+	return { named: passes.reduce((sum, one) => sum + one.named.length, 0), failed: passes.reduce((sum, one) => sum + one.failed, 0) };
 }
 
 const PER_ASK = 6;
@@ -122,7 +132,10 @@ const PER_ASK = 6;
 export async function nameUntitled(store: TablesStore, owner: string, ask: AskName): Promise<{ named: Named[]; left: number }> {
 	const all = await listTables(store, owner, { drafts: true });
 	const tried = await readTried(store.bucket);
-	const untitled = all.filter((table) => isUntitled(table) && tried[table.id] !== table.updated);
+	const candidates = all.filter((table) => isUntitled(table) && tried[table.id] !== table.updated);
+	// Only tables where the owner and everyone who has joined have naming on.
+	const untitled: typeof candidates = [];
+	for (const table of candidates) if ((await tableAi(store.db, table.id)).naming) untitled.push(table);
 	const { named, failed } = await nameEach(store, ask, untitled.slice(0, PER_ASK));
 	// When the model answered for none of them, stop instead of asking for the same ones forever.
 	const stuck = failed > 0 && failed === Math.min(untitled.length, PER_ASK);

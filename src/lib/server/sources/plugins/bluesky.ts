@@ -1,6 +1,8 @@
 /**
- * Bluesky: a person's own public posts and replies, from Bluesky's public AppView, which needs no
- * sign-in. Reposts of other people's posts, likes and follows are left alone.
+ * Bluesky: a person's own public posts and replies, from Bluesky's public AppView. They link it by
+ * signing in to Bluesky, which only proves the account is theirs (`connect.ts`): nothing from the
+ * sign-in is kept but their DID, which is what the feed is read by, so a changed handle still works.
+ * Reposts of other people's posts, likes and follows are left alone.
  *
  * The author feed comes newest first, so a pass after the first stops at the last one it saw; one
  * a week reads everything again, which is how deleted posts are noticed.
@@ -49,10 +51,10 @@ export const bluesky: SourcePlugin = {
 	id: 'bluesky',
 	name: 'Bluesky',
 	icon: '🦋',
-	configured: (link) => !!link?.account,
+	configured: (link) => !!link?.account && !!link.auth?.id,
 	async survey(context): Promise<SourceSurvey> {
-		const actor = context.link?.account;
-		if (!actor) return { items: 0, pictures: 0, problem: 'No handle.' };
+		const actor = context.link?.auth?.id;
+		if (!actor) return { items: 0, pictures: 0, problem: 'Connect Bluesky first.' };
 		try {
 			const profile = await getJson<{ postsCount?: number; createdAt?: string }>(context, 'Bluesky', `${API}/app.bsky.actor.getProfile?actor=${encodeURIComponent(actor)}`);
 			const items = profile.postsCount ?? 0;
@@ -62,12 +64,12 @@ export const bluesky: SourcePlugin = {
 		}
 	},
 	async sync(context, state): Promise<SyncStep> {
-		const actor = context.link?.account ?? '';
+		const actor = context.link?.auth?.id ?? '';
 		const scope = context.link?.scope ?? {};
 		const cursor = (state.cursor as Cursor | undefined) ?? { full: wantsFull(state, context.now()), page: 0 };
 		const query = `actor=${encodeURIComponent(actor)}&filter=posts_with_replies&limit=${PAGE}${cursor.next ? `&cursor=${encodeURIComponent(cursor.next)}` : ''}`;
 		const { feed = [], cursor: next } = await getJson<Feed>(context, 'Bluesky', `${API}/app.bsky.feed.getAuthorFeed?${query}`);
-		const own = feed.filter((item) => !item.reason && item.post.author.handle.toLowerCase() === actor.toLowerCase());
+		const own = feed.filter((item) => !item.reason && item.post.author.did === actor);
 		const since = cursor.full ? 0 : Date.parse(state.since ?? '') || 0;
 		const fresh = own.filter((item) => (Date.parse(item.post.indexedAt ?? '') || Infinity) >= since);
 		const documents: SourceRecord[] = fresh.map((item) => ({ document: blueskyDocument(item.post), raw: item.post })).filter(({ document }) => inScope(scope, document));

@@ -55,18 +55,32 @@ You need a Cloudflare account with `sandtable.place` on it.
    bunx wrangler secret put ADMIN_EMAIL
    ```
 
-4. Optional secrets:
+4. Sign-in apps for sources. People link Are.na, Bluesky, Mastodon and Raindrop by signing in to
+   them, so they can only bring in their own accounts. Bluesky and Mastodon need nothing set up.
+   Are.na and Raindrop each need an app, registered with the callback address shown:
+   - Are.na, at https://www.are.na/oauth/applications, callback
+     `https://sandtable.place/api/sources/connect/arena/callback`: secrets `ARENA_CLIENT_ID` and
+     `ARENA_CLIENT_SECRET`.
+   - Raindrop, at https://app.raindrop.io/settings/integrations, callback
+     `https://sandtable.place/api/sources/connect/raindrop/callback`: secrets `RAINDROP_CLIENT_ID` and
+     `RAINDROP_CLIENT_SECRET`.
+
+   Until an app is set up, the account page says linking that source isn't set up yet.
+
+5. Optional secrets:
    - `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`: a Cloudflare Realtime TURN key, so calls work between
      networks that block direct connections.
    - `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`: Browser Rendering, for screenshots of pages.
-   - Voice notes are tidied and untitled tables named by Workers AI (Llama 3.3 70B) with no key.
-     To use another provider instead, set `VOICE_TEXT_MODEL` (such as `anthropic:claude-haiku-5-5`)
-     and that provider's key (`ANTHROPIC_API_KEY`, `CEREBRAS_API_KEY` or `INFERENCE_COOP_API_KEY`).
+   - Every AI feature is off for each person until they turn it on in their account
+     (`src/lib/ai-features.ts`). Voice notes are tidied and untitled tables named by Workers AI
+     (Llama 3.3 70B) with no key. `INFERENCE_COOP_API_KEY` lets people choose cooperative AI, which
+     does those two jobs with inference.coop's GLM Flash instead. `VOICE_TEXT_MODEL` (such as
+     `anthropic:claude-haiku-5-5`) with that provider's key replaces the corporate default.
 
-5. Set the build variable `PUBLIC_TLDRAW_LICENSE_KEY` to a tldraw licence key for `sandtable.place`.
+6. Set the build variable `PUBLIC_TLDRAW_LICENSE_KEY` to a tldraw licence key for `sandtable.place`.
    Without it the canvas hides itself after five seconds everywhere but localhost.
 
-6. Deploy, or connect the repository to Workers Builds with `bun run build` as the build command
+7. Deploy, or connect the repository to Workers Builds with `bun run build` as the build command
    and `bunx wrangler deploy` as the deploy command:
 
    ```sh

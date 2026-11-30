@@ -18,9 +18,10 @@ import type { KeptPicture } from './pictures';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { syncStatus, type SyncReport } from './sync';
 import type { PictureFailures, PictureReading, SourceStatus } from '../../source-status';
-import type { SourceId, SourceLinkView } from '../../source-links';
+import type { LinkGiven, SourceId, SourceLinkView } from '../../source-links';
 import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
+import type { AiChoice } from '../../ai-features';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
 export interface SourceBackend {
@@ -40,7 +41,7 @@ export interface SourceBackend {
 	readPictures(count: number): Promise<PictureReading>;
 	tick(options?: { force?: boolean }): Promise<SyncReport[]>;
 	overview?(): Promise<SourceOverview> | SourceOverview;
-	link?(owner: string, given: { source: SourceId; account?: string; urls?: string[]; token?: string; scope?: unknown }): Promise<SourceOverview>;
+	link?(owner: string, given: LinkGiven): Promise<SourceOverview>;
 	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
 	survey?(source: SourceId): Promise<SourceSurvey | null>;
 	start?(owner: string): Promise<SourceOverview>;
@@ -48,6 +49,8 @@ export interface SourceBackend {
 	exportPage?(after: number): Promise<{ next: number | null; documents: Record<string, unknown>[] }> | { next: number | null; documents: Record<string, unknown>[] };
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
+	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
+	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }
 
 export interface SourceOverview { indexing: boolean; links: SourceLinkView[]; estimate: SourceEstimate; surveys: Partial<Record<SourceId, SourceSurvey>> }

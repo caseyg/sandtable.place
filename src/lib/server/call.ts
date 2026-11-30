@@ -10,6 +10,8 @@
 import { STUN_SERVERS, type CallRole } from '../call';
 import { validId } from '../tables';
 import { heldPasses, passFor } from './table-pass';
+import { viewerOf } from './accounts/session';
+import { joinTable } from './ai-settings';
 
 export interface CallEnv {
 	TURN_KEY_ID?: string;
@@ -54,15 +56,20 @@ export async function iceServers(env: CallEnv, ask: typeof fetch = fetch): Promi
 }
 
 /**
- * Who a request may be on a table's call as: the signed-in owner, a guest whose browser keeps an
- * invitation to that table (`table-pass.ts`), or nobody. `owner` is the Worker's own check of the
- * passkey session.
+ * Who a request may be on a table's call as: the signed-in owner, a signed-in guest whose browser
+ * keeps an invitation to that table (`table-pass.ts`), or nobody. `owner` is the Worker's own check of
+ * the session. A guest has to be signed in (Casey, 2026-11-30) so their own AI choice always applies:
+ * joining makes them a member of the table, and a voice note hears them only if they have it on.
  */
-export async function callRole(request: Request, env: { STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'> }, table: string | null, owner: (table: string) => Promise<boolean>): Promise<CallRole | null> {
+export async function callRole(request: Request, env: { STATE?: Pick<R2Bucket, 'get' | 'put' | 'delete'>; DB?: D1Database }, table: string | null, owner: (table: string) => Promise<boolean>): Promise<CallRole | null> {
 	if (!table || !validId(table)) return null;
 	if (await owner(table).catch(() => false)) return 'owner';
 	const pass = await passFor(request, env.STATE, table).catch(() => null);
-	return pass?.call ? (pass.callEdit ? 'guest' : 'viewer') : null;
+	if (!pass?.call) return null;
+	const viewer = await viewerOf(request, env);
+	if (!viewer) return null;
+	await joinTable(env.DB, table, viewer.id);
+	return pass.callEdit ? 'guest' : 'viewer';
 }
 
 /** The invitations a request's browser holds to a table, by the names they are stored under: none for the owner, who needs none. */
