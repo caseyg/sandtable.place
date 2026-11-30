@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { Button, Switch } from '$lib/components/ui';
-	import { AI_FEATURES, AI_PROVIDERS, TOKEN_NOTE, type AiChoice, type AiFeature, type AiModel } from '$lib/ai-features';
+	import { AI_FEATURES, AI_PROVIDERS, TOKEN_NOTE, type AiChoice, type AiFeature } from '$lib/ai-features';
 
 	interface Props {
 		choice: AiChoice;
@@ -19,23 +19,22 @@
 	let { choice, cooperativeReady, busy = false, firstTime = false, onsave }: Props = $props();
 
 	let on = $state<Record<AiFeature, boolean>>({ voice: false, naming: false, similar: false, pictures: false });
-	let cooperative = $state(false);
+	let cooperative = $state(true);
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
 		on = { voice: !!choice.voice, naming: !!choice.naming, similar: !!choice.similar, pictures: !!choice.pictures };
-		cooperative = !!choice.cooperative;
+		// Cooperative unless corporate was chosen.
+		cooperative = choice.cooperative !== false;
 	});
 
 	const kind = $derived(cooperative && cooperativeReady ? 'cooperative' : 'corporate');
 	const anyOn = $derived(Object.values(on).some(Boolean));
-	/** The model that does this job for the kind chosen. */
-	const used = (model: AiModel) => (kind === 'cooperative' && model.cooperative ? { ...model, ...model.cooperative } : model);
 
 	function save(event: SubmitEvent) {
 		event.preventDefault();
 		const chosen: AiChoice = {};
 		for (const feature of AI_FEATURES) if (on[feature.id]) chosen[feature.id] = true;
-		if (cooperative) chosen.cooperative = true;
+		chosen.cooperative = cooperative;
 		void onsave(chosen);
 	}
 </script>
@@ -50,12 +49,12 @@
 	<fieldset class="kind">
 		<legend>Who runs it</legend>
 		<div class="kinds" role="radiogroup" aria-label="Who runs the AI">
-			{#each ['corporate', 'cooperative'] as const as id (id)}
+			{#each ['cooperative', 'corporate'] as const as id (id)}
 				{@const provider = AI_PROVIDERS[id]}
 				{@const unavailable = id === 'cooperative' && !cooperativeReady}
 				<label class="kind-option" class:chosen={kind === id} class:unavailable>
 					<input type="radio" name="ai-kind" value={id} checked={kind === id} disabled={unavailable || busy} onchange={() => (cooperative = id === 'cooperative')} />
-					<span class="kind-name">{provider.name}: {provider.provider}</span>
+					<span class="kind-name">{provider.name}: {provider.provider}{#if id === 'cooperative'} (the default){/if}</span>
 					<span class="muted">{provider.about}</span>
 					{#if unavailable}<span class="muted">Not set up here yet.</span>{/if}
 				</label>
@@ -83,16 +82,16 @@
 							{#each feature.models as model (model.role)}
 								<tr>
 									<th scope="row">{model.role}</th>
-									<td class:active={used(model).id === model.id}>
+									<td class:active={kind === 'corporate' || (!model.cooperative && !model.skippedWhenCooperative)}>
 										<span class="model">{model.name}</span> by {model.maker}, on {model.provider}
 										<span class="muted">{model.price}</span>
 									</td>
-									<td class:active={!!model.cooperative && used(model).id === model.cooperative.id}>
+									<td class:active={kind === 'cooperative' && !!model.cooperative}>
 										{#if model.cooperative}
 											<span class="model">{model.cooperative.name}</span> by {model.cooperative.maker}, on {model.cooperative.provider}
 											<span class="muted">{model.cooperative.price}</span>
 										{:else}
-											<span class="muted">No cooperative model for this yet, so it stays on {model.provider}.</span>
+											<span class="muted">{model.withoutCooperative ?? `No cooperative model for this yet, so it stays on ${model.provider}.`}</span>
 										{/if}
 									</td>
 								</tr>

@@ -40,7 +40,7 @@
 		</div>
 		<div>
 			<h2>AI only if you ask</h2>
-			<p>Voice notes, naming tables, finding similar things and reading pictures all use AI, and all start off. Turn on just the parts you want, and choose a corporate or a cooperative provider. On a shared table, a part works only if everyone there has it on.</p>
+			<p>Voice notes, naming tables, finding similar things and reading pictures all use AI, and all start off. Turn on just the parts you want. They run on a cooperative provider on renewable power unless you choose a corporate one. On a shared table, a part works only if everyone there has it on.</p>
 		</div>
 	</section>
 </Page>

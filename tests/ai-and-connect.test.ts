@@ -16,14 +16,16 @@ async function withTable() {
 describe('AI is opt-in', () => {
 	test('a choice keeps only what is turned on', () => {
 		expect(cleanAiChoice({ voice: true, naming: 'yes', pictures: false, nonsense: true, cooperative: true })).toEqual({ voice: true, cooperative: true });
-		expect(cleanAiChoice('not json')).toEqual({});
+		// Cooperative is the default: only choosing corporate turns it off.
+		expect(cleanAiChoice('not json')).toEqual({ cooperative: true });
+		expect(cleanAiChoice({ naming: true, cooperative: false })).toEqual({ naming: true, cooperative: false });
 		expect(sharedAi([{ voice: true, similar: true }, { voice: true }])).toEqual({ voice: true });
 		expect(sharedAi([])).toEqual({});
 	});
 
 	test('everything is off for someone who never chose', async () => {
 		const db = await withTable();
-		expect(await tableAi(db, 't1')).toEqual({});
+		expect(await tableAi(db, 't1')).toEqual({ cooperative: true });
 		expect(await aiAllowed(db, 'owner', 'voice', 't1')).toBe(false);
 	});
 
@@ -37,9 +39,9 @@ describe('AI is opt-in', () => {
 		await setAi(db, 'guest', { voice: true });
 		expect(await tableAi(db, 't1')).toEqual({ voice: true, cooperative: true });
 		// The guest's own choice of provider doesn't decide the table's.
-		await setAi(db, 'owner', { voice: true });
+		await setAi(db, 'owner', { voice: true, cooperative: false });
 		await setAi(db, 'guest', { voice: true, cooperative: true });
-		expect(await tableAi(db, 't1')).toEqual({ voice: true });
+		expect(await tableAi(db, 't1')).toEqual({ voice: true, cooperative: false });
 	});
 
 	test('an owner never joins their own table', async () => {

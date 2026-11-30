@@ -566,6 +566,12 @@ export class SourceIndex {
 
 	// ------------------------------------------------------------ embeddings
 
+	/** Forgets every vector, so all are made again: for when the model that makes them changes (cooperative chosen or not). */
+	forgetLikeness(): void {
+		this.sql.all('DELETE FROM vectors');
+		this.sql.all("UPDATE docs SET embedded = NULL, image_embedded = CASE WHEN image_embedded = 'failed' THEN 'failed' ELSE NULL END");
+	}
+
 	/** How far likeness has got: documents with a vector for their words, and those with a picture that have one for it. */
 	vectorCounts(): { text: { total: number; done: number }; images: { total: number; done: number; failed: number } } {
 		const [row] = this.sql.all<{ total: number; text: number | null; pictured: number | null; images: number | null; failed: number | null }>(

@@ -37,7 +37,7 @@ export const CHAT_PROVIDERS: ChatProviderSpec[] = [
 	{
 		id: 'inference-coop', name: 'inference.coop', api: 'openai-completions', baseUrl: 'https://gateway.inference.coop/v1', secret: 'INFERENCE_COOP_API_KEY',
 		models: [
-			{ id: 'glm-flash-green', name: 'GLM Flash', detail: 'Quick and cheap, on renewable power', price: { input: 0.11, output: 0.44 }, images: true },
+			{ id: 'greenpt/glm-5.3-flash', name: 'GLM 5.3 Flash', detail: 'Quick and cheap, on renewable power', price: { input: 0.11, output: 0.44 } },
 			{ id: 'greenpt/glm-5.3', name: 'GLM 5.3', detail: 'Larger and slower', price: { input: 1.1, output: 4.4 }, images: true }
 		]
 	},
@@ -59,7 +59,7 @@ export const CHAT_PROVIDERS: ChatProviderSpec[] = [
 ];
 
 /** The model new chats answer with unless `CHAT_MODEL` names another. */
-export const DEFAULT_CHAT_MODEL = 'glm-flash-green';
+export const DEFAULT_CHAT_MODEL = 'greenpt/glm-5.3-flash';
 export const DEFAULT_CHAT_PROVIDER = 'inference-coop';
 
 /** A model in the Model menu. */

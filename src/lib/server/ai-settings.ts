@@ -45,7 +45,8 @@ export async function tableAi(db: D1Database | undefined, table: string): Promis
 		'SELECT u.ai, 1 AS owner FROM tables t JOIN users u ON u.id = t.owner WHERE t.id = ?1 UNION ALL SELECT u.ai, 0 AS owner FROM table_members m JOIN users u ON u.id = m.user_id WHERE m.table_id = ?1'
 	).bind(table).all<{ ai: string; owner: number }>();
 	const shared = sharedAi(results.map((row) => cleanAiChoice(row.ai)));
-	return results.some((row) => row.owner && cleanAiChoice(row.ai).cooperative) ? { ...shared, cooperative: true } : shared;
+	const owner = results.find((row) => row.owner);
+	return owner ? { ...shared, cooperative: cleanAiChoice(owner.ai).cooperative } : shared;
 }
 
 /**
