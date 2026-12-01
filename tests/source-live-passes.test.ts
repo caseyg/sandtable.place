@@ -104,4 +104,45 @@ describe('a pass after the first reads only what changed', () => {
 		expect(steps.flatMap((step) => step.documents.map((record) => record.document.id))).toEqual(['d1']);
 		expect(steps.flatMap((step) => step.highlights ?? []).map((highlight) => highlight.id)).toEqual(['h1']);
 	});
+
+	test('Raindrop: between whole passes a changed collection is read only back to the last pass', async () => {
+		const asked: string[] = [];
+		const page = Array.from({ length: 50 }, (_, i) => ({ _id: 100 + i, link: `https://example.com/${i}`, title: `Item ${i}`, collection: { $id: 1 }, created: i === 0 ? '2026-12-01T21:11:50Z' : '2026-06-01T00:00:00Z' }));
+		const ctx = context('raindrop', (url) => {
+			if (url.endsWith('/collections')) return { items: [{ _id: 1, title: 'Big', public: true, lastUpdate: '2026-12-01T21:11:50Z' }] };
+			if (url.endsWith('/collections/childrens')) return { items: [] };
+			if (url.includes('/raindrops/1')) return { items: page };
+		}, asked);
+		const steps = await pass(raindrop, ctx, { since: SINCE, full: FULL });
+		expect(asked.filter((url) => url.includes('/raindrops/1'))).toHaveLength(1);
+		expect(steps.flatMap((step) => step.documents.map((record) => record.document.id))).toEqual(['100']);
+		expect(steps.flatMap((step) => step.places ?? [])).toEqual([]);
+	});
+});
+
+describe('Raindrop: private bookmarks only when the person allows them', () => {
+	const answer = (url: string) => {
+		if (url.endsWith('/collections')) return { items: [{ _id: 1, title: 'Open', public: true }, { _id: 2, title: 'Sandtable', public: false }] };
+		if (url.endsWith('/collections/childrens')) return { items: [] };
+		if (url.includes('/raindrops/-1')) return { items: [{ _id: 30, link: 'https://en.wikipedia.org/wiki/PARC', title: 'PARC', collection: { $id: -1 } }] };
+		if (url.includes('/raindrops/1')) return { items: [{ _id: 10, link: 'https://example.com/a', title: 'A', collection: { $id: 1 } }] };
+		if (url.includes('/raindrops/2')) return { items: [{ _id: 20, link: 'https://en.wikipedia.org/wiki/Xerox', title: 'Xerox', collection: { $id: 2 } }] };
+	};
+
+	test('off: Unsorted and private collections are never asked for', async () => {
+		const asked: string[] = [];
+		const steps = await pass(raindrop, context('raindrop', answer, asked), {});
+		expect(steps.flatMap((step) => step.documents.map((record) => record.document.id))).toEqual(['10']);
+		expect(asked.some((url) => url.includes('/raindrops/-1') || url.includes('/raindrops/2'))).toBe(false);
+	});
+
+	test('on: Unsorted and private collections come in, kept as private', async () => {
+		const asked: string[] = [];
+		const ctx = context('raindrop', answer, asked);
+		ctx.link!.scope = { private: true };
+		const steps = await pass(raindrop, ctx, {});
+		const documents = steps.flatMap((step) => step.documents.map((record) => record.document));
+		expect(documents.map((document) => [document.id, document.private])).toEqual([['30', true], ['10', false], ['20', true]]);
+		expect(steps.flatMap((step) => step.places ?? []).map((place) => place.place)).toEqual(['Unsorted', 'Open', 'Sandtable']);
+	});
 });

@@ -70,6 +70,8 @@ export interface SourceBackend {
 	setHookSecret?(owner: string, secret: string | null): Promise<SourceOverview>;
 	/** A delivery from Readwise's webhook: answers the HTTP status to send back. */
 	hooked?(token: string, payload: unknown): Promise<{ status: number; added?: number }>;
+	/** Which of the pages on a table one page links to, and which link to it (`linked.ts`). */
+	linkedPages?(url: string, others: string[]): Promise<{ to: string[]; from: string[] }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }

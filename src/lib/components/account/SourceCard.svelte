@@ -75,6 +75,7 @@
 	/** How far back, and the start it set: it holds while the start is left as it set it. */
 	let span = $state<SourceSpan>(DEFAULT_SPAN);
 	let spanStart = $state('');
+	let withPrivate = $state(false);
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
 		account = link?.account ?? '';
@@ -87,6 +88,7 @@
 		to = link?.scope.to?.slice(0, 10) ?? '';
 		pictures = link?.scope.pictures !== false;
 		span = link ? link.scope.span ?? 'all' : DEFAULT_SPAN;
+		withPrivate = link?.scope.private === true;
 	});
 	/** The span still in force, or none once dates are picked by hand. */
 	const shownSpan = $derived<SourceSpan | ''>(from === spanStart && !to && (span === 'all' ? !from : !!from) ? span : '');
@@ -121,6 +123,7 @@
 		if (to) chosen.to = to;
 		if (shownSpan) chosen.span = shownSpan;
 		if (!pictures) chosen.pictures = false;
+		if (withPrivate && info.id === 'raindrop') chosen.private = true;
 		return chosen;
 	}
 
@@ -173,8 +176,8 @@
 		<button type="button" aria-expanded={open} aria-controls="{info.id}-source" onclick={() => (open = !open)}>
 			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
 			<span class="chips">
-				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private, only you see it</Chip>{/if}
-				{#if paused}<Chip variant="soft">Needs signing in</Chip>{:else if linked}<Chip variant="soft">Linked</Chip>{/if}
+				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
+				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
 			</span>
 			<span class="brief">{brief}</span>
 			<span class="mark" aria-hidden="true"><Icon name="chevron" size={14} /></span>
@@ -247,6 +250,14 @@
 					{survey.approximate ? 'About ' : ''}{count(survey.items)} items{survey.pictures ? `, ${count(survey.pictures)} with pictures` : ''}.
 					{#if copied}<span class="muted">{copied}</span> <a class="browse" href="/account/data/?source={info.id}">See what’s kept</a>{/if}
 				</p>
+			{/if}
+
+			{#if info.id === 'raindrop'}
+				<!-- Saved as soon as it is switched: whether private bookmarks come in is not a detail to leave unsaved. -->
+				<div class="private-choice">
+					<Switch bind:checked={() => withPrivate, (on) => { withPrivate = on; void onlink({ scope: scope() }); }} disabled={busy}>Also read Unsorted and private collections</Switch>
+					<p class="muted small">{withPrivate ? 'Your private bookmarks are copied too. Only you see them: they never show to people you share a table with.' : 'Off: only public collections are read, so saves to Unsorted or a private collection don’t come in.'}</p>
+				</div>
 			{/if}
 
 			<!-- What to include: a line saying what is chosen, the choices when opened. -->
@@ -358,6 +369,17 @@
 		font-weight: 400;
 	}
 
+	/* Linked is green with a tick; needing attention is amber with a warning sign. Each says so in words too. */
+	.chips :global(.state-ok) {
+		background: #17663a;
+		color: white;
+	}
+
+	.chips :global(.state-warn) {
+		background: #f5c542;
+		color: #2a1f00;
+	}
+
 	.brief {
 		grid-area: brief;
 		min-width: 0;
@@ -421,6 +443,15 @@
 		display: grid;
 		gap: var(--space-3);
 		min-width: 0;
+	}
+
+	.private-choice {
+		display: grid;
+		gap: var(--space-1);
+	}
+
+	.private-choice p {
+		margin: 0;
 	}
 
 	.include {
