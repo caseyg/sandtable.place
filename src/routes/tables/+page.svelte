@@ -12,7 +12,9 @@
 
 	let { data }: { data: PageData } = $props();
 
-	let session = $state<TablesSession>({ mode: 'visitor' });
+	// Signed in, the server already sent who you are and your tables: the page works from those
+	// even if the browser's own check below never answers.
+	let session = $state<TablesSession>(data.own ? { mode: 'owner', user: data.own.user as TablesSession['user'], csrf: data.own.csrf, tables: data.own.tables } : { mode: 'visitor' });
 	let creating = $state(false);
 	let failure = $state('');
 
@@ -21,7 +23,9 @@
 	const signedIn = $derived(!!session.user);
 
 	onMount(async () => {
-		session = await tablesSession();
+		const fresh = await tablesSession();
+		// A failed check keeps what the server sent rather than emptying the page.
+		if (fresh.user || !data.own) session = fresh;
 		// A table left a moment ago may be getting its name as this list loads.
 		if (session.tables) session.tables = await withNewNames(session.tables);
 	});
