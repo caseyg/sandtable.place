@@ -85,12 +85,25 @@ const ARENA = { authorize: 'https://www.are.na/oauth/authorize', token: 'https:/
  * connects again.
  */
 const ARENA_SCOPE = 'read write';
-const RAINDROP = { authorize: 'https://raindrop.io/oauth/authorize', token: 'https://raindrop.io/oauth/access_token', me: 'https://api.raindrop.io/rest/v1/user' };
+// The token address Raindrop's docs give (raindrop.io/oauth/access_token) answers a POST with a redirect, and a request with a
+// secret in its body is never sent on across a redirect (`public-fetch.ts`): so the API host, as in the docs' own example, and
+// `raindropToken` follows one more redirect only to another raindrop.io address.
+const RAINDROP = { authorize: 'https://raindrop.io/oauth/authorize', token: 'https://api.raindrop.io/v1/oauth/access_token', me: 'https://api.raindrop.io/rest/v1/user' };
+
+/** Asks Raindrop for tokens. A redirect is followed once, and only to another https address of raindrop.io: the secret goes nowhere else. */
+async function raindropToken(body: Record<string, unknown>, fetcher: Fetcher): Promise<Response> {
+	const ask = (url: string) => fetcher(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) });
+	const response = await ask(RAINDROP.token);
+	const to = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+	if (!to) return response;
+	const next = new URL(to, RAINDROP.token);
+	return next.protocol === 'https:' && (next.hostname === 'raindrop.io' || next.hostname.endsWith('.raindrop.io')) ? ask(next.href) : response;
+}
 
 /** New Raindrop tokens from a refresh token; Raindrop's last two weeks. */
 export async function refreshRaindrop(env: ConnectEnv, auth: SourceAuth, fetcher: Fetcher = fetch): Promise<SourceAuth> {
 	if (!auth.refresh || !env.RAINDROP_CLIENT_ID || !env.RAINDROP_CLIENT_SECRET) throw new ConnectError('Raindrop needs connecting again.');
-	const response = await fetcher(RAINDROP.token, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ client_id: env.RAINDROP_CLIENT_ID, client_secret: env.RAINDROP_CLIENT_SECRET, grant_type: 'refresh_token', refresh_token: auth.refresh }) });
+	const response = await raindropToken({ client_id: env.RAINDROP_CLIENT_ID, client_secret: env.RAINDROP_CLIENT_SECRET, grant_type: 'refresh_token', refresh_token: auth.refresh }, fetcher);
 	const json = await readJson(response);
 	if (!response.ok || !text(json.access_token)) throw new ConnectError('Raindrop needs connecting again.');
 	return { ...auth, token: text(json.access_token), refresh: text(json.refresh_token) || auth.refresh, expires: Date.now() + (Number(json.expires_in) || 1_209_599) * 1000 };
@@ -287,7 +300,7 @@ export async function finishConnect(env: ConnectEnv, origin: string, user: strin
 		const body = arena
 			? { grant_type: 'authorization_code', client_id: env.ARENA_CLIENT_ID, client_secret: env.ARENA_CLIENT_SECRET, code, redirect_uri: redirect, code_verifier: pending.verifier }
 			: { grant_type: 'authorization_code', client_id: env.RAINDROP_CLIENT_ID, client_secret: env.RAINDROP_CLIENT_SECRET, code, redirect_uri: redirect };
-		const response = await fetcher(arena ? ARENA.token : RAINDROP.token, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) });
+		const response = arena ? await fetcher(ARENA.token, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) }) : await raindropToken(body, fetcher);
 		const tokens = await readJson(response);
 		const token = text(tokens.access_token);
 		if (!response.ok || !token) throw new ConnectError(`${arena ? 'Are.na' : 'Raindrop'} didn’t finish the sign-in. Try again.`);
