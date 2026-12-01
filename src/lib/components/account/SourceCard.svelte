@@ -15,6 +15,7 @@
 
 <script lang="ts">
 	import { Button, Checkbox, Chip, Disclosure, Notice, Switch, TextField } from '$lib/components/ui';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import SegmentedPill from '$lib/components/ui/SegmentedPill.svelte';
 	import { DEFAULT_SPAN, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
@@ -33,11 +34,13 @@
 		onlink: (given: LinkGiven) => unknown;
 		onunlink: () => unknown;
 		onsurvey: () => unknown;
+		/** Whether the card is opened past its one-line summary. Supports bind:open. */
+		open?: boolean;
 	}
 
 	const MASTODON_SERVERS = ['mastodon.social', 'social.coop', 'hachyderm.io', 'mastodon.online', 'fosstodon.org', 'mas.to', 'infosec.exchange', 'mstdn.social'];
 
-	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey }: Props = $props();
+	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey, open = $bindable(false) }: Props = $props();
 	const connects = $derived(info.ask.kind === 'connect');
 	/** Signing in again while still signed in: the box and button open on asking. */
 	let again = $state(false);
@@ -134,6 +137,16 @@
 	const when = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 	/** Linked, but missing what copying needs (a sign-in, a token): the copy is kept and nothing new comes in. */
 	const paused = $derived(linked && (status?.configured === false || (connects && !link?.connected) || (info.ask.kind === 'token' && !link?.hasToken)));
+	/** The one line a closed card shows: where it stands, and the most useful number. */
+	const brief = $derived.by(() => {
+		if (!linked) return connects && !connectReady ? `Signing in to ${info.name} isn’t set up here yet.` : info.ask.kind === 'urls' ? 'Not added yet.' : 'Not linked yet.';
+		const who = link?.account && info.ask.kind !== 'urls' ? link.account : info.ask.kind === 'urls' && link?.urls?.length ? `${link.urls.length} ${link.urls.length === 1 ? 'address' : 'addresses'}` : '';
+		const state = paused
+			? info.ask.kind === 'token' && !link?.hasToken ? 'no token saved, nothing new coming in' : 'nothing new coming in until you sign in again'
+			: status?.documents ? `${count(status.documents)} copied${status.syncing ? ', copying now' : status.synced ? `, checked ${when(status.synced)}` : ''}`
+			: chosen;
+		return [who, state].filter(Boolean).join(' · ');
+	});
 	const copied = $derived(status?.documents ? `${count(status.documents)} copied${paused ? ', nothing new until it’s set up again' : status.syncing ? ', copying now' : status.synced ? `, last checked ${when(status.synced)}` : ''}.` : '');
 </script>
 
@@ -145,12 +158,22 @@
 	</div>
 {/snippet}
 
-<article class="source" class:private={info.private}>
-	<header>
-		<h3><span aria-hidden="true">{info.icon}</span> {info.name}</h3>
-		{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private, only you see it</Chip>{/if}
-		{#if paused}<Chip variant="soft">Needs signing in</Chip>{:else if linked}<Chip variant="soft">Linked</Chip>{/if}
-	</header>
+<article class="source" class:private={info.private} class:open>
+	<!-- Closed, a card is one row: the source, where it stands, a line of what it holds. Pressed, it opens. -->
+	<h3 class="head">
+		<button type="button" aria-expanded={open} aria-controls="{info.id}-source" onclick={() => (open = !open)}>
+			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
+			<span class="chips">
+				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private, only you see it</Chip>{/if}
+				{#if paused}<Chip variant="soft">Needs signing in</Chip>{:else if linked}<Chip variant="soft">Linked</Chip>{/if}
+			</span>
+			<span class="brief">{brief}</span>
+			<span class="mark" aria-hidden="true"><Icon name="chevron" size={14} /></span>
+		</button>
+	</h3>
+
+	{#if open}
+	<div class="body" id="{info.id}-source">
 
 	<!-- What is read, kept and never touched: one line until opened. -->
 	<Disclosure>
@@ -203,7 +226,8 @@
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} hint="One per line, up to 20." multiline bind:value={urls} spellcheck="false" />
 		{:else}
 			{#if linked && !link?.hasToken}<p class="warn">No token is saved, so nothing is being copied from {info.name}. Paste one below and press Save.</p>{/if}
-			<TextField label={info.ask.label} placeholder={link?.hasToken ? 'Saved. Paste a new one to replace it.' : info.ask.placeholder} hint="Copy it from readwise.io/access_token. It is never shown again, and removing Readwise deletes it." type="password" mono bind:value={token} autocomplete="off" />
+			<p class="muted small">Get it from <a href="https://readwise.io/access_token" target="_blank" rel="noopener noreferrer">readwise.io/access_token</a>: sign in to Readwise there and press Get Access Token, then copy it here.</p>
+			<TextField label={info.ask.label} placeholder={link?.hasToken ? 'Saved. Paste a new one to replace it.' : info.ask.placeholder} hint="It is never shown again, and removing Readwise deletes it." type="password" mono bind:value={token} autocomplete="off" />
 		{/if}
 
 		{#if linked && survey}
@@ -258,13 +282,14 @@
 		</div>
 	</form>
 	{/if}
+	</div>
+	{/if}
 </article>
 
 <style>
 	.source {
 		display: grid;
-		gap: var(--space-3);
-		padding: var(--space-4);
+		overflow: hidden;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md, 10px);
 	}
@@ -273,16 +298,82 @@
 		border-style: dashed;
 	}
 
-	header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-	}
-
-	h3 {
+	.head {
 		margin: 0;
 		font-size: 1.05rem;
+	}
+
+	/* The row that opens the card: name and chips on one line, the brief under them, the mark at the end. */
+	.head button {
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		grid-template-areas: 'name chips mark' 'brief brief mark';
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+		width: 100%;
+		padding: var(--space-3) var(--space-4);
+		border: 0;
+		border-radius: inherit;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+
+	.head button:hover {
+		background: var(--surface-1);
+	}
+
+	.head button:focus-visible {
+		outline: 2px solid currentColor;
+		outline-offset: -2px;
+	}
+
+	.name {
+		grid-area: name;
+		font-weight: 600;
+	}
+
+	.chips {
+		grid-area: chips;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		min-width: 0;
+		font-weight: 400;
+	}
+
+	.brief {
+		grid-area: brief;
+		min-width: 0;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+		font-weight: 400;
+		overflow-wrap: anywhere;
+	}
+
+	.mark {
+		grid-area: mark;
+		display: inline-flex;
+		color: var(--text-muted);
+		transform: rotate(-90deg);
+		transition: transform 0.15s ease;
+	}
+
+	.open .mark {
+		transform: none;
+	}
+
+	.body {
+		display: grid;
+		gap: var(--space-3);
+		min-width: 0;
+		padding: var(--space-1) var(--space-4) var(--space-4);
+	}
+
+	.small a {
+		color: inherit;
 	}
 
 	.facts {

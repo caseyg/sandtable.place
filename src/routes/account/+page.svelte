@@ -248,6 +248,7 @@
 						status={statuses.get(info.id)}
 						busy={busy !== null}
 						connectReady={data.connect[info.id] ?? false}
+						open={data.connected === info.id}
 						onconnect={(input: string, scope: SourceScope) => connect(info.id, input, scope)}
 						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
 						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
