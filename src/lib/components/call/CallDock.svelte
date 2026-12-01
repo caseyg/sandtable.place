@@ -51,9 +51,15 @@
 		onremove?: (id: string) => void;
 		/** Someone's tile was pressed: follow their view of the table, or stop. */
 		onfollow?: (id: string) => void;
+		/**
+		 * The owner's: sound from their computer (a lecture or another call in a tab) brought onto the
+		 * call to be written down. `shareable`: this browser can share sound at all.
+		 */
+		sound?: { shareable: boolean; sharing: boolean; name: string; writing: boolean };
+		onsound?: (on: boolean) => void;
 	}
 
-	let { status, role, people, self, name = $bindable(''), full = false, listening = false, notice = '', onjoin, onleave, onaudio, onvideo, oninvite, onend, onremove, onfollow }: Props = $props();
+	let { status, role, people, self, name = $bindable(''), full = false, listening = false, notice = '', onjoin, onleave, onaudio, onvideo, oninvite, onend, onremove, onfollow, sound, onsound }: Props = $props();
 
 	let asking = $state(false);
 	let invited = $state<'' | 'copied' | 'failed'>('');
@@ -92,6 +98,9 @@
 		{#if joined}
 			<Button variant="icon" icon={self?.audio ? 'mic' : 'mic-off'} label={self?.audio ? 'Mute' : 'Unmute'} pressed={!!self?.audio} onclick={() => onaudio?.(!self?.audio)} />
 			<Button variant="icon" icon={self?.video ? 'video' : 'video-off'} label={self?.video ? 'Turn camera off' : 'Turn camera on'} pressed={!!self?.video} onclick={() => onvideo?.(!self?.video)} />
+			{#if sound && onsound}
+				<Button variant="icon" icon={sound.sharing ? 'volume' : 'volume-off'} label={sound.sharing ? `Stop writing down ${sound.name.toLowerCase()}` : 'Write down a tab’s or the computer’s sound'} pressed={sound.sharing} onclick={() => onsound(!sound.sharing)} />
+			{/if}
 		{:else if role === 'guest'}
 			<Popover label="Join call" hideTitle bind:open={asking} align="end" triggerClass="call-join" panelClass="call-name">
 				{#snippet trigger()}<Icon name="phone" size={16} />{joinLabel}{/snippet}
@@ -124,6 +133,12 @@
 		</div>
 	{/if}
 	{#if joined && listening}<p class="call-listening" role="status"><Icon name="mic" size={12} />Voice notes are on</p>{/if}
+	{#if joined && sound?.sharing}
+		<p class="call-listening call-sound" role="status">
+			<Icon name="volume" size={12} />{sound.name} · {sound.writing ? 'being written down' : 'turn on voice notes to write it down'}
+			<button type="button" class="call-sound-stop" aria-label="Stop sharing {sound.name.toLowerCase()}" onclick={() => onsound?.(false)}><Icon name="close" size={12} /></button>
+		</p>
+	{/if}
 </div>
 
 <style>
@@ -182,6 +197,20 @@
 		background: var(--bg-primary);
 		color: var(--text-secondary);
 		font-size: var(--fs-xs);
+	}
+
+	.call-sound {
+		border-color: #c4302b;
+	}
+
+	.call-sound-stop {
+		display: inline-flex;
+		margin-left: var(--space-1);
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		cursor: pointer;
 	}
 
 	@media (max-width: 600px) {
