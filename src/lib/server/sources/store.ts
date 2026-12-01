@@ -167,20 +167,22 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
 		links[given.source] = link;
 		this.index.setState(LINKS, links);
-		this.rescope(link);
+		this.rescope(link, had);
 		await this.survey(given.source).catch(() => null);
 		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
 		return this.overview();
 	}
 
 	/** Takes out of the copy what no longer fits a link's choice. */
-	private rescope(link: SourceLink): void {
+	private rescope(link: SourceLink, had?: SourceLink): void {
 		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
 		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
+		// Raindrop's private bookmarks are kept only while the person allows them.
+		if (link.source === 'raindrop' && !link.scope.private) out.push(...this.index.privateIds(link.source));
 		if (out.length) this.index.remove(link.source, out);
-		// Choosing fewer places: a whole pass is needed to know what is in the rest, so the next one lists everything.
+		// Choosing fewer places, or allowing private bookmarks: a whole pass is needed to know what is in the rest, so the next one lists everything.
 		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
-		if (kept && link.scope.places?.length) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+		if (kept && (link.scope.places?.length || (link.scope.private && !had?.scope.private))) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
 	}
 
 	/** Unlinks a source: its link, token and everything copied from it go now. */
