@@ -47,14 +47,24 @@
 		onsendopen?: () => void;
 		/** Something is being sent. */
 		sending?: boolean;
+		/**
+		 * With `onlinks`, the bar has Link: arrows from what is selected to every page on the table it
+		 * links to, or that links to it. `onlinkspreview` is told while Link is hovered or focused, to show
+		 * them first; `links` says how many it found (once looked) and whether it is still looking.
+		 */
+		onlinks?: () => void;
+		onlinkspreview?: (on: boolean) => void;
+		links?: { count?: number; busy?: boolean };
 		/** Icons alone, as on a phone, where the bar shares a row. */
 		compact?: boolean;
 	}
 
-	let { send, onsend, onsendopen, sending = false, onadd, adding = false, details, ondetails, clipping, onclipping, crop, oncrop, area, onarea, line, online, onscreenshot, pdf = false, shooting = false, onaction, arrange, compact = false }: Props = $props();
+	let { send, onsend, onsendopen, sending = false, onadd, adding = false, details, ondetails, clipping, onclipping, crop, oncrop, area, onarea, line, online, onscreenshot, pdf = false, shooting = false, onaction, arrange, onlinks, onlinkspreview, links, compact = false }: Props = $props();
 
 	const sends = $derived(!!onsend && !!send?.length);
-	const own = $derived(!!((details && ondetails) || (clipping && onclipping) || (crop && oncrop) || onscreenshot || sends));
+	const own = $derived(!!((details && ondetails) || (clipping && onclipping) || (crop && oncrop) || onscreenshot || sends || onlinks));
+	const linkLabel = $derived(links?.count === undefined ? 'Link' : links.count === 1 ? 'Link 1' : links.count ? `Link ${links.count}` : 'No links');
+	const linkTitle = $derived(links?.busy ? 'Looking for pages on the table that this links with…' : links?.count === 0 ? 'Nothing else on the table links with this, or it’s all joined already' : 'Draw arrows to the pages on the table this links to, or that link to it');
 	const adds = $derived(!!onadd && !line);
 </script>
 
@@ -101,6 +111,15 @@
 			<ActionMenu label="PDF pages" icon="camera" iconOnly={compact} items={PDF_PAGE_CHOICES} side="top" disabled={shooting} onaction={(value) => onscreenshot(value as PdfPages)} />
 		{:else if onscreenshot}
 			{@render act('camera', 'Screenshot', () => onscreenshot(), { disabled: shooting, busy: shooting })}
+		{/if}
+		{#if onlinks}
+			<Button
+				variant={compact ? 'icon' : 'quiet'} size={compact ? 'sm' : undefined} icon="link" label={compact ? linkLabel : undefined} title={linkTitle}
+				disabled={links?.count === 0} aria-busy={links?.busy}
+				onclick={onlinks}
+				onpointerenter={() => onlinkspreview?.(true)} onpointerleave={() => onlinkspreview?.(false)}
+				onfocus={() => onlinkspreview?.(true)} onblur={() => onlinkspreview?.(false)}
+			>{#if !compact}{linkLabel}{/if}</Button>
 		{/if}
 		{#if sends && send && onsend}
 			<ActionMenu label="Send to" icon="send" iconOnly={compact} items={send} side="top" disabled={sending} onaction={onsend} onopen={onsendopen} />

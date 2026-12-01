@@ -23,7 +23,7 @@
 	import { addressesToCheck, sendMenu, type SendDestination } from '$lib/table-send';
 	import { LiveFill } from '$lib/live-fill';
 	import type { LiveProgress, LiveStage } from '$lib/live-progress';
-	import { joinsFor, linkedWith } from '$lib/page-links';
+	import { joinsFor, linkedWith, linksForSelection, type LinkLine } from '$lib/page-links';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -304,6 +304,37 @@
 		const others = pages.filter((one) => one !== page);
 		const found = linkedWith({ url: page.url, links: pageLinks[page.url] }, others.map((other) => ({ url: other.url, links: pageLinks[other.url] })));
 		ready.joinLinked(page.id, joinsFor(found, others));
+		ready.zoomToFit();
+	}
+
+	// Link, above what is selected: Calm technology selected among four Wikipedia pages and a bookmark.
+	const ubicomp = wikiBlock('Ubiquitous_computing', 'Ubiquitous computing (or "ubicomp") is a concept in software engineering where computing is made to appear anytime and everywhere.');
+	const parc = wikiBlock('Xerox_PARC', 'PARC (Palo Alto Research Center) is a research and development company in Palo Alto, California.');
+	const tableLinks: Record<string, string[]> = { ...pageLinks, [ubicomp.url]: [`${WIKI}Mark_Weiser`, `${WIKI}Calm_technology`, `${WIKI}Xerox_PARC`] };
+	const storyAsk = async (url: string, others: string[]) => linkedWith({ url, links: tableLinks[url] }, others.map((other) => ({ url: other, links: tableLinks[other] })));
+	let linkFound = $state<{ key: string; lines?: LinkLine[] }>();
+	let linkHovering = false;
+	function storyLines(): Promise<LinkLine[]> {
+		const key = api?.selectedIds().join(' ') ?? '';
+		if (linkFound?.key === key && linkFound.lines) return Promise.resolve(linkFound.lines);
+		linkFound = { key };
+		return linksForSelection(api?.selectedIds() ?? [], api?.pagesOnTable() ?? [], storyAsk).then((found) => {
+			const lines = api?.newLines(found) ?? [];
+			linkFound = { key, lines };
+			return lines;
+		});
+	}
+	function onlinkbarready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => {
+			view = state;
+			if (linkFound && linkFound.key !== ready.selectedIds().join(' ')) { linkFound = undefined; ready.previewLines([]); }
+		});
+		ready.addBlocks([livePages.weiser], { x: 0, y: 0 }, { page: true, select: false });
+		ready.addBlocks([ubicomp], { x: 0, y: 420 }, { page: true, select: false });
+		ready.addBlocks([parc], { x: 720, y: 420 }, { page: true, select: false });
+		ready.addBlocks([livePages.kettle], { x: 360, y: 840 }, { page: true, select: false });
+		ready.addBlocks([livePages.calm], { x: 720, y: 0 }, { page: true });
 		ready.zoomToFit();
 	}
 
@@ -881,6 +912,25 @@ Each morning starts with a short demo, then people work on their own sites.
 <Story asChild name="Live mode joins linked pages">
 	<div class="frame tall">
 		<TableCanvas document={null} editable onready={onlivelinksready} />
+	</div>
+</Story>
+
+<!--
+	Link, above what is selected: hovering it shows faintly the arrows it would draw, from what is
+	selected to every page on the table its text links to, or whose text links to it (a head at both
+	ends when each links to the other); pressing it draws them. With several selected, each pair once.
+-->
+<Story asChild name="Link from what is selected">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onlinkbarready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)}
+			selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange}
+			onlinks={() => void storyLines().then((lines) => { api?.joinLines(lines); linkFound = undefined; })}
+			onlinkspreview={(on) => { linkHovering = on; if (!on) api?.previewLines([]); else void storyLines().then((lines) => linkHovering && api?.previewLines(lines)); }}
+			links={{ count: linkFound?.lines?.length, busy: !!linkFound && !linkFound.lines }}
+			onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+		/>
 	</div>
 </Story>
 

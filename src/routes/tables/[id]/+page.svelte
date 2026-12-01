@@ -17,7 +17,8 @@
 	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
 	import { LiveSaves } from '$lib/live-saves.svelte';
 	import { LiveFill } from '$lib/live-fill';
-	import { askLinked, joinsFor } from '$lib/page-links';
+	import { BLOCK_SHAPE } from '$lib/tables';
+	import { askLinked, joinsFor, linksForSelection, type LinkLine } from '$lib/page-links';
 	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
@@ -117,6 +118,42 @@
 			if (working) api?.joinLinked(page.id, joinsFor(found, others));
 		}
 	}
+	/**
+	 * Link, above what is selected: arrows from the selected pages to every page on the table they link
+	 * to, or that link to them. Hovering it looks them up (once for a selection) and shows them faintly first.
+	 */
+	let linkLook = $state<{ key: string; lines?: LinkLine[] }>();
+	let linkHover = false;
+	const linkKeyNow = () => `${selectedKey()} | ${(api?.pagesOnTable() ?? []).length}`;
+	const linkCount = $derived(linkLook?.lines ? linkLook.lines.length : undefined);
+	function lookLinks(): Promise<LinkLine[]> {
+		const key = linkKeyNow();
+		if (linkLook?.key === key && linkLook.lines) return Promise.resolve(linkLook.lines);
+		linkLook = { key };
+		const pages = api?.pagesOnTable() ?? [];
+		return linksForSelection(api?.selectedIds() ?? [], pages).then((found) => {
+			const lines = api?.newLines(found) ?? [];
+			if (linkLook?.key === key) linkLook = { key, lines };
+			return lines;
+		});
+	}
+	function previewLinks(on: boolean) {
+		linkHover = on;
+		if (!on) return api?.previewLines([]);
+		void lookLinks().then((lines) => linkHover && api?.previewLines(lines));
+	}
+	async function joinLinks() {
+		const lines = await lookLinks();
+		if (!working) return;
+		api?.joinLines(lines);
+		linkLook = undefined;
+		linkHover = false;
+	}
+	// Another selection is another set of links: the last one's are forgotten.
+	$effect(() => {
+		void view.selection;
+		if (linkLook && untrack(() => linkLook!.key) !== linkKeyNow()) { linkLook = undefined; api?.previewLines([]); }
+	});
 	/** Follows what live mode set down until it is filled in (`$lib/live-fill`), showing how far each has got. */
 	const liveFill = new LiveFill({ canvas: () => api });
 	// Only someone signed in has saves to watch; leaving the table stops it.
@@ -888,6 +925,7 @@
 	/** A whole-page screenshot can be taken of the block selected on its own, by someone signed in: it runs a browser and keeps a file. */
 	// Where the one selected block came from, for Open on Are.na and the like.
 	const origin = $derived(view.selection.length === 1 ? blockOrigin(view.selected) : null);
+	const canLink = $derived(editable && !!session?.user && view.selection.some((item) => item.type === BLOCK_SHAPE));
 	const canShoot = $derived(editable && !!session?.user && canRender(view.selected));
 	let shooting = $state(false);
 	// Which addresses are PDFs: one named `.pdf` is known at once, the rest are asked of the site once each.
@@ -1261,6 +1299,9 @@
 			send={limited ? undefined : sendable}
 			onsend={(value) => void send(value)}
 			onsendopen={lookAgain}
+			onlinks={canLink ? () => void joinLinks() : undefined}
+			onlinkspreview={previewLinks}
+			links={canLink ? { count: linkCount, busy: !!linkLook && !linkLook.lines } : undefined}
 			{sending}
 			unplaced={signedIn ? { on: marking, count: unplaced?.size, busy: asking } : undefined}
 			onunplaced={setMarking}
