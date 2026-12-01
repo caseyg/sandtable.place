@@ -26,7 +26,7 @@ const PRIVATE = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex
  * `POST` starts a sync; with a JSON body `{ read: <count> }` it instead has the words read in that
  * many more stored pictures (0 stops), which is never done in bulk unasked. With `{ live: true }`
  * (a table watching for new saves) it asks for a round soon that syncs each source not synced in the
- * last minute, and answers at once; what came in is then listed with `?since=`.
+ * last few seconds, and answers at once; what came in is then listed with `?since=`.
  */
 const feedItem = (hit: SourceHit): FeedItem | null => (isFeedSource(hit.source) && hit.saved ? { block: sourceBlock(hit), at: hit.saved, source: hit.source } : null);
 const isoTime = (value: string | null) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined);

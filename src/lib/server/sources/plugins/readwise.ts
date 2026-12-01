@@ -29,6 +29,10 @@ const CAUTIOUS_PAGE = 5;
 const PARSE_LIMIT = 150_000;
 
 interface Cursor { pass: number; page?: string; seen?: number }
+/** The pass of everything changed since the last one, on every shelf at once (see `sync`). */
+const CHANGES = -1;
+const HIGHLIGHTS = PASSES.indexOf('highlights');
+const EXPORT = PASSES.indexOf('export');
 const LABELS = [...SHELVES.map(([, name]) => name), 'Highlights', 'Highlights from elsewhere'];
 /** What each pass is called in a person's choice of places: a Reader location, or `highlights` for both highlight passes. */
 const PASS_PLACE = [...SHELVES.map(([location]) => location), 'highlights', 'highlights'];
@@ -113,7 +117,30 @@ export const readwise: SourcePlugin = {
 		const wanted = (pass: number) => !scope.places?.length || scope.places.includes(PASS_PLACE[pass]);
 		const first = PASSES.findIndex((_, pass) => wanted(pass));
 		if (first < 0) return { documents: [], done: true };
-		const cursor = (state.cursor as Cursor | undefined) ?? { pass: first };
+		const fits = (document: SourceDocument) => inScope({ ...scope, places: undefined }, document);
+		// After the first pass, what changed in Reader comes in one list across every shelf (with its highlights), then
+		// the export: two requests when nothing is new, where the shelves one by one take six. Reader allows 20 lists a
+		// minute, so this is what lets live mode ask every few seconds.
+		const cursor = (state.cursor as Cursor | undefined) ?? (state.since ? { pass: CHANGES } : { pass: first });
+		if (cursor.pass === CHANGES) {
+			const params = new URLSearchParams({ limit: String(!state.cautious ? PAGE : (state.tries ?? 1) > 1 ? 1 : CAUTIOUS_PAGE), withHtmlContent: 'true', updatedAfter: state.since ?? '' });
+			if (cursor.page) params.set('pageCursor', cursor.page);
+			const data = await getJson<{ results?: ReaderRecord[]; nextPageCursor?: string | null }>(context, 'Readwise', `${API}/v3/list/?${params}`, headers);
+			const records = data.results ?? [];
+			const shelf = (record: ReaderRecord) => SHELVES.findIndex(([location]) => location === record.location);
+			const documents = records
+				.filter((record) => !record.parent_id && shelf(record) >= 0 && wanted(shelf(record)))
+				.map((record) => ({ document: readerDocument(record, (html, base) => (state.cautious || html.length > PARSE_LIMIT ? plainText(html) : context.markdown(html, base))), raw: record }))
+				.filter(({ document }) => fits(document));
+			const highlights = !wanted(HIGHLIGHTS) ? [] : records.filter((record) => record.parent_id && record.category === 'highlight' && flat(record.content)).map((record): LooseHighlight => ({
+				id: record.id, parent: record.parent_id!, text: String(record.content).trim(), ...(flat(record.notes) ? { note: flat(record.notes) } : {}),
+				created: iso(record.created_at), tags: tagNames(record.tags), raw: record
+			}));
+			const seen = (cursor.seen ?? 0) + records.length;
+			const progress = { label: 'Changes', part: 0, parts: 2, done: seen };
+			if (data.nextPageCursor) return { documents, highlights, cursor: { pass: CHANGES, page: data.nextPageCursor, seen }, done: false, progress };
+			return wanted(EXPORT) ? { documents, highlights, cursor: { pass: EXPORT }, done: false, progress } : { documents, highlights, done: true };
+		}
 		const pass = PASSES[cursor.pass];
 		const following = PASSES.findIndex((_, i) => i > cursor.pass && wanted(i));
 		const next = (page: string | null | undefined, got = 0, total?: number | null): Pick<SyncStep, 'cursor' | 'done' | 'progress'> => {
@@ -121,7 +148,6 @@ export const readwise: SourcePlugin = {
 			const progress = { label: LABELS[cursor.pass], part: cursor.pass, parts: PASSES.length, done: seen, ...(typeof total === 'number' ? { total: Math.max(total, seen) } : {}) };
 			return page ? { cursor: { pass: cursor.pass, page, seen }, done: false, progress } : following >= 0 ? { cursor: { pass: following }, done: false, progress: { ...progress, total: seen } } : { done: true };
 		};
-		const fits = (document: SourceDocument) => inScope({ ...scope, places: undefined }, document);
 
 		if (pass === 'export') {
 			const params = new URLSearchParams();
