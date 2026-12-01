@@ -56,6 +56,8 @@ export class CallVoices {
 	#options: CallVoicesOptions;
 	#sessions = new Map<string, { name: string; notes: VoiceNotes; tried: number }>();
 	#again: ReturnType<typeof setTimeout> | undefined;
+	/** Who was on the call as last logged. */
+	#seen = '';
 
 	constructor(options: CallVoicesOptions) {
 		this.#options = options;
@@ -77,6 +79,12 @@ export class CallVoices {
 		const { call, voice } = this.#options;
 		const on = voice.listening && voice.via !== 'browser' && call.joined && call.role === 'owner';
 		const people = on ? [...call.people, ...(this.#options.extra?.() ?? [])].filter((person) => person.audio && person.stream) : [];
+		// Who is on the call and whether their sound has arrived, logged when it changes: why someone isn't written down.
+		if (on) {
+			const seen = call.people.map((person) => `${person.role}:${person.state}:${person.audio ? 'mic' : 'muted'}:${person.stream ? (person.stream.getAudioTracks?.().some((track) => track.readyState === 'live') ? 'sound' : 'no sound') : 'no stream'}`).join(',');
+			if (seen !== this.#seen) untrack(() => this.#options.log?.({ kind: 'call', people: seen || 'nobody else' }));
+			this.#seen = seen;
+		}
 		const how = { correct: voice.correct, arrange: voice.arrange, commands: voice.commands && this.#guestCommands, words: voice.words, shape: voice.shape };
 		// Only the call and the owner's voice note are watched: what the guests' own voice notes do meanwhile is theirs.
 		untrack(() => this.#match(people, how));

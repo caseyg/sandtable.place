@@ -446,6 +446,9 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	/** A line for the log, named for this voice note and timed from its start. */
+	/** The last reason starting failed, so it is logged once. */
+	#failed = '';
+
 	#log(kind: string, entry: VoiceLogEntry = {}) {
 		try { this.#options.log?.({ kind, note: this.#trace, at_ms: Date.now() - this.#began, ...(this.#options.speaker ? { speaker: this.#options.speaker.name } : {}), ...entry }); } catch { /* the log is never worth an error */ }
 	}
@@ -455,10 +458,16 @@ export class VoiceNotes extends VoiceListening {
 	async start() {
 		void this.syncWords();
 		await super.start();
-		if (this.status !== 'listening') return;
+		if (this.status !== 'listening') {
+			// Why it couldn't start goes in the log once (a guest on a call is tried again every few seconds).
+			if (this.notice && this.notice !== this.#failed) this.#log('start_failed', { notice: this.notice });
+			this.#failed = this.notice;
+			return;
+		}
+		this.#failed = '';
 		// Time listened is counted every few seconds, to whichever source is listening.
 		clearInterval(this.#clock);
-		this.#log('start', { via: this.via, correct: this.#correct, arrange: this.#arrange, commands: this.#commands, page: typeof location === 'undefined' ? '' : location.pathname });
+		this.#log('start', { via: this.via, correct: this.#correct, arrange: this.#arrange, commands: this.#commands, shape: this.#shape, call_block: !!this.#options.record?.(), page: typeof location === 'undefined' ? '' : location.pathname });
 		this.#counted = Date.now();
 		this.#clock = setInterval(() => this.#tick(), 5000);
 		this.#steer();
