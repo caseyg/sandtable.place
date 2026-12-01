@@ -114,6 +114,29 @@ export interface StoredDocument extends SourceHit {
 	allHighlights: SourceHighlight[];
 }
 
+/** A likeness vector as kept: when it was made, how many numbers it has, and the first few (or all of them, for a download). */
+export interface StoredLikeness { made: boolean; model?: string; failed?: boolean; at?: string; dimensions: number; first?: number[]; numbers?: number[] }
+
+/** Everything kept for one document (`SourceIndex.record`). */
+export interface StoredRecord {
+	key: string; source: string; id: string; kind: string; title: string; url: string; openUrl?: string; summary?: string; author?: string; site?: string; image?: string;
+	tags: string[]; places: string[]; created?: string; updated?: string; published?: string; private: boolean; ref?: string; extra: Record<string, unknown>; links: string[];
+	/** The whole text kept, and where it came from: the service itself, or the page it links to. */
+	text: string; textFrom?: 'source' | 'page'; characters: number; words: number;
+	highlights: SourceHighlight[];
+	/** What was read in its picture. */
+	picture?: { words: string; about: string; model: string | null; at: string };
+	/** The site's own copy of its picture, or why there is none. */
+	pictureFile?: { kept: true; hash: string; type: string; bytes: number; at: string } | { kept: false; why?: string; at: string };
+	likeness: { words?: StoredLikeness; picture?: StoredLikeness };
+	indexed: { words: boolean; picture: boolean };
+	/** When the sync last saw it, and when the page it links to was read. */
+	copied: string; pageRead?: string;
+}
+
+/** What is kept for a document, in brief, for a list of them. */
+export interface StoredBrief { textFrom?: 'source' | 'page'; likeness: boolean; pictureLikeness: boolean; pictureKept: boolean; pictureRead: boolean }
+
 export interface SourceStats { source: string; documents: number; private: number; highlights: number; withText: number; embedded: number; newest?: string; synced?: string }
 
 interface Row {
@@ -318,25 +341,79 @@ export class SourceIndex {
 	}
 
 	/**
-	 * Everything kept, a page at a time in the order it was first stored, for the person's own
-	 * download: each document whole, with its text, highlights, and the words read in its picture.
+	 * One document whole, as it is kept: every field, its whole text, its highlights, the picture's
+	 * words and description, whether the picture has a file kept here, and its likeness vectors
+	 * (described, or with `numbers` the numbers themselves). For the person's own download and the
+	 * page where they look through what is kept.
 	 */
-	exportPage(after: number, limit = 50): { next: number | null; documents: Record<string, unknown>[] } {
-		const rows = this.sql.all<Row & { embedded: string | null; image_embedded: string | null; synced_at: string }>('SELECT rowid, * FROM docs WHERE rowid > ? ORDER BY rowid LIMIT ?', after, limit);
-		const documents = rows.map((row) => {
-			const [{ body }] = this.sql.all<{ body: string }>('SELECT body FROM docs_fts WHERE rowid = ?', row.rowid);
-			const picture = row.image ? this.sql.all<{ text: string; about: string | null; model: string | null }>('SELECT text, about, model FROM image_text WHERE url = ?', row.image)[0] : undefined;
-			return {
-				source: row.source, id: row.id, kind: row.kind, title: row.title, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}), ...(row.summary ? { summary: row.summary } : {}),
-				...(row.author ? { author: row.author } : {}), ...(row.site ? { site: row.site } : {}), ...(row.image ? { image: row.image } : {}),
-				tags: json<string[]>(row.tags, []), places: json<string[]>(row.places, []), ...(row.created ? { created: row.created } : {}), ...(row.updated ? { updated: row.updated } : {}),
-				...(row.published ? { published: row.published } : {}), private: !!row.private, extra: json(row.extra, {}), links: json<string[]>(row.links, []), text: body,
-				highlights: this.highlightsOf(row.source, row.id, json<SourceHighlight[]>(row.own_highlights, [])),
-				...(picture ? { picture: { words: picture.text, about: picture.about ?? '', model: picture.model } } : {}),
-				indexed: { words: !!row.embedded, picture: !!row.image_embedded }, copied: row.synced_at
-			};
-		});
-		return { next: rows.length === limit ? rows[rows.length - 1].rowid : null, documents };
+	private record(row: Row & { embedded: string | null; image_embedded: string | null; synced_at: string; filled_at: string | null; words: number }, numbers: boolean): StoredRecord {
+		const [{ body }] = this.sql.all<{ body: string }>('SELECT body FROM docs_fts WHERE rowid = ?', row.rowid);
+		const read = row.image ? this.sql.all<{ text: string; about: string | null; model: string | null; at: string }>('SELECT text, about, model, at FROM image_text WHERE url = ?', row.image)[0] : undefined;
+		const file = row.image ? this.sql.all<{ hash: string | null; type: string | null; bytes: number | null; at: string; why: string | null }>('SELECT hash, type, bytes, at, why FROM pictures WHERE url = ?', row.image)[0] : undefined;
+		const vector = (what: 'text' | 'image', made: string | null): StoredLikeness | undefined => {
+			if (!made) return undefined;
+			if (made === 'failed') return { made: false, failed: true, dimensions: 0 };
+			const values = this.vectorOf(row.key, what);
+			if (!values) return { made: false, dimensions: 0 };
+			return { made: true, at: made, dimensions: values.length, ...(numbers ? { numbers: Array.from(values, (value) => Math.round(value * 1e6) / 1e6) } : { first: Array.from(values.slice(0, 6), (value) => Math.round(value * 1e4) / 1e4) }) };
+		};
+		const words = vector('text', row.embedded), look = vector('image', row.image_embedded);
+		return {
+			key: row.key, source: row.source, id: row.id, kind: row.kind, title: row.title, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}), ...(row.summary ? { summary: row.summary } : {}),
+			...(row.author ? { author: row.author } : {}), ...(row.site ? { site: row.site } : {}), ...(row.image ? { image: row.image } : {}),
+			tags: json<string[]>(row.tags, []), places: json<string[]>(row.places, []), ...(row.created ? { created: row.created } : {}), ...(row.updated ? { updated: row.updated } : {}),
+			...(row.published ? { published: row.published } : {}), private: !!row.private, ...(row.ref ? { ref: row.ref } : {}), extra: json(row.extra, {}), links: json<string[]>(row.links, []), text: body,
+			...(row.text_from ? { textFrom: row.text_from as 'source' | 'page' } : {}), characters: row.length, words: row.words,
+			highlights: this.highlightsOf(row.source, row.id, json<SourceHighlight[]>(row.own_highlights, [])),
+			...(read && read.model !== 'failed' ? { picture: { words: read.text, about: read.about ?? '', model: read.model, at: read.at } } : {}),
+			...(file ? { pictureFile: file.hash ? { kept: true, hash: file.hash, type: file.type ?? '', bytes: file.bytes ?? 0, at: file.at } : { kept: false, ...(file.why ? { why: file.why } : {}), at: file.at } } : {}),
+			likeness: { ...(words ? { words } : {}), ...(look ? { picture: look } : {}) },
+			indexed: { words: !!row.embedded && row.embedded !== 'failed', picture: !!row.image_embedded && row.image_embedded !== 'failed' },
+			copied: row.synced_at, ...(row.filled_at ? { pageRead: row.filled_at } : {})
+		};
+	}
+
+	/**
+	 * Everything kept, a page at a time in the order it was first stored, for the person's own
+	 * download: each document whole (`record`). `source` keeps to one source; `numbers` includes
+	 * each likeness vector's numbers.
+	 */
+	exportPage(after: number, limit = 50, options: { source?: string; numbers?: boolean } = {}): { next: number | null; documents: StoredRecord[] } {
+		const rows = this.sql.all<Row & { embedded: string | null; image_embedded: string | null; synced_at: string; filled_at: string | null; words: number }>(
+			'SELECT rowid, * FROM docs WHERE rowid > ? AND (? IS NULL OR source = ?) ORDER BY rowid LIMIT ?', after, options.source ?? null, options.source ?? null, limit
+		);
+		return { next: rows.length === limit ? rows[rows.length - 1].rowid : null, documents: rows.map((row) => this.record(row, options.numbers === true)) };
+	}
+
+	/** One document whole by its key, for its owner's page about it (`record`). */
+	stored(key: string): StoredRecord | null {
+		const row = this.sql.all<Row & { embedded: string | null; image_embedded: string | null; synced_at: string; filled_at: string | null; words: number }>('SELECT rowid, * FROM docs WHERE key = ?', key)[0];
+		return row ? this.record(row, false) : null;
+	}
+
+	/**
+	 * A page of documents to look through, newest first (or best matches, with words), each with
+	 * what is kept for it in brief: where its text came from, whether its picture has a file here
+	 * and has been read, and whether it has likeness.
+	 */
+	browse(options: { source?: string; query?: string; limit?: number; offset?: number }): { total: number; items: (SourceHit & StoredBrief)[] } {
+		const result = this.search({ owner: true, source: options.source, query: options.query, limit: options.limit ?? 40, offset: options.offset });
+		const keys = result.hits.map((hit) => hit.key);
+		if (!keys.length) return { total: result.total, items: [] };
+		const facts = new Map(this.sql.all<{ key: string; text_from: string | null; embedded: string | null; image_embedded: string | null; kept: string | null; read: number }>(
+			`SELECT d.key, d.text_from, d.embedded, d.image_embedded, p.hash AS kept, (t.url IS NOT NULL AND t.model IS NOT 'failed') AS read
+			 FROM docs d LEFT JOIN pictures p ON p.url = d.image LEFT JOIN image_text t ON t.url = d.image WHERE d.key IN (SELECT value FROM json_each(?))`, JSON.stringify(keys)
+		).map((row) => [row.key, row]));
+		return {
+			total: result.total,
+			items: result.hits.map((hit) => {
+				const row = facts.get(hit.key);
+				return {
+					...hit, ...(row?.text_from ? { textFrom: row.text_from as 'source' | 'page' } : {}), likeness: !!row?.embedded && row.embedded !== 'failed',
+					pictureLikeness: !!row?.image_embedded && row.image_embedded !== 'failed', pictureKept: !!row?.kept, pictureRead: !!row?.read
+				};
+			})
+		};
 	}
 
 	/** Every picture file kept, by its hash: for the download and for deleting it all. */

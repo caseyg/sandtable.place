@@ -11,9 +11,9 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { readableMarkdown } from '../net/fetch-page';
-import { alike, embedPending, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
+import { alike, embedPending, EMBED_MODEL, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
 import { keepPending, type KeptPicture } from './pictures';
-import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument } from './index';
+import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument, type StoredRecord } from './index';
 import { readPageText } from './page';
 import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
@@ -85,6 +85,15 @@ const SENT = 'sent';
 const SENT_MAX = 2000;
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
+
+/** Names the model beside each likeness vector a document has. */
+const withModels = (document: StoredRecord, models: { words: string; picture: string }): StoredRecord => ({
+	...document,
+	likeness: {
+		...(document.likeness.words ? { words: { ...document.likeness.words, model: models.words } } : {}),
+		...(document.likeness.picture ? { picture: { ...document.likeness.picture, model: models.picture } } : {})
+	}
+});
 
 export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private readonly index: SourceIndex;
@@ -277,8 +286,21 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return out;
 	}
 
-	/** A page of everything kept, for the person's download. */
-	exportPage(after: number) { return this.index.exportPage(after); }
+	/** A page of everything kept, for the person's download: one source's, or all; with each likeness vector's numbers, or not. */
+	exportPage(after: number, options: { source?: string; numbers?: boolean } = {}) {
+		const page = this.index.exportPage(after, 50, options);
+		const models = this.likenessModels();
+		return { ...page, documents: page.documents.map((document) => withModels(document, models)) };
+	}
+	/** A page of what is kept, to look through, with what is kept for each in brief. */
+	browse(options: { source?: string; query?: string; limit?: number; offset?: number }) { return this.index.browse(options); }
+	/** One document whole, as kept, with the models its likeness was worked out with. */
+	stored(key: string) {
+		const document = this.index.stored(key);
+		return document ? withModels(document, this.likenessModels()) : null;
+	}
+	/** The models likeness is worked out with here: words with the cooperative's model when it is chosen; pictures always on Workers AI. */
+	private likenessModels() { return { words: this.ai().cooperative ? COOP_EMBED_MODEL : EMBED_MODEL, picture: EMBED_MODEL }; }
 	/** The kept picture files, by hash, for the download. */
 	keptHashes(): string[] { return this.index.keptHashes(); }
 
