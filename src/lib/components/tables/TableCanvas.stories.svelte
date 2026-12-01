@@ -13,7 +13,7 @@
 	import type { TranscriptView } from './canvas/transcriptBlocks';
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, MINDMAP, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource } from '$lib/storybook/voice';
+	import { COMMANDS, CONVERT, DRAWER, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -56,6 +56,10 @@
 	const rambling = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(RAMBLE)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	const mapping = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(MINDMAP)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	mapping.arrange = true;
+	// Steering the map aloud: "right", "go deeper", "left", "new topic", with the ring and the place for the next note showing.
+	const steering = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(STEER, 160)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	steering.arrange = true;
+	steering.grow = 'branch';
 	// A ramble with the layout on: short branches under their topics.
 	const rambleMap = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(RAMBLE_MAP)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	rambleMap.arrange = true;
@@ -597,6 +601,25 @@ Each morning starts with a short demo, then people work on their own sites.
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
 			voice={{ status: mapping.status, level: mapping.level, notice: mapping.notice, correct: mapping.correct, arrange: mapping.arrange, commands: mapping.commands, did: mapping.did, thinking: mapping.thinking > 0, usage: mapping.usageView, words: mapping.words }}
 			onvoice={mapping.toggle} onvoicecorrect={(on) => (mapping.correct = on)} onvoicearrange={(on) => (mapping.arrange = on)} onvoicecommands={(on) => (mapping.commands = on)} onvoicemeter={(on) => (mapping.meter = on)} onvoicewords={(words) => (mapping.words = words)}
+		/>
+	</div>
+</Story>
+
+<!--
+	Steering a voice mind map: the ringed note is what the next note hangs from, and the dashed place
+	beside it is where that note will stand. "Right" moves onto what hangs from it, "left" back to
+	what it hangs from, "up" and "down" along the notes beside it; "go deeper" makes each note hang
+	from the one before, "stay here" a list under one note, and "new topic" starts another tree.
+	Clicking a note moves the ring too.
+-->
+<Story asChild name="Voice steering">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: steering.status, level: steering.level, notice: steering.notice, correct: steering.correct, arrange: steering.arrange, commands: steering.commands, did: steering.did, thinking: steering.thinking > 0, usage: steering.usageView, words: steering.words, shape: steering.shape, grow: steering.grow }}
+			onvoice={steering.toggle} onvoicecorrect={(on) => (steering.correct = on)} onvoicearrange={(on) => (steering.arrange = on)} onvoicecommands={(on) => (steering.commands = on)} onvoicemeter={(on) => (steering.meter = on)} onvoicewords={(words) => (steering.words = words)} onvoiceshape={(shape) => (steering.shape = shape)} onvoicegrow={(grow) => (steering.grow = grow)}
 		/>
 	</div>
 </Story>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -649,5 +649,28 @@ describe('a ramble as a mind map', () => {
 		const plain = cleanRefine({ text: 'book the room and email the speakers', correct: true, split: true, connect: false })!;
 		expect(plain.map).toBeUndefined();
 		expect(refinePrompt(plain).system).toContain('"notes"');
+	});
+});
+
+describe('steering a mind map aloud', () => {
+	test('hears up, down, left and right, and how many times', () => {
+		for (const said of ['up', 'Up.', 'go up', 'move up', 'okay go up one']) expect(steerCommand(said)).toEqual({ kind: 'move', direction: 'up', times: 1 });
+		for (const said of ['left', 'go left', 'go back', 'move left a level']) expect(steerCommand(said)).toEqual({ kind: 'move', direction: 'left', times: 1 });
+		expect(steerCommand('next')).toEqual({ kind: 'move', direction: 'down', times: 1 });
+		expect(steerCommand('right')).toEqual({ kind: 'move', direction: 'right', times: 1 });
+		expect(steerCommand('down, down')).toEqual({ kind: 'move', direction: 'down', times: 2 });
+		expect(steerCommand('down twice')).toEqual({ kind: 'move', direction: 'down', times: 2 });
+		expect(steerCommand('up three times')).toEqual({ kind: 'move', direction: 'up', times: 3 });
+		expect(steerCommand('up 40 times')).toEqual({ kind: 'move', direction: 'up', times: 10 });
+	});
+
+	test('hears which way to keep growing, and a new topic', () => {
+		for (const said of ['go deeper', 'Deeper.', 'keep going deeper', 'drill down deeper']) expect(steerCommand(said)).toEqual({ kind: 'grow', grow: 'deeper' });
+		for (const said of ['stay here', 'stay on this one', 'build from here', 'add here', 'branch out']) expect(steerCommand(said)).toEqual({ kind: 'grow', grow: 'branch' });
+		for (const said of ['new topic', 'start a new topic', 'okay new subject']) expect(steerCommand(said)).toEqual({ kind: 'new' });
+	});
+
+	test('leaves notes that only begin with a direction alone', () => {
+		for (const said of ['left the house early', 'up next is the budget', 'the right answer', 'down to the wire', 'next week we ship', 'deeper questions about pricing', 'a new topic for the newsletter']) expect(steerCommand(said)).toBeNull();
 	});
 });

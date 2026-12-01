@@ -502,6 +502,48 @@ export function historyCommand(text: string): HistoryCommand | null {
 	return { kind: /^un/i.test(match[1]) ? 'undo' : 'redo', times: Math.min(Math.max(times, 1), 10) };
 }
 
+/**
+ * Which way a voice note's mind map keeps growing. `branch`: each new note hangs from the node the
+ * voice note is on, which stays put, so the notes fan out under it as a list. `deeper`: each new
+ * note hangs from the one before, and the voice note moves onto it, so they run on as a chain.
+ */
+export type VoiceGrow = 'branch' | 'deeper';
+export const VOICE_GROWS: readonly VoiceGrow[] = ['branch', 'deeper'];
+
+/** A spoken steer of where the next note goes: moving onto another node, which way to keep growing, or a new topic. */
+export type SteerCommand =
+	| { kind: 'move'; direction: 'up' | 'down' | 'left' | 'right'; times: number }
+	| { kind: 'grow'; grow: VoiceGrow }
+	| { kind: 'new' };
+
+const WAY = '(up|down|left|right|back|previous|next)';
+const MOVING = new RegExp(`^${LEAD}(?:(?:go|move|step|jump|head)(?: (?:the )?focus)?(?: one)?\\s+)?${WAY}(?:(?:[,.]? +(?:and )?)\\1)*(?: (?:one|a level|one level|a step|one step|a bit))?(?: (${TIMES}))?(?: please)?[.!]*$`, 'i');
+const DEEPER = new RegExp(`^${LEAD}(?:(?:go|keep going|build|keep building|grow|keep growing|branch|dig|drill(?: down)?)\\s+)?deeper(?: (?:from here|from now on|now|each time|and deeper))?(?: please)?[.!]*$`, 'i');
+const STAYING = new RegExp(`^${LEAD}(?:stay (?:here|on (?:this|that|it|this one|that one))|(?:build|add|branch|keep adding|keep building)(?: everything)? (?:from |off |under )?(?:here|this one|this|that one|that)|branch out(?: here| from here)?|list (?:them )?here)(?: please)?[.!]*$`, 'i');
+const NEW_TOPIC = new RegExp(`^${LEAD}(?:(?:start|begin|make)(?: a)? )?new (?:topic|subject|map|tree|thought)(?: please)?[.!]*$`, 'i');
+
+/**
+ * A passage that only steers the voice note's mind map: "up", "go left", "down twice" move where the
+ * next note goes (left to what the node hangs from, right to what hangs from it, up and down to the
+ * nodes beside it); "go deeper" and "stay here" say which way it keeps growing; "new topic" starts
+ * another tree. Words said as a note ("left the house early") are not one.
+ */
+export function steerCommand(text: string): SteerCommand | null {
+	const said = spoken_(text).replace(/[‘’]/g, "'");
+	if (NEW_TOPIC.test(said)) return { kind: 'new' };
+	if (DEEPER.test(said)) return { kind: 'grow', grow: 'deeper' };
+	if (STAYING.test(said)) return { kind: 'grow', grow: 'branch' };
+	const match = MOVING.exec(said);
+	if (!match) return null;
+	const word = match[1].toLowerCase();
+	const direction = word === 'back' ? 'left' : word === 'previous' ? 'up' : word === 'next' ? 'down' : (word as 'up' | 'down' | 'left' | 'right');
+	// "Down, down" is twice; "down three times" three.
+	const repeated = said.toLowerCase().split(/[^a-z]+/).filter((one) => one === word).length;
+	const timesSaid = match[2]?.toLowerCase();
+	const counted = timesSaid ? (timesSaid === 'twice' ? 2 : timesSaid === 'once' || timesSaid === 'again' ? 1 : COUNTS[timesSaid.split(' ')[0]] ?? (Number(timesSaid.split(' ')[0]) || 1)) : 1;
+	return { kind: 'move', direction, times: Math.min(Math.max(repeated, counted, 1), 10) };
+}
+
 /** Which of a list's lines a spoken "add …" names: by place (counted from 0; from the end when negative), all of them, or by words of a title. */
 export type ListPick = { places: number[] } | { first: number } | { last: number } | { all: true } | { name: string[]; whole?: boolean };
 

@@ -344,7 +344,7 @@ export function documentTable(source: unknown, options: DocumentTableOptions = {
 		const edges: Edge[] = links.map(({ from, to }) => ({ from, to }));
 		const groups = op.layout !== 'cluster' ? undefined : op.groups?.length ? op.groups.map((group) => ({ ...group, ids: group.ids.flatMap((id) => within(id) ?? []) })) : clustersBy(list.map((shape) => ({ id: short(shape.id), kind: itemOf(shape).type, color: shape.props.color })), op.by ?? 'kind', edges);
 		const gap = Math.max(0, Math.min(200, op.gap ?? GAP));
-		const result = arrange({ mode: op.layout, boxes: roomOf(list), edges, at, gap, ordered: op.ordered, columns: op.columns, direction: op.direction, root: op.root ? within(op.root) : undefined, groups, clusterGap: op.frame === false ? 120 : 200, headings: list.filter((shape) => shape.type === 'text').map((shape) => short(shape.id)) });
+		const result = arrange({ mode: op.layout, boxes: roomOf(list), edges, at, gap, ordered: op.ordered, columns: op.columns, direction: op.direction, root: op.root ? within(op.root) : undefined, keepSides: op.keepSides, groups, clusterGap: op.frame === false ? 120 : 200, headings: list.filter((shape) => shape.type === 'text').map((shape) => short(shape.id)) });
 		const placements = unroomed(result.placements);
 		const restyle = op.arrows === 'straight' || op.arrows === 'elbow' || (op.arrows !== 'keep' && usesArrows(result.mode));
 		const going = new Map(placements.map((spot) => [spot.id, spot]));

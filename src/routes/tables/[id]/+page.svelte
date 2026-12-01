@@ -1150,13 +1150,14 @@
 			unplaced={signedIn ? { on: marking, count: unplaced?.size, busy: asking } : undefined}
 			onunplaced={setMarking}
 			{selectionBox}
-			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
+			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, grow: voice.grow, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
 			onvoice={voice.toggle}
 			onvoicecorrect={(on) => (voice.correct = on)}
 			onvoicearrange={(on) => (voice.arrange = on)}
 			onvoicecommands={(on) => (voice.commands = on)}
 			onvoicemeter={(on) => (voice.meter = on)}
 			onvoiceshape={(shape) => (voice.shape = shape)}
+			onvoicegrow={(grow) => (voice.grow = grow)}
 			onvoicewords={(words) => (voice.words = words)}
 		/>
 		{/if}

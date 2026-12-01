@@ -57,6 +57,7 @@ import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, typ
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
 import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
+import { VoiceSteerOverlayUtil } from './voiceSteer';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
 import { homeArrows, installArrowHomes } from './arrowHomes';
 import { tableChanged } from './tableChanges';
@@ -276,12 +277,14 @@ export interface TableEditorProps {
 	/** Told at each change the person makes; `document` reads the canvas as it then is, when it is wanted (to save it). */
 	onChange?: (document: () => unknown) => void;
 	onReady?: (api: TableApi) => void;
+	/** Whether tldraw itself found the licence wanting on this host, so it will hide the canvas after a few seconds. */
+	onLicense?: (unlicensed: boolean) => void;
 	/** A finger was held on an editable canvas: where, in the viewport. A right-click reaches the page by itself. */
 	onMenu?: (point: { x: number; y: number }) => void;
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
-const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil];
+const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil];
 /** The dot grid's spacing; blocks snap to it, and are set out a grid step apart. */
 export { GRID };
 const GAP = GRID;
@@ -1058,7 +1061,7 @@ function arrangement(editor: Editor, shapes: TLShape[], op: Extract<TableOp, { o
 		? op.groups.map((group) => ({ ...group, ids: group.ids.flatMap((id) => within(id) ?? []) }))
 		: op.layout === 'cluster' ? clustersBy(shapes.map((shape) => ({ id: short(shape.id), kind: itemOf(editor, shape).type, color: (shape.props as { color?: string }).color })), op.by ?? 'kind', edges) : undefined;
 	const gap = Math.max(0, Math.min(200, op.gap ?? GAP));
-	const result = arrange({ mode: op.layout, boxes, edges, at, gap, ordered: op.ordered, columns: op.columns, direction: op.direction, root: op.root ? within(op.root) : undefined, groups: named, clusterGap: op.frame === false ? 120 : 200, headings: shapes.filter((shape) => shape.type === 'text').map((shape) => short(shape.id)) });
+	const result = arrange({ mode: op.layout, boxes, edges, at, gap, ordered: op.ordered, columns: op.columns, direction: op.direction, root: op.root ? within(op.root) : undefined, keepSides: op.keepSides, groups: named, clusterGap: op.frame === false ? 120 : 200, headings: shapes.filter((shape) => shape.type === 'text').map((shape) => short(shape.id)) });
 	const placements = unroomed(editor, result.placements);
 	// Arrows bent to suit where things were are straightened for a tree or flow (or squared off into
 	// elbows), then curved only as far as it takes to clear a card in the way: a flow's long way back, say.
@@ -1890,7 +1893,7 @@ const OPTIONS: Partial<TldrawOptions> = {
 };
 
 /** A table's canvas: tldraw without its own interface, drawn in the site's colours. */
-export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu }: TableEditorProps) {
+export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu, onLicense }: TableEditorProps) {
 	// Read when a press is heard, so a new handler doesn't remake the canvas.
 	const menuNow = useRef(onMenu);
 	menuNow.current = onMenu;
@@ -1900,6 +1903,12 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 	const assets = useMemo(() => tableAssetStore(() => keeperNow.current), []);
 	const onMount = useCallback(
 		(editor: Editor) => {
+			// tldraw's own verdict on the key for this host, which is what decides whether the canvas stays up.
+			const license = (editor as Editor & { licenseManager?: { state: { get(): string } } }).licenseManager;
+			const stopLicense = license ? react('licence', () => {
+				const state = license.state.get();
+				if (state !== 'pending') onLicense?.(state === 'unlicensed-production' || state === 'expired');
+			}) : () => {};
 			editor.user.updateUserPreferences({ colorScheme: 'dark' });
 			// A dot grid that blocks, notes and drawings snap to, for everyone who sees the table.
 			editor.updateInstanceState({ isGridMode: true });
@@ -2026,6 +2035,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				offText?.();
 				offMind?.();
 				offNotes?.();
+				stopLicense();
 				offDrops?.();
 				offPress?.();
 				offStray?.();
@@ -2035,7 +2045,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				editor.off('event', offEvent);
 			};
 		},
-		[editable, embedded, onChange, onReady]
+		[editable, embedded, onChange, onReady, onLicense]
 	);
 
 	const snapshot = document ? ({ document } as unknown as TLEditorSnapshot) : undefined;

@@ -16,7 +16,9 @@ import { BLOCK_SHAPE } from '$lib/tables';
 import { bring, cameraOf, worked } from './camera';
 import type { TableOp } from '$lib/table-agent';
 import { autoLayoutOf, layoutOp } from '$lib/table-menus';
-import { mindMapOf } from '$lib/table-mindmap';
+import { mindMapOf, type MindDirection } from '$lib/table-mindmap';
+import { childSlot, mindNeighbour } from './mindMap';
+import { SLOT, steerState, type SteerState } from './voiceSteer';
 import { GRID, freeSpot, onGrid, upToGrid, type Box } from '$lib/table-layout';
 import { markdownTree } from '$lib/markdown-tree';
 import { VOICE_BLOCK_WIDTH, mergeRich, resolveRefs, trimRich, type RichDoc, type VoiceItem, type VoiceOp } from '$lib/voice-notes';
@@ -25,7 +27,8 @@ import { VOICE_BLOCK_WIDTH, mergeRich, resolveRefs, trimRich, type RichDoc, type
 export interface VoiceCanvas {
 	/** A block's words as they are heard: made on the first call (below `after`, or in the nearest open place), rewritten after. */
 	/** `by`: who said it, when it wasn't the owner (a guest on a call); kept on the block. */
-	write(id: string | undefined, text: string, after?: string, by?: string): string;
+	/** `under`: a node it will hang from in a mind map; it is written in the place a new child of that node takes (`childSlot`), not below `after`. */
+	write(id: string | undefined, text: string, after?: string, by?: string, under?: string): string;
 	/** A correction, kept only if the block still reads as it was heard: an edit made meanwhile wins. */
 	rewrite(id: string, text: string, heard: string): boolean;
 	remove(id: string): void;
@@ -49,7 +52,7 @@ export interface VoiceCanvas {
 	 * sets it out with the blocks of this voice note it is tied to, as a tree; otherwise whatever it
 	 * grew onto moves down.
 	 */
-	settle(id: string, how: { follows?: string | null; arrange: boolean; session: string[] }): Promise<void>;
+	settle(id: string, how: { follows?: string | null; arrange: boolean; session: string[]; quiet?: boolean }): Promise<void>;
 	/** Sets out everything tied by arrows to `id`, among `among`, as a mind map. */
 	map(id: string, among: string[]): Promise<void>;
 	/** A finished block drawn faint while a model considers it, and plainly again after. Not an edit: undo passes over it. */
@@ -58,6 +61,12 @@ export interface VoiceCanvas {
 	show(ids: string[], zoom: boolean): void;
 	/** What is on the table and what is selected, for a spoken command to act on. */
 	read(): Promise<{ items: VoiceItem[]; selected: string[] }>;
+	/** Where "up", "down", "left" or "right" go from a node of a mind map, as the arrow keys do. */
+	step(id: string, direction: MindDirection): string | undefined;
+	/** Whether the table is in mind map mode, where a voice note always builds a tree. */
+	mindMap(): boolean;
+	/** Shows where the next words will land while listening (`./voiceSteer`), or stops showing it. */
+	steer(state: SteerState | undefined): void;
 	/** Carries out a spoken command, an operation at a time as the chat's are; resolves with those that were done. */
 	run(ops: VoiceOp[]): Promise<(VoiceOp & { made?: string })[]>;
 	/** Tells of each edit made by hand to something's words, once the editing ends: what it read before and after. Returns how to stop. */
@@ -201,7 +210,16 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		const meta = editor.getDocumentSettings().meta;
 		// Mind map mode keeps the table itself, and holds auto layout off while it is on.
 		const kept = mindMapOf(meta) ? undefined : layoutOp(autoLayoutOf(meta) ?? '', 'table', []);
-		return deps.perform(kept ?? { op: 'arrange', layout: 'mindmap', ids: tied.map(short) }, true);
+		// Laid out from the note nothing in it hangs from, so the tree keeps its root as it grows:
+		// left to choose, the layout centres on whichever note has the most arrows, and the map turns inside out.
+		const within = new Set(tied);
+		const pointedAt = new Set(editor.getCurrentPageShapes().flatMap((shape) => {
+			if (shape.type !== 'arrow') return [];
+			const ends = getArrowBindings(editor, shape as TLArrowShape);
+			return ends.start && ends.end && within.has(ends.start.toId) && within.has(ends.end.toId) ? [ends.end.toId] : [];
+		}));
+		const root = tied.find((id) => !pointedAt.has(id));
+		return deps.perform(kept ?? { op: 'arrange', layout: 'mindmap', ids: tied.map(short), ...(root ? { root: short(root) } : {}), keepSides: true }, true);
 	};
 	/**
 	 * A text block or sticky made the other, in the same place, keeping its arrows. It is another
@@ -269,7 +287,7 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 			}
 			return taken;
 		},
-		write(id, words, after, by) {
+		write(id, words, after, by, under) {
 			const current = id ? text(id) : undefined;
 			if (current) {
 				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', props: { richText: toRichText(words) } });
@@ -283,7 +301,10 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				const above = after ? editor.getShapePageBounds(long(after)) : undefined;
 				// Under the block before it, in the nearest place nothing else stands; the first goes where there is room in view.
 				const room = { w: size.w, h: Math.max(size.h, GRID * 4) };
-				const spot = above ? freeSpot(boxes(editor, [made]), room, { x: onGrid(above.x), y: upToGrid(above.maxY + GAP) }) : deps.openSpot(editor, room);
+				// In a mind map, where the node it will hang from shows the next note going.
+				const slot = under ? childSlot(editor, under, { w: size.w, h: SLOT.h }) : undefined;
+				// Exactly there, where the place was drawn, so the words land where they were shown going; the tree is set out again at the pause.
+				const spot = slot ? { x: Math.round(slot.x), y: Math.round(slot.y) } : above ? freeSpot(boxes(editor, [made]), room, { x: onGrid(above.x), y: upToGrid(above.maxY + GAP) }) : deps.openSpot(editor, room);
 				editor.updateShape({ id: made, type: 'text', x: spot.x, y: spot.y });
 			});
 			reveal(editor, made);
@@ -296,7 +317,11 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 			return true;
 		},
 		remove(id) {
-			if (own(id)) editor.deleteShapes([long(id)]);
+			const shape = own(id);
+			if (!shape) return;
+			// An arrow it was hung by as soon as it was said goes with it, not left pointing at nothing.
+			const ties = editor.getBindingsToShape<TLArrowBinding>(shape.id, 'arrow').map((binding) => binding.fromId);
+			editor.deleteShapes([shape.id, ...ties]);
 		},
 		texts(limit = 40) {
 			return editor.getCurrentPageShapesSorted().flatMap((shape) => {
@@ -304,7 +329,7 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				return words ? [{ id: short(shape.id), text: words.slice(0, 160) }] : [];
 			}).slice(-limit);
 		},
-		async settle(id, { follows, arrange, session }) {
+		async settle(id, { follows, arrange, session, quiet }) {
 			const shape = own(id);
 			if (!shape) return;
 			// A mind map's label is as wide as its few words, so arrows meet it where it is.
@@ -314,7 +339,14 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				snug(editor, shape, editor.getShape(long(session[session.indexOf(id) - 1] ?? '')));
 				return deps.pushAside(editor, shape.id);
 			}
-			if (parent) await deps.perform({ op: 'connect', links: [{ from: short(parent.id), to: id }] }, true);
+			// Hung already (as soon as it was said, or settled before): not joined twice.
+			const hung = parent && editor.getBindingsToShape<TLArrowBinding>(shape.id, 'arrow').some((binding) => {
+				const ends = getArrowBindings(editor, editor.getShape(binding.fromId) as TLArrowShape);
+				return ends.start?.toId === parent.id && ends.end?.toId === shape.id;
+			});
+			if (parent && !hung) await deps.perform({ op: 'connect', links: [{ from: short(parent.id), to: id }] }, true);
+			// Several set down at once (a passage split up) are set out together, once, by `map`.
+			if (quiet) return;
 			// What the block hangs from is part of its map, whether or not this voice note made it.
 			const tied = tiedTo(editor, shape.id, new Set([...session, ...(parent ? [short(parent.id)] : [])].map(long)));
 			if (tied.length > 1) {
@@ -340,7 +372,9 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		show(ids, zoom) {
 			const found = ids.map(long).filter((id) => editor.getShape(id));
 			// Words being typed by hand are not interrupted by a selection.
-			if (!found.length || editor.getEditingShapeId()) return;
+			if (editor.getEditingShapeId()) return;
+			// Nothing to show: the selection is let go ("new topic").
+			if (!found.length) return void (ids.length ? undefined : editor.selectNone());
 			editor.select(...found);
 			if (zoom) editor.zoomToSelection({ animation: { duration: 320 } });
 			else revealAll(editor, found);
@@ -348,6 +382,15 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		async read() {
 			const table = (await deps.perform({ op: 'read' })) as { items?: (VoiceItem & { title?: string })[]; selected?: string[] } | undefined;
 			return { items: (table?.items ?? []).filter((item) => !['draw', 'line', 'highlight'].includes(item.type)).map(({ id, type, title, text, x, y, w, h, from, to, parent }) => ({ id, type, ...(title || text ? { text: title || text } : {}), x, y, w, h, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(parent ? { parent } : {}) })), selected: table?.selected ?? [] };
+		},
+		step(id, direction) {
+			return mindNeighbour(editor, id, direction);
+		},
+		mindMap() {
+			return mindMapOf(editor.getDocumentSettings().meta);
+		},
+		steer(state) {
+			steerState(editor).set(state);
 		},
 		async run(ops) {
 			const done: (VoiceOp & { made?: string })[] = [];

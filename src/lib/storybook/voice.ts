@@ -28,6 +28,27 @@ export const MINDMAP = [
 	'and print name tags'
 ];
 
+/**
+ * Steering a mind map aloud: a topic and two points under it, "right" onto the first point and one
+ * under that, "go deeper" for a chain, then "left" back out and "new topic".
+ */
+export const STEER = [
+	'planning the workshop',
+	'the venue',
+	'the speakers a keynote and a panel',
+	'right',
+	'it needs a projector',
+	'go deeper',
+	'borrow one from the library',
+	'ask robin about it',
+	'left',
+	'left',
+	'stay here',
+	'the budget',
+	'new topic',
+	'next newsletter'
+];
+
 /** A ramble with "Lay out and connect" on: each passage becomes short branches hung from their topic, not sentences in a row. */
 export const RAMBLE_MAP = [
 	'i have a bunch of things i\'m working on but i\'m mostly procrastinating',
@@ -156,6 +177,7 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 		if (heard.includes('bunch of things')) return { text: 'Things I’m working on', follows: null, more: ['Mostly procrastinating'], hangs: [0], usage };
 		if (heard.includes('yak shaving')) return { text: 'Classic yak shaving', follows: named('working on'), more: ['Everything besides the work'], hangs: [0], usage };
 		if (heard.includes('couple things')) return { text: 'Things I want to do', follows: null, more: ['Revise the homepage', 'Publish some posts'], hangs: [0, 0], usage };
+		if (heard.includes('keynote and a panel')) return { text: 'The speakers', more: ['A keynote', 'A panel'], hangs: [0, 0], usage };
 		if (heard.includes('journals')) return { text: 'Keep my journals updated', follows: named('things i want to do'), usage };
 	}
 	// The convert story's notes each hang from its topic.
