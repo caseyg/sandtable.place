@@ -17,6 +17,7 @@
 	import { Button, Checkbox, Chip, Disclosure, Notice, Switch, TextField } from '$lib/components/ui';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import SegmentedPill from '$lib/components/ui/SegmentedPill.svelte';
+	import ReadwiseHook from './ReadwiseHook.svelte';
 	import { DEFAULT_SPAN, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
 	import { untrack } from 'svelte';
@@ -36,11 +37,19 @@
 		onsurvey: () => unknown;
 		/** Whether the card is opened past its one-line summary. Supports bind:open. */
 		open?: boolean;
+		/** Readwise's webhook: whether copying is on, and what its buttons do (`ReadwiseHook`). */
+		indexing?: boolean;
+		onhook?: (action: 'hook' | 'unhook' | 'hook-secret', secret?: string) => unknown;
+		onrefresh?: () => unknown;
+		/** Whether the webhook's panel starts open (stories). */
+		hookOpen?: boolean;
+		/** The site's address the webhook's is shown under (stories); the page's own otherwise. */
+		origin?: string;
 	}
 
 	const MASTODON_SERVERS = ['mastodon.social', 'social.coop', 'hachyderm.io', 'mastodon.online', 'fosstodon.org', 'mas.to', 'infosec.exchange', 'mstdn.social'];
 
-	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey, open = $bindable(false) }: Props = $props();
+	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey, open = $bindable(false), indexing = true, onhook, onrefresh, hookOpen = false, origin }: Props = $props();
 	const connects = $derived(info.ask.kind === 'connect');
 	/** Signing in again while still signed in: the box and button open on asking. */
 	let again = $state(false);
@@ -281,6 +290,11 @@
 			{/if}
 		</div>
 	</form>
+	{/if}
+
+	{#if info.id === 'readwise' && link?.hasToken && onhook}
+		<!-- Outside the form above: its own buttons and fields aren't the link's. -->
+		<ReadwiseHook hook={link.hook} {indexing} {busy} open={hookOpen} onmake={() => onhook('hook')} onoff={() => onhook('unhook')} onsecret={(secret: string) => onhook('hook-secret', secret)} {onrefresh} {origin} />
 	{/if}
 	</div>
 	{/if}

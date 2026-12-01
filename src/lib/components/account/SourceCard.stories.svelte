@@ -9,6 +9,11 @@
 	const nothing = () => {};
 	const arena: SourceLinkView = { source: 'arena', account: 'casey', connected: true, scope: { span: 'week', from: '2026-11-24T00:00:00.000Z' }, linked: '2026-11-24T00:00:00.000Z' };
 	const survey = { items: 1840, pictures: 1290, approximate: true, places: [{ id: 'mood', name: 'Mood', count: 412 }, { id: 'reading', name: 'Reading', count: 960 }, { id: 'kitchens', name: 'Kitchens', count: 468 }] };
+	const readwiseSurvey = { items: 5400, pictures: 3200, places: [{ id: 'new', name: 'Inbox', count: 310 }, { id: 'later', name: 'Later', count: 890 }, { id: 'shortlist', name: 'Shortlist', count: 40 }, { id: 'archive', name: 'Archive', count: 3900 }, { id: 'highlights', name: 'Highlights', count: 260 }] };
+	const readwiseStatus = { source: 'readwise', name: 'Readwise and Reader', documents: 5212, synced: '2026-12-01T22:20:00Z', linked: true, configured: true } as never;
+	const readwise = (hook?: SourceLinkView['hook']): SourceLinkView => ({ source: 'readwise', hasToken: true, scope: { span: 'year', from: '2025-12-01T00:00:00.000Z' }, linked: '2026-11-30T00:00:00.000Z', ...(hook ? { hook } : {}) });
+	const token = 'pQ7vX2mK9sLr4TzW8yBn3cHd6FgJ1aEu5oVi0qRtYkM';
+	const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 </script>
 
 <!-- Closed: one row each, saying where it stands. -->
@@ -33,5 +38,22 @@
 <Story asChild name="Linked">
 	<div style="display: grid; gap: 16px; max-width: 40rem; padding: 16px">
 		<SourceCard info={info('arena')} open link={arena} {survey} connectReady onconnect={nothing} onlink={nothing} onunlink={nothing} onsurvey={nothing} />
+	</div>
+</Story>
+
+<!-- Readwise's webhook: the closed line says whether it's on; opened, the address to copy and what to tick in Readwise. -->
+<Story asChild name="Readwise webhook">
+	<div style="display: grid; gap: 16px; max-width: 40rem; padding: 16px">
+		<SourceCard info={info('readwise')} open link={readwise()} survey={readwiseSurvey} status={readwiseStatus} onlink={nothing} onunlink={nothing} onsurvey={nothing} onhook={nothing} origin="https://sandtable.place" />
+		<SourceCard info={info('readwise')} open hookOpen link={readwise()} survey={readwiseSurvey} status={readwiseStatus} onlink={nothing} onunlink={nothing} onsurvey={nothing} onhook={nothing} origin="https://sandtable.place" />
+		<SourceCard info={info('readwise')} open hookOpen link={readwise({ token, made: minutesAgo(3) })} survey={readwiseSurvey} status={readwiseStatus} onlink={nothing} onunlink={nothing} onsurvey={nothing} onhook={nothing} origin="https://sandtable.place" />
+		<SourceCard info={info('readwise')} open hookOpen link={readwise({ token, made: minutesAgo(30), last: { at: minutesAgo(2), event: 'reader.non_feed_document.created' }, count: 14, hasSecret: true })} survey={readwiseSurvey} status={readwiseStatus} onlink={nothing} onunlink={nothing} onsurvey={nothing} onhook={nothing} origin="https://sandtable.place" />
+	</div>
+</Story>
+
+<!-- The same, before the webhook existed: what a linked Readwise looked like. -->
+<Story asChild name="Readwise linked">
+	<div style="display: grid; gap: 16px; max-width: 40rem; padding: 16px">
+		<SourceCard info={info('readwise')} open link={readwise()} survey={readwiseSurvey} status={readwiseStatus} onlink={nothing} onunlink={nothing} onsurvey={nothing} />
 	</div>
 </Story>

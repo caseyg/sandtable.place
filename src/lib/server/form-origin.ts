@@ -11,7 +11,9 @@ export function sameOrigin(request: Request): boolean {
 }
 
 /** SvelteKit's form-origin policy, kept in the hook (the config turns its own off). */
-export function forbiddenForm(request: Request, _routeId: string | null): boolean {
+export function forbiddenForm(request: Request, routeId: string | null): boolean {
+	// A webhook is posted by another service, by design, and needs no cookie: its address is its key.
+	if (routeId === '/api/sources/readwise/hook/[token]') return false;
 	const mime = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
 	return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) &&
 		['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'].includes(mime ?? '') &&

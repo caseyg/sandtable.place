@@ -4,7 +4,9 @@
  *
  * Rules, which `tests/sources-privacy.test.ts` holds to:
  * - `sourceBackend(env, viewer.id)` is called with the signed-in person's own id, never an id
- *   taken from a request, a table or another person.
+ *   taken from a request, a table or another person. The one exception is a webhook delivery
+ *   (`/api/sources/readwise/hook/[token]`), whose secret address is looked up to its owner's id in
+ *   D1 (`hooks.ts`); the copy checks the address again, and a delivery can only add what Readwise sent.
  * - Nothing here is served to a browser except by `/api/sources`, which answers only the person
  *   whose copy it is.
  * - What a table shows of a copied document is copied into the table (`sourceBlock`): the title,
@@ -62,6 +64,12 @@ export interface SourceBackend {
 	send?(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult>;
 	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
+	/** Gives Readwise a webhook address (a token made by `hooks.ts`), or takes it away (null). */
+	setHook?(owner: string, token: string | null): Promise<SourceOverview>;
+	/** Keeps the secret Readwise shows for its webhook, or forgets it (null). */
+	setHookSecret?(owner: string, secret: string | null): Promise<SourceOverview>;
+	/** A delivery from Readwise's webhook: answers the HTTP status to send back. */
+	hooked?(token: string, payload: unknown): Promise<{ status: number; added?: number }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }

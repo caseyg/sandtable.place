@@ -27,6 +27,8 @@ import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
+import { fromHook, READWISE_EVENTS } from './plugins/readwise';
+import { sameSecret } from './hooks';
 
 export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
@@ -165,7 +167,8 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
 			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
 			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {}),
-			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {})
+			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {}),
+			...(had?.hook ? { hook: had.hook } : {})
 		};
 		// A different account, or different addresses, is a different source: what was copied from the old one goes.
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
@@ -186,6 +189,63 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		this.claim(owner);
 		if (!isSourceId(source)) throw new Error('No such source.');
 		this.index.setState(CHOSEN(source), cleanScope(scope, { fresh: true }));
+	}
+
+	/**
+	 * Gives Readwise a webhook address to push what is new to, or (`token` null) takes it away. The route that
+	 * calls this has made the token and kept its hash beside the person's id (`hooks.ts`); the token itself
+	 * is kept here, in the person's own copy, so their page can show the address again.
+	 */
+	async setHook(owner: string, token: string | null): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		const link = links.readwise;
+		if (!link) throw new Error('Link Readwise first.');
+		if (token) link.hook = { token, made: new Date().toISOString() };
+		else delete link.hook;
+		this.index.setState(LINKS, links);
+		return this.overview();
+	}
+
+	/** Keeps the secret Readwise shows once its webhook is made (every delivery must then carry it), or forgets it. */
+	async setHookSecret(owner: string, secret: string | null): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		const hook = links.readwise?.hook;
+		if (!hook) throw new Error('Make a webhook address first.');
+		if (secret) hook.secret = secret;
+		else delete hook.secret;
+		this.index.setState(LINKS, links);
+		return this.overview();
+	}
+
+	/**
+	 * A delivery from Readwise's webhook. The address alone found this copy; it is checked again here against the
+	 * address kept with the link, and against Readwise's secret when one was kept. A new Reader document goes
+	 * straight into the copy, so a table watching for new saves has it at once; then a sync round fills in its
+	 * whole text and fetches whatever the event only named (a highlight's book). Answers an HTTP status.
+	 */
+	async hooked(token: string, payload: unknown): Promise<{ status: number; added?: number }> {
+		const links = this.links();
+		const link = links.readwise;
+		const hook = link?.hook;
+		if (!link || !hook || !(await sameSecret(hook.token, token))) return { status: 404 };
+		const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+		if (hook.secret && !(typeof body.secret === 'string' && (await sameSecret(hook.secret, body.secret)))) return { status: 401 };
+		const event = typeof body.event_type === 'string' && body.event_type in READWISE_EVENTS ? body.event_type : undefined;
+		hook.last = { at: new Date().toISOString(), ...(event ? { event } : {}) };
+		hook.count = (hook.count ?? 0) + 1;
+		this.index.setState(LINKS, links);
+		// Only counts and the event's name: what was saved is the person's private reading.
+		console.log(JSON.stringify({ event: 'source_hook', source: 'readwise', type: event ?? 'test' }));
+		if (!event || !link.token || this.index.state<boolean>(INDEXING) !== true) return { status: 200 };
+		const brought = fromHook(body, link.scope, readableMarkdown);
+		// Something already copied keeps its whole text: the sync brings the change with it.
+		const fresh = brought.documents.filter(({ document }) => !this.index.stored(`readwise:${document.id}`));
+		const counts = fresh.length ? this.index.upsert(fresh.map(({ document }) => document)) : { added: 0 };
+		if (brought.highlights?.length) this.index.upsertHighlights(brought.highlights, 'readwise');
+		await this.tick({ live: true });
+		return { status: 200, added: counts.added };
 	}
 
 	/** Takes out of the copy what no longer fits a link's choice, and has what it now reaches further for fetched. */

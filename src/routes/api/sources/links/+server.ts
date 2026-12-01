@@ -3,6 +3,7 @@ import { PRIVATE, userRequest } from '$lib/server/accounts/session';
 import { sourceBackend } from '$lib/server/sources/access';
 import { setIndexing } from '$lib/server/sources/indexing';
 import { aiOf } from '$lib/server/ai-settings';
+import { dropHook, makeHook } from '$lib/server/sources/hooks';
 import { cleanAccount, cleanUrls, isSourceId, NOT_CONNECTED, sourceInfo, type LinkGiven } from '$lib/source-links';
 
 export const prerender = false;
@@ -46,7 +47,24 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 		const source = body?.source;
 		if (!isSourceId(source)) return fail('No such source.');
-		if (action === 'unlink') return Response.json(await backend.unlink(viewer.id, source), { headers: PRIVATE });
+		if (action === 'unlink') {
+			if (source === 'readwise' && platform?.env?.DB) await dropHook(platform.env.DB, viewer.id, 'readwise');
+			return Response.json(await backend.unlink(viewer.id, source), { headers: PRIVATE });
+		}
+		if (action === 'hook' || action === 'unhook' || action === 'hook-secret') {
+			const db = platform?.env?.DB;
+			if (source !== 'readwise' || !db || !backend.setHook || !backend.setHookSecret) return fail('Webhooks aren’t set up here.', 503);
+			if (action === 'hook-secret') {
+				const secret = typeof body?.secret === 'string' ? body.secret.trim() : '';
+				if (secret && !/^[\x21-\x7e]{8,200}$/.test(secret)) return fail('That doesn’t look like the secret Readwise shows.');
+				return Response.json(await backend.setHookSecret(viewer.id, secret || null), { headers: PRIVATE });
+			}
+			if (action === 'unhook') {
+				await dropHook(db, viewer.id, 'readwise');
+				return Response.json(await backend.setHook(viewer.id, null), { headers: PRIVATE });
+			}
+			return Response.json(await backend.setHook(viewer.id, await makeHook(db, viewer.id, 'readwise')), { headers: PRIVATE });
+		}
 		if (action === 'survey') {
 			await backend.survey(source);
 			return Response.json(await backend.overview(), { headers: PRIVATE });

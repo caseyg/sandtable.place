@@ -9,7 +9,7 @@
  * each, so after the first pass a sync is a handful of requests. Reader does not say what was
  * deleted, so a document deleted there stays here.
  */
-import { inScope } from '../../../source-links';
+import { inScope, type SourceScope } from '../../../source-links';
 import { flat, getJson, host, iso, linksIn, plainText, webUrl } from './http';
 import type { LooseHighlight, SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncStep } from '../types';
 
@@ -193,3 +193,29 @@ export const readwise: SourcePlugin = {
 		return { documents, ...next(data.nextPageCursor, records.length, data.count) };
 	}
 };
+
+export { READWISE_EVENTS } from '../../../readwise-hook';
+
+/**
+ * What one webhook delivery brings, narrowed by the person's choice exactly as a sync would be. A Reader event
+ * carries the document as Reader's list gives it (without its HTML; the sync that follows fills that in), or a
+ * highlight made in Reader. A Readwise highlight names only the book it was made in, by an id Reader's highlights
+ * don't share, so it brings nothing here: the sync it sets off fetches it, with its book.
+ */
+export function fromHook(payload: unknown, scope: SourceScope, markdown: (html: string, base: string) => string): Pick<SyncStep, 'documents' | 'highlights'> {
+	const none = { documents: [], highlights: [] };
+	if (!payload || typeof payload !== 'object') return none;
+	const record = payload as ReaderRecord & { event_type?: unknown };
+	const event = typeof record.event_type === 'string' ? record.event_type : '';
+	if (!event.startsWith('reader.') || typeof record.id !== 'string' || !record.id) return none;
+	const wanted = (place: string) => !scope.places?.length || scope.places.includes(place);
+	if (record.parent_id) {
+		if (record.category !== 'highlight' || !flat(record.content) || !wanted('highlights')) return none;
+		return { documents: [], highlights: [{ id: record.id, parent: record.parent_id, text: String(record.content).trim(), ...(flat(record.notes) ? { note: flat(record.notes) } : {}), created: iso(record.created_at), tags: tagNames(record.tags) }] };
+	}
+	// The feed, and anything without a shelf (deleted), is left out, as the sync leaves it.
+	if (!SHELVES.some(([location]) => location === record.location) || !wanted(String(record.location))) return none;
+	const { secret: _secret, event_type: _event, ...raw } = record as ReaderRecord & { secret?: unknown; event_type?: unknown };
+	const document = readerDocument(raw, markdown);
+	return inScope({ ...scope, places: undefined }, document) ? { documents: [{ document, raw }], highlights: [] } : none;
+}
