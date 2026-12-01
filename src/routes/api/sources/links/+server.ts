@@ -22,7 +22,8 @@ export const GET: RequestHandler = async ({ request, platform }) => {
 /**
  * `{ action: 'link', source, account?, urls?, token?, scope? }` links a source or changes what is
  * included (for a source linked by signing in, only what is included: see `connect/[source]`); `{ action: 'unlink', source }` removes it and everything copied from it;
- * `{ action: 'survey', source }` looks again; `{ action: 'start' }` and `{ action: 'pause' }` start
+ * `{ action: 'survey', source }` looks again; `{ action: 'confirm', source, accept }` answers a choice
+ * reaching back further than a week, which waits for that yes (`link.pending`); `{ action: 'start' }` and `{ action: 'pause' }` start
  * and stop copying.
  */
 export const POST: RequestHandler = async ({ request, platform }) => {
@@ -69,10 +70,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			await backend.survey(source);
 			return Response.json(await backend.overview(), { headers: PRIVATE });
 		}
+		if (action === 'confirm') {
+			if (!backend.confirm) return fail('Sources aren’t set up here.', 503);
+			return Response.json(await backend.confirm(viewer.id, source, body?.accept === true), { headers: PRIVATE });
+		}
 		if (action !== 'link') return fail('Nothing to do.');
 		const info = sourceInfo(source)!;
 		// Sources linked by signing in take only what to include here: who they are comes from the sign-in.
-		const given: LinkGiven = { source, scope: body?.scope };
+		const given: LinkGiven = { source, scope: body?.scope, confirm: body?.confirm === true };
 		if (info.ask.kind === 'account' && body?.account !== undefined) {
 			const account = cleanAccount(source, body.account);
 			if (!account) return fail(`That doesn’t look like a ${info.ask.label.toLowerCase()}.`);

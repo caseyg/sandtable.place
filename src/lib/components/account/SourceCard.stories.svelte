@@ -57,3 +57,10 @@
 		<SourceCard info={info('readwise')} open link={readwise()} survey={readwiseSurvey} status={readwiseStatus} onlink={nothing} onunlink={nothing} onsurvey={nothing} />
 	</div>
 </Story>
+
+<!-- Asked for the past year: the week is copied, and the year waits for a yes with its count and cost. -->
+<Story asChild name="Waiting for a yes">
+	<div style="display: grid; gap: 16px; max-width: 40rem; padding: 16px">
+		<SourceCard info={info('raindrop')} open link={{ source: 'raindrop', account: 'Casey', connected: true, scope: { span: 'week', from: '2026-11-24T00:00:00.000Z' }, count: { items: 14, pictures: 11 }, pending: { scope: { span: 'year', from: '2025-12-01T00:00:00.000Z' }, count: { items: 4212, pictures: 3370 } }, linked: '2026-12-01T00:00:00.000Z' }} survey={{ items: 61800, pictures: 49440, approximate: true, places: [{ id: '5', name: 'Reading', count: 4222 }, { id: '6', name: 'Import', count: 49579 }] }} connectReady onconnect={nothing} onlink={nothing} onunlink={nothing} onsurvey={nothing} />
+	</div>
+</Story>

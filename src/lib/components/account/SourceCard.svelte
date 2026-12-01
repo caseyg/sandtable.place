@@ -18,7 +18,8 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import SegmentedPill from '$lib/components/ui/SegmentedPill.svelte';
 	import ReadwiseHook from './ReadwiseHook.svelte';
-	import { DEFAULT_SPAN, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
+	import { costOf, formatDollars, formatDuration } from '$lib/source-estimate';
+	import { DEFAULT_SPAN, reachOf, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
 	import { untrack } from 'svelte';
 
@@ -35,6 +36,8 @@
 		onlink: (given: LinkGiven) => unknown;
 		onunlink: () => unknown;
 		onsurvey: () => unknown;
+		/** Answers a choice reaching back further than a week: yes copies it, no keeps what is copied now. */
+		onconfirm?: (accept: boolean) => unknown;
 		/** Whether the card is opened past its one-line summary. Supports bind:open. */
 		open?: boolean;
 		/** Readwise's webhook: whether copying is on, and what its buttons do (`ReadwiseHook`). */
@@ -49,7 +52,7 @@
 
 	const MASTODON_SERVERS = ['mastodon.social', 'social.coop', 'hachyderm.io', 'mastodon.online', 'fosstodon.org', 'mas.to', 'infosec.exchange', 'mstdn.social'];
 
-	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey, open = $bindable(false), indexing = true, onhook, onrefresh, hookOpen = false, origin }: Props = $props();
+	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey, onconfirm, open = $bindable(false), indexing = true, onhook, onrefresh, hookOpen = false, origin }: Props = $props();
 	const connects = $derived(info.ask.kind === 'connect');
 	/** Signing in again while still signed in: the box and button open on asking. */
 	let again = $state(false);
@@ -75,6 +78,8 @@
 	/** How far back, and the start it set: it holds while the start is left as it set it. */
 	let span = $state<SourceSpan>(DEFAULT_SPAN);
 	let spanStart = $state('');
+	/** Dates picked by hand: the date boxes show only then. */
+	let custom = $state(false);
 	let withPrivate = $state(false);
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
@@ -89,19 +94,29 @@
 		pictures = link?.scope.pictures !== false;
 		span = link ? link.scope.span ?? 'all' : DEFAULT_SPAN;
 		withPrivate = link?.scope.private === true;
+		custom = false;
 	});
 	/** The span still in force, or none once dates are picked by hand. */
 	const shownSpan = $derived<SourceSpan | ''>(from === spanStart && !to && (span === 'all' ? !from : !!from) ? span : '');
+	/** The one choice shown: a span, or Custom once dates are picked by hand. */
+	const choice = $derived(custom || !shownSpan ? 'custom' : shownSpan);
 	function pickSpan(next: string) {
+		if (next === 'custom') {
+			custom = true;
+			return;
+		}
+		custom = false;
 		span = next as SourceSpan;
 		from = spanStart = spanFrom(span) ?? '';
 		to = '';
 	}
 	const spanHint = $derived(
-		shownSpan === 'all' ? 'Everything you’ve saved there, and whatever you save from now on.'
-		: shownSpan ? `What you saved since ${day(from)}, and whatever you save from now on.${linked ? '' : ' You can reach further back later.'}`
-		: 'The dates picked below.'
+		choice === 'custom' ? 'Only what you saved between these dates. Leave one empty to have no limit that way.'
+		: choice === 'all' ? 'Everything you’ve saved there, and whatever you save from now on.'
+		: `What you saved since ${day(from)}, and whatever you save from now on.`
 	);
+	/** More than the past week is only copied once the person has seen how much it is, and said yes. */
+	const asks = $derived(choice !== 'week');
 	const everyPlace = $derived(!places.length);
 	/** What is chosen, in a few words: everything, or how it is narrowed. */
 	const chosen = $derived.by(() => {
@@ -157,7 +172,15 @@
 			? info.ask.kind === 'token' && !link?.hasToken ? 'no token saved, nothing new coming in' : 'nothing new coming in until you sign in again'
 			: status?.documents ? `${count(status.documents)} copied${status.syncing ? ', copying now' : status.synced ? `, checked ${when(status.synced)}` : ''}`
 			: chosen;
-		return [who, state].filter(Boolean).join(' · ');
+		return [who, state, link?.pending ? `${reachOf(link.pending.scope)} waits for your yes` : ''].filter(Boolean).join(' · ');
+	});
+	/** What saying yes would bring in, and cost, worked out from the count. */
+	const waiting = $derived.by(() => {
+		const pending = link?.pending;
+		if (!pending) return null;
+		const counted = pending.count ?? (survey ? { items: survey.items, pictures: survey.pictures, approximate: true } : undefined);
+		const cost = counted ? costOf(info.id, { ...counted, pictures: pending.scope.pictures === false ? 0 : counted.pictures }) : null;
+		return { reach: reachOf(pending.scope), now: reachOf(link!.scope), counted, cost };
 	});
 	const copied = $derived(status?.documents ? `${count(status.documents)} copied${paused ? ', nothing new until it’s set up again' : status.syncing ? ', copying now' : status.synced ? `, last checked ${when(status.synced)}` : ''}.` : '');
 </script>
@@ -165,8 +188,15 @@
 {#snippet howFar()}
 	<div class="how-far" role="group" aria-labelledby="{info.id}-how-far">
 		<p class="label" id="{info.id}-how-far">How far back to copy</p>
-		<SegmentedPill segments={SPANS.map((one) => ({ label: one.short, ariaLabel: one.label, value: one.id }))} size="md" tone="quiet" label="How far back to copy" value={shownSpan} onValueChange={pickSpan} />
+		<SegmentedPill segments={[...SPANS.map((one) => ({ label: one.short, ariaLabel: one.label, value: one.id })), { label: 'Custom', ariaLabel: 'Pick dates', value: 'custom' }]} size="md" tone="quiet" label="How far back to copy" value={choice} onValueChange={pickSpan} />
+		{#if choice === 'custom'}
+			<div class="dates">
+				<TextField label="From" type="date" bind:value={from} />
+				<TextField label="Until" type="date" bind:value={to} />
+			</div>
+		{/if}
 		<p class="muted small">{spanHint}</p>
+		{#if asks && !link?.pending}<p class="muted small note"><Icon name="triangle" size={12} /> More than a week is copied only after you’ve seen how much it is and said yes.</p>{/if}
 	</div>
 {/snippet}
 
@@ -177,7 +207,7 @@
 			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
 			<span class="chips">
 				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
-				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
+				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if link?.pending}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Waiting for you</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
 			</span>
 			<span class="brief">{brief}</span>
 			<span class="mark" aria-hidden="true"><Icon name="chevron" size={14} /></span>
@@ -186,6 +216,25 @@
 
 	{#if open}
 	<div class="body" id="{info.id}-source">
+	{#if waiting}
+		<!-- A reach of more than a week, waiting: how much it is, what it costs, and the yes or no. -->
+		<div class="confirm" role="group" aria-labelledby="{info.id}-confirm">
+			<p class="ask" id="{info.id}-confirm"><Icon name="triangle" size={14} /> Bring in {waiting.reach} from {info.name}?</p>
+			{#if waiting.counted}
+				<p>
+					That’s {waiting.counted.approximate ? 'up to' : 'about'} <strong>{count(waiting.counted.items)} items</strong>{waiting.counted.pictures ? `, ${count(waiting.counted.pictures)} with pictures` : ''}.
+					{#if waiting.cost}Copying and indexing them should take {formatDuration(waiting.cost.seconds)} and cost <strong>{formatDollars(waiting.cost.dollars)}</strong>.{/if}
+				</p>
+			{:else}
+				<p>How much that is couldn’t be counted yet. Press Look again to count it.</p>
+			{/if}
+			<p class="muted small">Until you say yes, only {waiting.now} is copied.</p>
+			<div class="actions">
+				<Button variant="primary" disabled={busy} onclick={() => onconfirm?.(true)}>Bring in {waiting.reach}</Button>
+				<Button variant="quiet" disabled={busy} onclick={() => onconfirm?.(false)}>Keep {waiting.now}</Button>
+			</div>
+		</div>
+	{/if}
 
 	<!-- What is read, kept and never touched: one line until opened. -->
 	<Disclosure>
@@ -247,7 +296,7 @@
 				<Notice tone="error">{survey.problem}</Notice>
 			{:else}
 				<p class="found">
-					{survey.approximate ? 'About ' : ''}{count(survey.items)} items{survey.pictures ? `, ${count(survey.pictures)} with pictures` : ''}.
+					{survey.approximate ? 'About ' : ''}{count(survey.items)} items there in all{survey.pictures ? `, ${count(survey.pictures)} with pictures` : ''}.
 					{#if copied}<span class="muted">{copied}</span> <a class="browse" href="/account/data/?source={info.id}">See what’s kept</a>{/if}
 				</p>
 			{/if}
@@ -282,10 +331,6 @@
 					{#if info.tags}
 						<TextField label="Only items with these tags" hint={survey.tags?.length ? `Separated by commas. Yours include ${survey.tags.slice(0, 6).map((tag) => tag.name).join(', ')}.` : 'Separated by commas. Leave empty for everything.'} bind:value={tags} />
 					{/if}
-					<div class="dates">
-						<TextField label="Saved on or after" type="date" bind:value={from} />
-						<TextField label="Saved on or before" type="date" bind:value={to} />
-					</div>
 					<Switch bind:checked={pictures}>Read pictures for their words and likeness</Switch>
 				</div>
 			</Disclosure>
@@ -529,8 +574,45 @@
 		font-size: var(--fs-sm);
 	}
 
+	/* Five choices fit across a phone with less room around each. */
+	@media (max-width: 34rem) {
+		.how-far :global(.segmented-pill.segmented-pill--md) {
+			--segment-padding: 0 var(--space-2);
+		}
+	}
+
+	.how-far .dates {
+		justify-self: stretch;
+	}
+
+	.how-far .note {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
 	.how-far :global(.segmented-pill) {
 		max-width: 100%;
+	}
+
+	.confirm {
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-3);
+		border-left: 3px solid #f5c542;
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+	}
+
+	.confirm p {
+		margin: 0;
+	}
+
+	.confirm .ask {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		font-weight: 600;
 	}
 
 	.dates {

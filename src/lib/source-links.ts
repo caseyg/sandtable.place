@@ -61,7 +61,17 @@ export interface SourceLink {
 	linked: string;
 	/** Readwise only: the webhook address it pushes what is new to (`server/sources/hooks.ts`). */
 	hook?: SourceHook;
+	/** How much the chosen scope holds, counted when it was chosen. */
+	count?: SourceCount;
+	/**
+	 * A choice reaching back further than a week, waiting for the person to say yes to it after seeing
+	 * how much it holds. Until they do, `scope` stays what it was (or the past week, for a new link).
+	 */
+	pending?: { scope: SourceScope; count?: SourceCount };
 }
+
+/** How many items a scope holds, and how many have pictures. `approximate` when it is an upper bound. */
+export interface SourceCount { items: number; pictures: number; approximate?: boolean }
 
 /** A webhook a service pushes to: the secret part of its address, and what last arrived. */
 export interface SourceHook {
@@ -84,7 +94,7 @@ export type SourceHookView = Omit<SourceHook, 'secret'> & { hasSecret?: boolean 
 export type SourceLinkView = Omit<SourceLink, 'token' | 'auth' | 'hook'> & { hasToken?: boolean; connected?: boolean; hook?: SourceHookView };
 
 /** What linking a source is given: from the person's page, or (`auth`) from a finished sign-in. */
-export interface LinkGiven { source: SourceId; account?: string; urls?: string[]; token?: string; auth?: SourceAuth; scope?: unknown }
+export interface LinkGiven { source: SourceId; account?: string; urls?: string[]; token?: string; auth?: SourceAuth; scope?: unknown; confirm?: boolean }
 
 /** Why a source that is linked by signing in can't be linked or changed yet. */
 export const NOT_CONNECTED = 'Sign in to it first, with Connect.';
@@ -185,6 +195,37 @@ export function spanFrom(span: SourceSpan, now = new Date()): string | undefined
 	if (!days) return undefined;
 	const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
 	return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+}
+
+/** Whether a scope reaches back further than the past week: copying it waits for the person to confirm. */
+export function beyondWeek(scope: SourceScope, now = new Date()): boolean {
+	if (!scope.from) return true;
+	// A day and a half of slack: the week is counted in the time of whoever chose it.
+	return Date.parse(scope.from) < Date.parse(spanFrom('week', now)!) - 36 * 3_600_000;
+}
+
+/** A scope cut back to the past week, keeping the rest of what was chosen. */
+export function withinWeek(scope: SourceScope, now = new Date()): SourceScope {
+	const { to: _to, ...rest } = scope;
+	return cleanScope({ ...rest, span: 'week', from: undefined }, { now });
+}
+
+/**
+ * What a link copies once a new choice is made, and what waits for the person's yes: reaching back
+ * further than a week waits, unless it was already confirmed (`confirm`) or reaches no further than
+ * before. A new link that waits copies the past week meanwhile; a changed one keeps what it had.
+ */
+export function settleScope(had: SourceScope | undefined, requested: SourceScope, { confirm = false, now = new Date() }: { confirm?: boolean; now?: Date } = {}): { scope: SourceScope; pending?: SourceScope } {
+	const waits = !confirm && beyondWeek(requested, now) && (!had || widens(had, requested));
+	return waits ? { scope: had ?? withinWeek(requested, now), pending: requested } : { scope: requested };
+}
+
+/** A scope's reach in a few words: "the past year", "everything", "Jan 1, 2025 to Mar 1, 2025". */
+export function reachOf(scope: SourceScope): string {
+	const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+	if (scope.span && scope.span !== 'all') return `the ${SPANS.find((one) => one.id === scope.span)!.label.toLowerCase()}`;
+	if (!scope.from && !scope.to) return 'everything';
+	return scope.from && scope.to ? `${day(scope.from)} to ${day(scope.to)}` : scope.from ? `everything since ${day(scope.from)}` : `everything until ${day(scope.to!)}`;
 }
 
 /** Whether a new choice reaches further than the old one did, so what it adds has to be fetched afresh. */

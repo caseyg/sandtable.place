@@ -7,7 +7,7 @@
  * Raindrop's sign-ins run out after two weeks; one close to running out is renewed first and the new
  * one kept (`saveAuth`).
  */
-import { inScope, type SourceAuth } from '../../../source-links';
+import { inScope, type SourceAuth, type SourceCount } from '../../../source-links';
 import { refreshRaindrop } from '../connect';
 import { getJson as getAny, host, iso, wantsFull, webUrl } from './http';
 import type { SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncContext, SyncStep } from '../types';
@@ -35,6 +35,10 @@ interface Cursor { at: number; page: number; full: boolean; ids: string[]; chose
 const UNSORTED: Collection = { _id: -1, title: 'Unsorted', public: false };
 /** A collection changed this long before the last pass began is still read again: clocks differ a little. */
 const CHANGED_MARGIN = 5 * 60_000;
+
+const shiftDay = (iso: string, days: number) => new Date(Date.parse(iso) + days * 86_400_000).toISOString().slice(0, 10);
+const dayBefore = (iso: string) => shiftDay(iso, -1);
+const dayAfter = (iso: string) => shiftDay(iso, 1);
 
 /** A sign-in good for a while yet: renewed and kept when it is close to running out. */
 async function auth(context: SyncContext): Promise<SourceAuth> {
@@ -86,6 +90,16 @@ export const raindrop: SourcePlugin = {
 	name: 'Raindrop',
 	icon: '💧',
 	configured: (link) => !!link?.account && !!link.auth?.token,
+	async count(context, scope): Promise<SourceCount | null> {
+		if (!scope.from && !scope.to) return null;
+		const collections = (await readCollections(context, scope.private === true)).filter((collection) => !scope.places?.length || scope.places.includes(String(collection._id)));
+		if (collections.length > 60) return null;
+		// Raindrop's search counts by date: `created:>2025-12-01` for after, `created:<` for before.
+		const search = [scope.from ? `created:>${dayBefore(scope.from)}` : '', scope.to ? `created:<${dayAfter(scope.to)}` : ''].filter(Boolean).join(' ');
+		const counts = await Promise.all(collections.map(async (collection) => (await getJson<{ count?: number }>(context, `${API}/raindrops/${collection._id}?perpage=1&page=0&search=${encodeURIComponent(search)}`)).count ?? 0));
+		const items = counts.reduce((sum, one) => sum + one, 0);
+		return { items, pictures: Math.round(items * 0.8), approximate: !!scope.tags?.length };
+	},
 	async survey(context): Promise<SourceSurvey> {
 		if (!context.link?.auth?.token) return { items: 0, pictures: 0, problem: 'Connect Raindrop first.' };
 		try {

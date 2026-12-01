@@ -248,10 +248,11 @@
 						status={statuses.get(info.id)}
 						busy={busy !== null}
 						connectReady={data.connect[info.id] ?? false}
-						open={data.connected === info.id}
+						open={data.connected === info.id || !!links.get(info.id)?.pending}
 						onconnect={(input: string, scope: SourceScope) => connect(info.id, input, scope)}
 						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
 						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
+						onconfirm={(accept: boolean) => act(info.id, { action: 'confirm', source: info.id, accept })}
 						onunlink={() => (unlinking = info.id)}
 						indexing={overview?.indexing ?? false}
 						onhook={(action: 'hook' | 'unhook' | 'hook-secret', secret?: string) => act(info.id, { action, source: info.id, ...(secret !== undefined ? { secret } : {}) })}

@@ -48,6 +48,8 @@ export interface SourceBackend {
 	link?(owner: string, given: LinkGiven): Promise<SourceOverview>;
 	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
 	survey?(source: SourceId): Promise<SourceSurvey | null>;
+	/** Answers a choice reaching back further than a week: yes copies it, no keeps what is copied now. */
+	confirm?(owner: string, source: SourceId, accept: boolean): Promise<SourceOverview>;
 	/** Keeps what to include from a source about to be signed in to, for the link its sign-in makes. */
 	choose?(owner: string, source: SourceId, scope: unknown): Promise<void>;
 	start?(owner: string): Promise<SourceOverview>;
