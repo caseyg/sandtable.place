@@ -44,6 +44,8 @@
 		recent?: (since: Date) => Promise<FeedItem[]>;
 		/** Live mode for Recent: watching for new saves while the table is open. */
 		live?: LiveSaves;
+		/** Linked sources nothing new is copied from, by name, for Recent to say so. */
+		paused?: string[];
 		/**
 		 * Everything selected on the table, to find the like of: blocks, and stickies and text
 		 * boxes by their words. Left out, it is `source` alone.
@@ -83,7 +85,7 @@
 		filter?: SourceFilter;
 	}
 
-	let { search, onadd, ongoto, onclose, placed = [], source, like, linkFrom, sourceFrom, onaddlinked, pieces, onscreenshot, pdf = false, shooting = false, owner = false, recent, live, similar, pinned = false, onpin, prefer, onlisted, numbered = false, tab = $bindable(), query = $bindable(''), filter = $bindable('all') }: Props = $props();
+	let { search, onadd, ongoto, onclose, placed = [], source, like, linkFrom, sourceFrom, onaddlinked, pieces, onscreenshot, pdf = false, shooting = false, owner = false, recent, live, paused, similar, pinned = false, onpin, prefer, onlisted, numbered = false, tab = $bindable(), query = $bindable(''), filter = $bindable('all') }: Props = $props();
 
 	const onTable = $derived(placedTest(placed));
 	/** A list's lines: the same link from several sources as one, and what is on the table in gray. */
@@ -287,7 +289,7 @@
 	{:else if showing === 'similar' && thingsKey}
 		<BlockList groups={[{ rows: alikeRows }]} onadd={linked(linkFrom, 'alike')} {ongoto} link={linkFrom} linkAs="alike" {numbered} busy={alike === null} />
 	{:else if showing === 'recent' && recent}
-		<BlockFeed load={recent} {onadd} {ongoto} {placed} {live} />
+		<BlockFeed load={recent} {onadd} {ongoto} {placed} {live} {paused} />
 	{:else}
 		<!-- One box for both: words search, and an address is added as a link. -->
 		<form class="search" bind:this={searchForm} onsubmit={addLink}>

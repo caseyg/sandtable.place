@@ -184,7 +184,7 @@ export function syncStatus(index: SourceIndex, plugins: SourcePlugin[], links: P
 		const waiting = kept.waiting && Date.parse(kept.waiting) > Date.now() ? kept.waiting : undefined;
 		return {
 			...(kept.cursor && kept.progress ? { progress: progressOf(kept.progress) } : {}), ...(waiting ? { waiting } : {}), embedded: entry?.embedded ?? 0,
-			source: plugin.id, name: plugin.name, icon: plugin.icon, configured: plugin.configured(links[plugin.id]), documents: entry?.documents ?? 0, private: entry?.private ?? 0, highlights: entry?.highlights ?? 0,
+			source: plugin.id, name: plugin.name, icon: plugin.icon, linked: !!links[plugin.id], configured: plugin.configured(links[plugin.id]), documents: entry?.documents ?? 0, private: entry?.private ?? 0, highlights: entry?.highlights ?? 0,
 			withText: entry?.withText ?? 0, ...(entry?.newest ? { newest: entry.newest } : {}), ...(kept.finished ? { synced: kept.finished } : {}), syncing: !!kept.cursor || !!waiting, everything: !!kept.since
 		};
 	});

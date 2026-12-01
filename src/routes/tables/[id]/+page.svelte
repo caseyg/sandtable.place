@@ -16,6 +16,7 @@
 	import { withOwnerSources } from '$lib/table-sources';
 	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
 	import { LiveSaves } from '$lib/live-saves.svelte';
+	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
 	import type { TableCamera } from '$lib/table-camera';
@@ -106,6 +107,21 @@
 			window.document.removeEventListener('visibilitychange', back);
 			live.stop();
 		};
+	});
+	/** Linked sources nothing new is copied from (a sign-in to do again): Recent says so, rather than look up to date. */
+	let paused = $state<string[]>([]);
+	async function readPaused() {
+		try {
+			const response = await fetch('/api/sources', { credentials: 'same-origin' });
+			if (!response.ok) return;
+			const { sources } = (await response.json()) as { sources?: SourceStatus[] };
+			paused = pausedSources(sources ?? []).map((source) => source.name);
+		} catch {
+			// Not knowing leaves Recent as it is.
+		}
+	}
+	$effect(() => {
+		if (session?.user && adding) void readPaused();
 	});
 	/** Opens the Add menu on Recent, where live mode is switched and shows what it found. */
 	function showRecent() {
@@ -1183,6 +1199,7 @@
 					{shooting}
 					{recent}
 					live={session.user ? live : undefined}
+					paused={session.user ? paused : []}
 					similar={session.user && data.ai?.similar ? ownerSimilar : undefined}
 					{pinned}
 					onpin={pin}

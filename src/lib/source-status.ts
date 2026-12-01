@@ -3,7 +3,9 @@ export interface SourceStatus {
 	source: string;
 	name: string;
 	icon: string;
-	/** Its token is saved with the site (Are.na's public side needs none). */
+	/** Linked on the account page, whether or not it can be copied. */
+	linked?: boolean;
+	/** It has what copying needs: a sign-in, a token or addresses. Linked but not configured is paused. */
 	configured: boolean;
 	documents: number;
 	private: number;
@@ -72,3 +74,11 @@ export interface PictureFailures {
 }
 
 export interface SourcesState { available: boolean; sources: SourceStatus[]; error?: string }
+
+/** Sources that are linked but can't be copied (a sign-in that needs doing again, a missing token), so nothing new comes from them. */
+export const pausedSources = (statuses: SourceStatus[]): SourceStatus[] => statuses.filter((status) => status.linked && !status.configured);
+
+/** Names in a list: "Are.na", "Are.na and Raindrop", "Are.na, Raindrop and Readwise". */
+export function namesList(names: string[]): string {
+	return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
