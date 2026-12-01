@@ -35,6 +35,9 @@
 	import { callIce, callInvite, callRoom } from '$lib/call-client';
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
 	import CallDock from '$lib/components/call/CallDock.svelte';
+	import Toast from '$lib/components/ui/Toast.svelte';
+	import { CallWatch } from '$lib/call-watch.svelte';
+	import { noteLeft, stopMessage, takeLeft, warnMessage, type StopReason } from '$lib/auto-stop';
 	import { here, yields } from '$lib/here.svelte';
 	import { browserSource, streamSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
 	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
@@ -411,6 +414,68 @@
 	// A word on why sound wasn't shared goes after a while.
 	$effect(() => { if (!sound.notice) return; const gone = setTimeout(() => (sound.notice = ''), 12_000); return () => clearTimeout(gone); });
 	// Everyone else on the call is written down too, each by a voice note of their own.
+	/*
+	 * Nothing runs on for ever with nobody there (`$lib/auto-stop`): Live pauses itself after a while
+	 * with nothing saved and the page unused, and a call is left once nobody else is on it or nothing
+	 * is heard. Leaving the table with either on is noted, and the next visit says so. Each time,
+	 * a toast says what stopped, with a button to start it again.
+	 */
+	const callWatch = new CallWatch({ call, sharing: () => sound.sharing });
+	$effect(() => {
+		const on = call.joined;
+		untrack(() => (on ? callWatch.start() : callWatch.stop()));
+	});
+	let stopped = $state<StopReason>();
+	$effect(() => { if (live.paused) untrack(() => (stopped = { what: 'live', why: 'idle' })); });
+	$effect(() => {
+		const why = callWatch.left;
+		if (why) untrack(() => { stopped = { what: 'call', why }; callWatch.seen(); });
+	});
+	const stoppedToast = $derived(stopped ? stopMessage(stopped.what === 'call' && stopped.why === 'left' ? { ...stopped, others: call.people.length } : stopped) : undefined);
+	/** Starts again what stopped, if it still can be. */
+	function undoStop() {
+		const was = stopped;
+		stopped = undefined;
+		if (was?.what === 'live' && session?.user) live.set(true);
+		if (was?.what === 'call' && call.status === 'open') void call.join({ name: callAs === 'owner' ? session?.user?.name || call.name : call.name });
+	}
+	const canUndoStop = $derived(stopped?.what === 'live' ? !!session?.user : call.status === 'open' && !call.full);
+	// A toast goes by itself half a minute after it has been seen; one put up while the tab was hidden waits for it to come back.
+	$effect(() => {
+		if (!stopped) return;
+		let gone: ReturnType<typeof setTimeout> | undefined;
+		const arm = () => {
+			clearTimeout(gone);
+			if (window.document.visibilityState === 'visible') gone = setTimeout(() => (stopped = undefined), 30_000);
+		};
+		arm();
+		window.document.addEventListener('visibilitychange', arm);
+		return () => {
+			clearTimeout(gone);
+			window.document.removeEventListener('visibilitychange', arm);
+		};
+	});
+	/** What is on as the page goes: kept up to date here, since by the time the page has gone the call has been closed. */
+	let onNow = { live: false, call: false };
+	$effect(() => { onNow = { live: live.on, call: call.joined }; });
+	onMount(() => {
+		const left = takeLeft(kept, id);
+		if (left?.call) stopped = { what: 'call', why: 'left' };
+		else if (left?.live) stopped = { what: 'live', why: 'left' };
+		// Someone using the page keeps Live going.
+		const touch = () => live.touch();
+		const kinds = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
+		for (const kind of kinds) window.addEventListener(kind, touch, { passive: true, capture: true });
+		const going = () => noteLeft(kept, id, onNow);
+		window.addEventListener('pagehide', going);
+		return () => {
+			for (const kind of kinds) window.removeEventListener(kind, touch, { capture: true });
+			window.removeEventListener('pagehide', going);
+			going();
+			callWatch.stop();
+		};
+	});
+
 	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
 	$effect(() => callVoices.sync());
 	// The call's block, and a voice note's, kept in step with the call and the microphone.
@@ -1271,6 +1336,11 @@
 				<p>You’re invited to this table’s call. <a href="/signin/?return={encodeURIComponent(`/tables/${id}`)}">Sign in to join it</a>.</p>
 			</div>
 		{/if}
+		{#if callWatch.warning && call.joined}
+			<div class="dock dock--toast"><Toast text={warnMessage(callWatch.warning)} action="Stay on" onaction={() => callWatch.stay()} /></div>
+		{:else if stoppedToast}
+			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
+		{/if}
 		{#if callAs && call.status !== 'closed'}
 			<div class="dock dock--call">
 				<CallDock
@@ -1391,6 +1461,14 @@
 	}
 
 	/* The call: under the buttons pinned below the navigation, at the canvas's right edge. */
+	/* What stopped while nobody was looking: low in the middle, clear of the bars in the corners. */
+	.dock--toast {
+		left: 50%;
+		bottom: calc(var(--space-4) + var(--floating-bar-height) + var(--space-4));
+		transform: translateX(-50%);
+		z-index: var(--z-menu);
+	}
+
 	.dock--call {
 		top: calc(var(--nav-lane) + 2 * var(--nav-inset) + var(--floating-bar-height));
 		right: var(--nav-inset);

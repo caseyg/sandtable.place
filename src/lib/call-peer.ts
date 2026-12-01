@@ -10,6 +10,7 @@
  * or takes it off, so nothing is negotiated again and the two sides can never offer at once.
  */
 import { assembler, parseCallData, pieces, type CallData, type CallSignal } from './call';
+import { audioEnergy } from './auto-stop';
 
 export type PeerState = 'connecting' | 'connected' | 'failed';
 
@@ -158,6 +159,16 @@ export class PeerLink {
 	}
 
 	get open() { return this.#channel?.readyState === 'open'; }
+
+	/** All the sound this connection has carried so far, both ways (`audioEnergy`); `undefined` when the browser doesn't say. */
+	async audioEnergy(): Promise<number | undefined> {
+		if (this.#closed || typeof this.#pc.getStats !== 'function') return undefined;
+		try {
+			return audioEnergy((await this.#pc.getStats()).values() as Iterable<{ type?: string; kind?: string; totalAudioEnergy?: number }>);
+		} catch {
+			return undefined;
+		}
+	}
 
 	/** Sends a message over the data channel, in pieces and in turn; dropped if the channel isn't open. */
 	send(message: CallData): Promise<void> {

@@ -1,12 +1,15 @@
 /**
  * Live mode for a table (see `live-saves.ts`): switched on from Recent in the Add menu, it keeps
  * going while the menu is closed and while the tab is in the background (a browser then looks
- * about once a minute, instead of every few seconds), and stops when the table is left.
+ * about once a minute, instead of every few seconds), and stops when the table is left. It pauses
+ * itself when nothing new has been saved and nobody has used the page for a while (`LIVE_IDLE_MS`),
+ * so a table left open doesn't ask the sources every few seconds for ever.
  * Whether new saves are also set down on the table is remembered by this browser; live mode
  * itself is not, so a table never starts watching by itself.
  */
 import type { FeedItem } from './table-feed';
 import { askLive, lookForFresh, LIVE_ASK_AFTER, LIVE_GRACE, LIVE_LOOK_AFTER } from './live-saves';
+import { LIVE_IDLE_MS } from './auto-stop';
 
 const ADD_KEY = 'tables-live-add';
 
@@ -16,6 +19,9 @@ export interface LiveSavesDeps {
 	/** New saves, oldest first, each time any are found. */
 	onfresh: (items: FeedItem[]) => void;
 	fetcher?: typeof fetch;
+	/** Milliseconds with nothing found and nobody about before live mode pauses itself; for tests and stories. */
+	idleAfter?: number;
+	now?: () => number;
 }
 
 export class LiveSaves {
@@ -31,11 +37,15 @@ export class LiveSaves {
 	since = $state<Date>();
 	/** Goes up each time new saves are found: a Recent list showing reads itself again. */
 	version = $state(0);
+	/** Set when live mode paused itself for want of anything happening; cleared when it is switched on again. */
+	paused = $state<Date>();
 
 	#deps: LiveSavesDeps;
 	#seen = new Set<string>();
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#run = 0;
+	/** The last time something happened: switched on, a save found, the page used (`touch`). */
+	#active = 0;
 
 	constructor(deps: LiveSavesDeps) {
 		this.#deps = deps;
@@ -66,6 +76,8 @@ export class LiveSaves {
 		clearTimeout(this.#timer);
 		const run = ++this.#run;
 		if (!next) return;
+		this.paused = undefined;
+		this.#active = this.#now();
 		this.since = new Date();
 		this.found = 0;
 		this.looked = undefined;
@@ -75,6 +87,20 @@ export class LiveSaves {
 
 	stop() {
 		this.set(false);
+	}
+
+	/** Someone is using the page: live mode keeps going. Cheap enough to call on every key and click. */
+	touch() {
+		this.#active = this.#now();
+	}
+
+	#now() {
+		return this.#deps.now?.() ?? Date.now();
+	}
+
+	/** Nothing found and nobody about for long enough: live mode switches itself off and says so. */
+	#idle() {
+		return this.#now() - this.#active >= (this.#deps.idleAfter ?? LIVE_IDLE_MS);
 	}
 
 	/** Looks now, without waiting for the next cycle: when the tab comes back into view. */
@@ -91,6 +117,7 @@ export class LiveSaves {
 	}
 
 	async #cycle(run: number) {
+		if (run === this.#run && this.#idle()) return void (this.set(false), (this.paused = new Date()));
 		if (run !== this.#run) return;
 		await askLive(this.#deps.csrf(), this.#deps.fetcher);
 		if (run !== this.#run) return;
@@ -104,6 +131,7 @@ export class LiveSaves {
 		this.looked = new Date();
 		if (fresh.length) {
 			this.found += fresh.length;
+			this.#active = this.#now();
 			this.version++;
 			this.#deps.onfresh(fresh);
 		}
