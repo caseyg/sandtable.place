@@ -22,6 +22,7 @@ import type { LinkGiven, SourceId, SourceLinkView } from '../../source-links';
 import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
 import type { AiChoice } from '../../ai-features';
+import type { SendDestination, SendResult } from './send';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
 export interface SourceBackend {
@@ -39,7 +40,7 @@ export interface SourceBackend {
 	pictureFailures?(): Promise<PictureFailures> | PictureFailures;
 	/** Has up to `count` more stored pictures read (0 stops). */
 	readPictures(count: number): Promise<PictureReading>;
-	tick(options?: { force?: boolean }): Promise<SyncReport[]>;
+	tick(options?: { force?: boolean; live?: boolean }): Promise<SyncReport[]>;
 	overview?(): Promise<SourceOverview> | SourceOverview;
 	link?(owner: string, given: LinkGiven): Promise<SourceOverview>;
 	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
@@ -49,6 +50,12 @@ export interface SourceBackend {
 	exportPage?(after: number): Promise<{ next: number | null; documents: Record<string, unknown>[] }> | { next: number | null; documents: Record<string, unknown>[] };
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
+	/** Where the person can send things from a table (`send.ts`). */
+	destinations?(): Promise<SendDestination[]>;
+	/** Sends things from a table to one of the person's places, with their own sign-in. */
+	send?(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult>;
+	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
+	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }

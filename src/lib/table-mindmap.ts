@@ -1,6 +1,6 @@
 /**
  * Mind map mode on a table: a tree of blocks joined by arrows, built and walked from the keyboard
- * (the shortcuts are Knotend's). This is the part with no canvas in it: reading the blocks and
+ * (the shortcuts are Knotend's, with MindNode's Enter: a sibling, and ⌘Enter to edit). This is the part with no canvas in it: reading the blocks and
  * arrows as a tree, where an arrow key goes, and what moving or removing a node changes. The
  * canvas side is `components/tables/canvas/mindMap.ts`; the tree is drawn by the Outline layout
  * (`table-arrange.ts`), which orders siblings by where their middles stand, top to bottom.
@@ -232,9 +232,9 @@ export function mindMapKeys(mac = true): MindKey[] {
 	return [
 		{ keys: ['↑ ↓ ← →'], label: 'Go to the next node that way', group: 'Move around' },
 		{ keys: [shift, '↑ ↓ ← →'], label: 'Select more', group: 'Move around' },
-		{ keys: ['Enter'], label: 'Edit the node, or start one with nothing selected', group: 'Build' },
+		{ keys: ['Enter'], label: 'Add a sibling, or start a node with nothing selected', group: 'Build' },
 		{ keys: ['Tab'], label: 'Add a child', group: 'Build' },
-		{ keys: [command, 'Enter'], label: 'Add a sibling', group: 'Build' },
+		{ keys: [command, 'Enter'], label: 'Edit the node (Enter or Esc ends the edit)', group: 'Build' },
 		{ keys: [shift, 'Tab'], label: 'Add a parent (over all the siblings selected)', group: 'Build' },
 		{ keys: [option, shift, '→'], label: 'Insert a node before its children', group: 'Build' },
 		{ keys: [option, shift, '←'], label: 'Insert a node after its parents', group: 'Build' },

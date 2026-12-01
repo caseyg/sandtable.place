@@ -33,9 +33,13 @@
 		onvoicechoice?: (choice: 'correct' | 'arrange' | 'commands', on: boolean) => void;
 		onpublish?: (published: boolean) => void;
 		onhistory?: () => void;
+		/** Sends what is selected to one of the person's places: `<source>:<place>`. */
+		onsend?: (value: string) => void;
+		/** Marks, or stops marking, what isn't in the person's places. */
+		onunplaced?: (on: boolean) => void;
 	}
 
-	let { state: table, ontool, onmedia, onlayout, onautolayout, onmindmap, onmindmapkeys, onadd, onorigin, ondetails, oncrop, onresetcrop, onarea, online, onselection, onscreenshot, onundo, onredo, onfit, onvoice, onvoicechoice, onpublish, onhistory }: Props = $props();
+	let { state: table, ontool, onmedia, onlayout, onautolayout, onmindmap, onmindmapkeys, onadd, onorigin, ondetails, oncrop, onresetcrop, onarea, online, onselection, onscreenshot, onundo, onredo, onfit, onvoice, onvoicechoice, onpublish, onhistory, onsend, onunplaced }: Props = $props();
 
 	let menu = $state<ContextMenu>();
 	let picker = $state<HTMLInputElement>();
@@ -85,6 +89,8 @@
 		else if (kind === 'undo') onundo?.();
 		else if (kind === 'redo') onredo?.();
 		else if (kind === 'fit') onfit?.();
+		else if (kind === 'send' && arg.includes(':')) onsend?.(arg);
+		else if (kind === 'unplaced') onunplaced?.(!table.unplaced);
 	}
 </script>
 

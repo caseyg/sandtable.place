@@ -741,6 +741,22 @@ export class SourceIndex {
 		);
 	}
 
+	/**
+	 * Which of these addresses are kept somewhere, as the page's address or the service's own (an
+	 * Are.na block's): each address found, with the sources and places it is kept in. Addresses are
+	 * matched as given, so callers ask for the forms they want matched (`addressForms`).
+	 */
+	whereAre(addresses: string[]): { address: string; source: string; places: string[] }[] {
+		if (!addresses.length) return [];
+		const wanted = JSON.stringify([...new Set(addresses)].slice(0, 5000));
+		return this.sql.all<{ url: string; open_url: string | null; source: string; places: string }>(
+			'SELECT url, open_url, source, places FROM docs WHERE url IN (SELECT value FROM json_each(?)) OR open_url IN (SELECT value FROM json_each(?))', wanted, wanted
+		).flatMap((row) => {
+			const asked = new Set(addresses);
+			return [row.url, row.open_url].filter((address): address is string => !!address && asked.has(address)).map((address) => ({ address, source: row.source, places: json<string[]>(row.places, []) }));
+		});
+	}
+
 	stats(): SourceStats[] {
 		const highlights = new Map(this.sql.all<{ source: string; count: number }>('SELECT source, count(*) AS count FROM highlights GROUP BY source').map((row) => [row.source, row.count]));
 		return this.sql.all<{ source: string; documents: number; private: number; own: number; withText: number; embedded: number; newest: string | null; synced: string | null }>(

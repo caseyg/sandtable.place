@@ -156,7 +156,7 @@ export const PDF_PAGE_CHOICES: TableMenuItem[] = [
 ];
 
 /** What can be done to whatever is selected on a table, whatever kind of thing it is. */
-export type SelectionAction = 'duplicate' | 'delete' | 'front' | 'back' | 'group' | 'ungroup' | 'tags';
+export type SelectionAction = 'duplicate' | 'delete' | 'front' | 'back' | 'group' | 'ungroup' | 'tags' | 'markdown';
 
 /** Which of the less common ones apply: grouping needs two things, ungrouping a group, tags something that has them (a post, a bookmark, a Readwise item). */
 export interface SelectionArrange {
@@ -165,14 +165,15 @@ export interface SelectionArrange {
 	ungroup?: boolean;
 }
 
-/** The selection bar's ⋯ menu, and the same rows in the right-click menu: tags, order, then grouping. */
+/** The selection bar's ⋯ menu, and the same rows in the right-click menu: tags, order, grouping, then copying it as an outline. */
 export function selectionMore(arrange: SelectionArrange = {}): TableMenuItem[] {
 	return [
 		...(arrange.tags ? [{ value: 'tags', label: 'Tags', icon: 'hash' as const }] : []),
 		{ value: 'front', label: 'Bring to front', icon: 'bring-front' },
 		{ value: 'back', label: 'Send to back', icon: 'send-back' },
 		...(arrange.group ? [{ value: 'group', label: 'Group', icon: 'group' as const, group: 'Group' }] : []),
-		...(arrange.ungroup ? [{ value: 'ungroup', label: 'Ungroup', icon: 'ungroup' as const, group: 'Group' }] : [])
+		...(arrange.ungroup ? [{ value: 'ungroup', label: 'Ungroup', icon: 'ungroup' as const, group: 'Group' }] : []),
+		{ value: 'markdown', label: 'Copy as Markdown', icon: 'list', group: 'Copy' }
 	];
 }
 
@@ -247,6 +248,10 @@ export interface TableContextState {
 	pdf?: boolean;
 	/** Pictures and videos can be added from this device. */
 	media?: boolean;
+	/** The Send to menu for what is selected (`$lib/table-send`), its values `<source>:<place>`; left out or empty, it isn't offered. */
+	send?: TableMenuItem[];
+	/** Whether what isn't in the viewer's places is marked; left out, the switch isn't offered. */
+	unplaced?: boolean;
 	voice?: { status: 'off' | 'starting' | 'listening'; correct: boolean; arrange: boolean; commands?: boolean };
 	/** Whether visitors can see the table; left out, it can't be published from here. */
 	published?: boolean;
@@ -259,7 +264,7 @@ export interface TableContextState {
  * The canvas's right-click menu: everything the toolbar does, by the same names. What applies to
  * the selection comes first; layouts for the whole table, the tools and the rest follow.
  * Values: `layout:<scope>:<layout>`, `auto`, `tool:<id>`, `more:<More value>`, `voice[:<choice>]`,
- * `post:<as>`, and `area:<layout>`, `add`, `origin`, `details`, `select:<SelectionAction>`, `screenshot`, `pdf:<first|all>`, `crop`, `crop-reset`, `mindmap`, `mindmap-keys`, `undo`, `redo`, `fit`, `history`, `publish`.
+ * `post:<as>`, `send:<source>:<place>`, `unplaced`, and `area:<layout>`, `add`, `origin`, `details`, `select:<SelectionAction>`, `screenshot`, `pdf:<first|all>`, `crop`, `crop-reset`, `mindmap`, `mindmap-keys`, `undo`, `redo`, `fit`, `history`, `publish`.
  */
 export function contextItems(state: TableContextState): TableContextItem[] {
 	const scopes = layoutScopes(state.selection);
@@ -292,6 +297,10 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 			{ value: 'heads', label: 'Arrowheads', icon: 'arrow-end', items: LINE_HEADS.map(({ value, label, icon }) => ({ value: `heads:${value}`, label, icon, radio: true, checked: state.line!.heads === value })) },
 			{ value: 'dash', label: 'Line', icon: 'line-dashed', items: LINE_DASHES.map(({ value, label, icon }) => ({ value: `dash:${value}`, label, icon, radio: true, checked: state.line!.dash === value })) }
 		);
+	}
+	if (state.send?.length && state.selection.length) {
+		const send = (item: TableMenuItem): TableContextItem => ({ value: `send:${item.value}`, label: item.label, ...(item.items ? { items: item.items.map(send) } : {}) });
+		items.push({ value: 'send', label: 'Send to', icon: 'send', items: state.send.map(send) });
 	}
 	if (state.arrange && state.selection.length) {
 		items.push(
@@ -327,6 +336,7 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 		{ value: 'redo', label: 'Redo', icon: 'redo', disabled: !state.canRedo, group: 'view' },
 		{ value: 'fit', label: 'Fit to screen', icon: 'fit', group: 'view' }
 	);
+	if (state.unplaced !== undefined) items.push({ value: 'unplaced', label: 'Mark what isn’t in your places', icon: 'eye', checked: state.unplaced, group: 'view' });
 	if (state.history) items.push({ value: 'history', label: 'History', icon: 'history', group: 'publish' });
 	if (state.published !== undefined) items.push({ value: 'publish', label: state.published ? 'Unpublish' : 'Publish', icon: 'globe', hint: state.published ? 'Make this a draft only you can see' : 'Let anyone see this table', group: 'publish' });
 	return items;

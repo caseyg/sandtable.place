@@ -14,7 +14,8 @@
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 	import { hashItem } from '$lib/table-search';
 	import { withOwnerSources } from '$lib/table-sources';
-	import { likeKey, recentFeed, similarBlocks, type LikeThing } from '$lib/table-feed';
+	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
+	import { LiveSaves } from '$lib/live-saves.svelte';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
 	import type { TableCamera } from '$lib/table-camera';
@@ -25,7 +26,7 @@
 	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage } from '$lib/table-render';
 	/** Sandtable has no wiki: no block's page is read through one. */
 	const wikiHref = () => null;
-	import { blockKey, isBlockKind, type Block, type LinkAs, type TableSummary } from '$lib/tables';
+	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { Call } from '$lib/call.svelte';
 	import { callIce, callInvite, callRoom } from '$lib/call-client';
@@ -34,7 +35,12 @@
 	import { here, yields } from '$lib/here.svelte';
 	import { browserSource, streamSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
 	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
+	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
+	import { SUMMARY_PATH, transcriptSummarizer } from '$lib/transcript';
+	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
+	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
+	import { addressesToCheck, loadDestinations, notInPlaces, sendChoice, sendItems, sendMenu, sendSummary, sendTo, type SendDestination } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
 	// The layout gives each table its own page; saves keep to the table this page opened,
@@ -73,6 +79,39 @@
 	const pinned = $derived(pinnedWanted && !narrow);
 	// The week's feed: what the signed-in person saved lately, from their own copy.
 	const recent = $derived(recentFeed({ saves: !!session?.user }));
+
+	/**
+	 * Live mode: while it is on, what the signed-in person saves elsewhere turns up in Recent within
+	 * a minute or so, and, if they chose, is set down on the table, each next to the one before.
+	 */
+	const live = new LiveSaves({ csrf: () => session?.csrf ?? '', onfresh: setDownFresh });
+	/** The last thing live mode set down: the next goes beside it. */
+	let liveLast: Block | undefined;
+	function setDownFresh(items: FeedItem[]) {
+		if (!live.add || !working || !api) return;
+		const there = placedTest(view.placed);
+		const blocks = items.map((item) => item.block).filter((block) => !there(block));
+		if (!blocks.length) return;
+		api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
+		liveLast = blocks[blocks.length - 1];
+	}
+	// Only someone signed in has saves to watch; leaving the table stops it.
+	$effect(() => {
+		if (!session?.user) live.stop();
+	});
+	onMount(() => {
+		const back = () => window.document.visibilityState === 'visible' && live.poke();
+		window.document.addEventListener('visibilitychange', back);
+		return () => {
+			window.document.removeEventListener('visibilitychange', back);
+			live.stop();
+		};
+	});
+	/** Opens the Add menu on Recent, where live mode is switched and shows what it found. */
+	function showRecent() {
+		pickerTab = 'recent';
+		showAdding(true);
+	}
 
 	function remember(showing = adding) {
 		try {
@@ -315,10 +354,43 @@
 	// Known words come from the site, so they are the same on every device.
 	$effect(() => { if (session?.user) void voice.syncWords(); });
 	const logVoice = voiceLogger(() => session?.csrf ?? '');
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
+	/**
+	 * Transcripts (`$lib/transcript`): a call lives on the table as a block of its own while the owner
+	 * is on it, and a voice note written as one transcript goes into that block, or one of its own.
+	 * Only the owner's page writes them.
+	 */
+	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
+	const ownName = () => session?.user?.name || 'Me';
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), name: ownName });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink() });
 	$effect(() => callVoices.sync());
+	// The call's block, and a voice note's, kept in step with the call and the microphone.
+	$effect(() => {
+		if (!api || !editable || limited || history) return;
+		const onCall = call.joined && call.role === 'owner';
+		const people = onCall ? [ownName(), ...call.people.map((person) => person.name)] : [ownName()];
+		const writing = voice.listening && voice.shape === 'transcript';
+		untrack(() => transcripts.sync({ call: onCall, people, writing }));
+	});
+
+	/** The transcript double-clicked open, as it reads now. */
+	let openTranscript = $state<string | null>(null);
+	let transcriptView = $state<TranscriptView | undefined>();
+	$effect(() => { if (view.transcript) openTranscript = view.transcript; });
+	$effect(() => {
+		const opened = openTranscript;
+		if (!api || !opened) return void (transcriptView = undefined);
+		return api.watchTranscript(opened, (next) => {
+			transcriptView = next;
+			if (!next) openTranscript = null;
+		});
+	});
+	const summarizeTranscript = transcriptSummarizer(() => session?.csrf ?? '', `${SUMMARY_PATH}?table=${encodeURIComponent(id)}`);
+	function closeTranscript() {
+		openTranscript = null;
+		api?.closeTranscript();
+	}
 	$effect(() => {
 		const on = voice.listening;
 		if (call.joined && call.role === 'owner') untrack(() => call.send({ type: 'listening', on }));
@@ -463,6 +535,8 @@
 	name = data.table?.name ?? '';
 	published = data.table?.published !== false;
 	document = data.table?.document ?? null;
+	/** A table never saved yet: it starts in mind map mode once its owner's canvas is ready. */
+	let fresh = !!data.table && !data.table.document && !seed;
 
 	onMount(() => watchKeyboardGhost());
 
@@ -506,6 +580,7 @@
 			window.removeEventListener('pagehide', leaving);
 			voice.stop();
 			callVoices.stop();
+			transcripts.stop();
 			phone.removeEventListener('change', fit);
 			// Leaving for another page (or another table): save what's waiting now.
 			leaving();
@@ -526,6 +601,11 @@
 	function onready(ready: TableApi) {
 		api = ready;
 		ready.subscribe((state) => (view = state));
+		// A new table, opened by its owner, starts in mind map mode: notes are typed straight in as a tree.
+		if (fresh && session?.mode === 'owner' && editable) {
+			fresh = false;
+			if (view.empty) ready.setMindMap(true);
+		}
 		ready.subscribeSelectionBox((box) => (selectionBox = box));
 		// The demo's sample table is set out the first time it opens.
 		if (seed?.length && view.empty) {
@@ -806,6 +886,87 @@
 
 	const selectionArrange = $derived(view.arrange ? { ...view.arrange, tags: false } : undefined);
 
+	/** Where the signed-in person can send things: their linked Are.na, Raindrop and Readwise, and the places in each. */
+	let destinations = $state.raw<SendDestination[]>([]);
+	let sending = $state(false);
+	const signedIn = $derived(!!session?.user);
+	$effect(() => {
+		if (!working || !signedIn || limited) return;
+		void loadDestinations().then((found) => (destinations = found)).catch(() => {});
+	});
+	/** The Send to menu for what is selected: only the places that can keep some of it. */
+	const sendable = $derived.by(() => {
+		void selectionKey;
+		if (!view.selection.length || !destinations.length || !api) return [];
+		return sendMenu(destinations, sendItems(untrack(() => api!.selectedThings())));
+	});
+	let sentNote: ReturnType<typeof setTimeout> | undefined;
+	/** Sends what is selected to one place (`<source>:<place>`), and says how it went where the table's status goes. */
+	async function send(value: string) {
+		const choice = sendChoice(value);
+		const items = sendItems(api?.selectedThings() ?? []);
+		if (!choice || !items.length || !session?.csrf || sending) return;
+		const destination = destinations.find((one) => one.source === choice.source);
+		const place = destination?.places.find((one) => one.id === choice.place);
+		const where = place && destination ? (destination.source === 'readwise' ? place.name : `${place.name} on ${destination.name}`) : 'there';
+		sending = true;
+		clearTimeout(sentNote);
+		postError = `Sending to ${where}…`;
+		try {
+			const result = await sendTo(session.csrf, choice.source, choice.place, items);
+			postError = sendSummary(result, where);
+			if (unplaced && result.urls.length) {
+				const sent = new Set(result.urls);
+				unplaced = new Set([...unplaced].filter((url) => !sent.has(url)));
+				api?.markUnplaced(unplaced);
+			}
+		} catch {
+			postError = 'That didn’t go through. Try again in a moment.';
+		} finally {
+			sending = false;
+			sentNote = setTimeout(() => (postError = ''), 8000);
+		}
+	}
+
+	/** While on, what on the table isn't in any of the viewer's places is marked; the addresses missing, once asked. */
+	let marking = $state(false);
+	let unplaced = $state.raw<Set<string> | null>(null);
+	let asking = $state(false);
+	async function askUnplaced() {
+		if (!api) return;
+		const canvas = api;
+		asking = true;
+		try {
+			const missing = await notInPlaces(addressesToCheck(canvas.blocks())).catch(() => null);
+			if (!marking) return;
+			if (!missing) {
+				setMarking(false);
+				postError = 'Link your places from your account page to see what isn’t in them.';
+				return;
+			}
+			unplaced = missing;
+			canvas.markUnplaced(missing);
+		} finally {
+			asking = false;
+		}
+	}
+	function setMarking(on: boolean) {
+		marking = on;
+		if (!on) {
+			unplaced = null;
+			api?.markUnplaced(new Set());
+		}
+	}
+	// Asked again as things come and go from the table.
+	$effect(() => {
+		void view.placed;
+		if (marking && api) untrack(() => void askUnplaced());
+	});
+	$effect(() => () => {
+		clearTimeout(sentNote);
+		untrack(() => api)?.markUnplaced(new Set());
+	});
+
 	function layout(value: string, scope: LayoutScope) {
 		const op = layoutOp(value, scope, view.selection.map((item) => item.id));
 		if (op) void api?.perform(op);
@@ -897,6 +1058,8 @@
 					pdf: isPdf(view.selected),
 					origin: origin ?? undefined,
 					media: true,
+					send: limited ? undefined : sendable,
+					unplaced: signedIn ? marking : undefined,
 					voice: !limited && data.ai?.voice ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
 					history: !limited
@@ -923,6 +1086,8 @@
 				onvoicechoice={(choice, on) => (voice[choice] = on)}
 				onpublish={publish}
 				onhistory={() => void openHistory()}
+				onsend={(value) => void send(value)}
+				onunplaced={setMarking}
 			/>
 		{/if}
 		{#if history}
@@ -979,6 +1144,11 @@
 			onstop={() => { if (drawing) drawing.stop = true; }}
 			onselection={selectionAction}
 			arrange={selectionArrange}
+			send={limited ? undefined : sendable}
+			onsend={(value) => void send(value)}
+			{sending}
+			unplaced={signedIn ? { on: marking, count: unplaced?.size, busy: asking } : undefined}
+			onunplaced={setMarking}
 			{selectionBox}
 			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, grow: voice.grow, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
 			onvoice={voice.toggle}
@@ -1012,6 +1182,7 @@
 					pdf={isPdf(source)}
 					{shooting}
 					{recent}
+					live={session.user ? live : undefined}
 					similar={session.user && data.ai?.similar ? ownerSimilar : undefined}
 					{pinned}
 					onpin={pin}
@@ -1024,6 +1195,26 @@
 					onclose={() => showAdding(false)}
 				/>
 			</div>
+		{/if}
+		{#if live.on && !(adding && pickerTab === 'recent')}
+			<!-- Live mode carries on with the Add menu closed: this says so, and opens Recent. -->
+			<div class="dock dock--live">
+				<button type="button" class="live-pill" onclick={showRecent} title="Watching for new saves{live.add ? ' and adding them to the table' : ''}. Open Recent">
+					<span class="live-dot" aria-hidden="true"></span>Live{#if live.found}<span class="live-count">{live.found} new</span>{/if}
+				</button>
+			</div>
+		{/if}
+		{#if openTranscript && transcriptView}
+			{@const opened = transcriptView}
+			<TranscriptPanel
+				title={opened.title}
+				lines={opened.lines}
+				standing={opened.state}
+				onquotes={working ? (lines) => api?.pullQuotes(opened.id, lines) : undefined}
+				summarize={working && session?.user && data.ai?.voice ? () => summarizeTranscript({ title: opened.title, lines: opened.lines }) : undefined}
+				onsummary={(markdown) => void api?.addSummary(opened.id, markdown)}
+				onclose={closeTranscript}
+			/>
 		{/if}
 		{#if data.pass?.callNeedsSignIn}
 			<div class="dock dock--call call-sign-in">
@@ -1082,6 +1273,51 @@
 		.dock--keys {
 			display: none;
 		}
+	}
+
+	/* Live mode, while the Add menu doesn't show it: a pill under the navigation, in the corner the call and the Add menu leave free. */
+	.dock--live {
+		top: calc(var(--nav-lane) + var(--space-4));
+		left: var(--nav-inset);
+	}
+
+	.live-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-1) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--bg-primary);
+		color: inherit;
+		font: inherit;
+		font-size: var(--fs-sm);
+		cursor: pointer;
+	}
+
+	.live-dot {
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		background: #e5484d;
+		animation: live-pulse 2s ease-in-out infinite;
+	}
+
+	@keyframes live-pulse {
+		50% {
+			opacity: 0.35;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.live-dot {
+			animation: none;
+		}
+	}
+
+	.live-count {
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
 	}
 
 	/* The Add menu kept open as a sidebar (a SidePanel down the right): the canvas ends beside it. */

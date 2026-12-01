@@ -25,6 +25,7 @@ import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-feature
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
+import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
 
 export interface SourceStoreEnv extends EmbedEnv {
@@ -38,8 +39,10 @@ export interface SourceStoreEnv extends EmbedEnv {
 const CONTINUE_AFTER = 12;
 /** Set while a sync the owner asked for is under way. */
 const MANUAL = 'sync:manual';
-/** Set until the round a forced sync asked for has begun. */
+/** Set until the round a forced sync asked for has begun: `true` for every source now, `'live'` for those not synced in the last minute. */
 const FORCED = 'sync:forced';
+/** Minutes between passes of one source while a table is watching for new saves (live mode). */
+const LIVE_EVERY_MINUTES = 1;
 /** How many more pictures the owner asked to have read for their words; none are read in bulk without it. */
 const READ_BUDGET = 'read:budget';
 /** A trial's worth of pictures; a larger ask is for them all. */
@@ -76,6 +79,10 @@ const INDEXING = 'indexing';
 const SURVEYS = 'surveys';
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
+/** Addresses the person sent somewhere from a table, so they count as kept before the next sync brings them in. */
+const SENT = 'sent';
+/** As many sent addresses as are remembered; the sync has them long before this many more are sent. */
+const SENT_MAX = 2000;
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
 
@@ -221,6 +228,55 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return this.overview();
 	}
 
+	/** Where the person can send things from a table: what they linked, with the places last surveyed. */
+	async destinations(): Promise<SendDestination[]> {
+		const links = this.links();
+		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+		// A source never surveyed is looked at once, so its places can be offered.
+		for (const source of ['arena', 'raindrop'] as const) if (links[source]?.auth?.token && !surveys[source]) await this.survey(source).catch(() => null);
+		return destinations(links, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
+	}
+
+	/** Sends things from a table to one of the person's places, with their own sign-in. */
+	async send(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult> {
+		this.claim(owner);
+		const source = given.source;
+		const empty: SendResult = { sent: 0, skipped: 0, failed: 0, urls: [] };
+		if (!isSendSource(source) || typeof given.place !== 'string') return { ...empty, error: 'No such place.' };
+		const link = this.links()[source];
+		if (!link || (source === 'readwise' ? !link.token : !link.auth?.token)) return { ...empty, error: 'Link it from your account page first.' };
+		const items = cleanItems(given.items);
+		if (!items.length) return { ...empty, error: 'Nothing selected can be sent.' };
+		const context = this.context(source);
+		const result = await sendItems({ env: this.raw as never, link, fetcher: context.fetcher, now: () => Date.now(), saveAuth: context.saveAuth }, source, given.place, items);
+		if (result.urls.length) {
+			const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+			for (const url of result.urls) {
+				const key = sameAddress(url);
+				sent[key] = [...new Set([...(sent[key] ?? []), source])];
+			}
+			const keys = Object.keys(sent);
+			for (const key of keys.slice(0, Math.max(0, keys.length - SENT_MAX))) delete sent[key];
+			this.index.setState(SENT, sent);
+		}
+		return result;
+	}
+
+	/** Which of these addresses are kept in any of the person's places, or were sent to one: each with the sources it is in. */
+	whereAre(urls: string[]): Record<string, string[]> {
+		const asked = urls.filter((url) => typeof url === 'string' && url.length <= 2000).slice(0, 500);
+		const formsOf = new Map(asked.map((url) => [url, addressForms(url)]));
+		const found = new Map<string, Set<string>>();
+		for (const row of this.index.whereAre([...formsOf.values()].flat())) found.set(row.address, (found.get(row.address) ?? new Set()).add(row.source));
+		const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+		const out: Record<string, string[]> = {};
+		for (const [url, forms] of formsOf) {
+			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? [])]);
+			if (sources.size) out[url] = [...sources];
+		}
+		return out;
+	}
+
 	/** A page of everything kept, for the person's download. */
 	exportPage(after: number) { return this.index.exportPage(after); }
 	/** The kept picture files, by hash, for the download. */
@@ -319,17 +375,23 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	 * Asks for syncing to carry on. The work itself is done in the object's alarm, never in this
 	 * call: a caller that goes away (a request that has answered, a cron run that has ended) takes
 	 * its call's work with it, which once left a first copy stuck after one page.
-	 * `force` starts a pass even when one finished a moment ago.
+	 * `force` starts a pass even when one finished a moment ago. `live` is a table watching for new
+	 * saves: a round soon, in which each source that wasn't synced in the last minute is.
 	 */
-	async tick(options: { force?: boolean } = {}): Promise<SyncReport[]> {
+	async tick(options: { force?: boolean; live?: boolean } = {}): Promise<SyncReport[]> {
 		// Only production syncs by itself (`SOURCES_SYNC`). Anywhere else, such as a branch preview, a sync runs
 		// when the owner asks for one, and then carries on until that pass is done: every copy of the
 		// site syncing on its own would spend the services' rate limits many times over.
 		if (options.force) { this.index.setState(MANUAL, true); this.index.setState(FORCED, true); }
+		else if (options.live && this.index.state<boolean>(INDEXING) === true && this.index.state<boolean | 'live'>(FORCED) !== true) {
+			// Watching is asking, on a preview too: one round, of syncing only. A forced round already asked for stays forced.
+			this.index.setState(FORCED, 'live');
+		}
 		if (this.index.state<boolean>(INDEXING) !== true) return [];
-		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) return [];
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && !options.live) return [];
 		const due = await this.ctx.storage.getAlarm();
-		if (options.force || due === null) await this.ctx.storage.setAlarm(Date.now() + 100);
+		// A round already coming within a few seconds does for a live one.
+		if (options.force || due === null || (options.live && due > Date.now() + 5000)) await this.ctx.storage.setAlarm(Date.now() + 100);
 		return [];
 	}
 
@@ -343,7 +405,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return page;
 	}
 
-	private async round(force: boolean): Promise<SyncReport[]> {
+	private async round(force: boolean | 'live'): Promise<SyncReport[]> {
 		const raw = this.env.STATE as RawStore | undefined;
 		const reports: SyncReport[] = [];
 		for (const plugin of SOURCE_PLUGINS) {
@@ -351,7 +413,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!plugin.configured(context.link)) continue;
 			this.index.setState(DOING, `sync:${plugin.id}`);
 			// One source's trouble is its own: the others still get their turn.
-			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
+			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force === 'live' ? LIVE_EVERY_MINUTES : force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
 				console.error(JSON.stringify({ event: 'source_sync_failed', source: plugin.id, error: (error as Error)?.name, message: String((error as Error)?.message ?? '').slice(0, 160) }));
 				return { source: plugin.id, steps: 0, added: 0, changed: 0, removed: 0, done: false, failed: true };
 			});
@@ -360,6 +422,13 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...report }));
 		}
 		const fetching = reports.some((report) => !report.done && !report.failed && !report.busy);
+		// A table watching for new saves asks about once a minute: its round only syncs, and sets off no
+		// rounds of its own after it (pages, likeness and pictures wait for the cron or a sync someone asked
+		// for). Only a pass that has more pages to fetch carries on, as any pass does.
+		if (force === 'live' && !this.index.state<boolean>(MANUAL)) {
+			if (fetching && this.env.SOURCES_SYNC === 'true') await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
+			return reports;
+		}
 		// Pages and likeness wait until every source has what it can fetch for now: the copy itself comes first, and
 		// the two kinds of work never share the Worker's memory in one round.
 		this.index.setState(DOING, 'pages');
@@ -469,14 +538,15 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	/** A round of syncing: each source a few steps, then a few thin links' pages, then a batch of embeddings. Alarms never overlap, so neither do rounds. */
 	async alarm(): Promise<void> {
 		if (this.index.state<boolean>(INDEXING) !== true) return;
-		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) {
+		const asked = this.index.state<boolean | 'live'>(FORCED);
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && asked !== 'live') {
 			// Where nothing syncs by itself (a preview), pictures asked for are still read, and nothing else is set off.
 			const more = await this.readRound().catch(() => false);
 			this.index.setState(DOING, '');
 			if (more) await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
 			return;
 		}
-		const force = this.index.state<boolean>(FORCED) === true;
+		const force = asked === true ? true : asked === 'live' ? 'live' : false;
 		if (force) this.index.setState(FORCED, false);
 		const died = this.index.state<string>(DOING);
 		if (died) console.error(JSON.stringify({ event: 'source_round_died', during: died }));

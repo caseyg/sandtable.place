@@ -64,6 +64,25 @@ export interface VoiceOptions {
 	 * it, so two people speaking at once don't set things out over each other.
 	 */
 	turn?: <T>(work: () => Promise<T>) => Promise<T>;
+	/**
+	 * Where a voice note written as one transcript (`shape: 'transcript'`) goes: the call's block on
+	 * a call, or one of its own. Left out, or answering nothing, notes are blocks as before.
+	 */
+	transcript?: () => TranscriptSink | undefined;
+	/** The owner's name, for their passages in a transcript; a guest's is `speaker`. */
+	name?: () => string;
+}
+
+/** A transcript block as a voice note writes into it (`$lib/transcript`, `canvas/transcriptBlocks`). */
+export interface TranscriptSink {
+	/** Words still arriving from someone; empty when there are none. */
+	live(by: string, words: string): void;
+	/** A finished passage, at the time it began; answers its place, for a correction to find it. */
+	add(by: string, text: string, said: number): number;
+	/** A correction of the passage at that place, kept only while it still reads as heard. */
+	rewrite(place: number, heard: string, text: string): void;
+	/** A passage is being tidied by a model (+1), or is done (-1). */
+	thinking(change: number): void;
 }
 
 const KEY = 'tables-voice';
@@ -271,7 +290,7 @@ export class VoiceNotes extends VoiceListening {
 	 * voice note is told its new id, which is returned.
 	 */
 	#cast(canvas: VoiceCanvas, id: string, from: string | null | undefined): string {
-		const as = this.#shape === 'auto' ? (from && canvas.kind(from) === 'note' ? 'note' : 'text') : this.#shape;
+		const as = this.#shape === 'auto' ? (from && canvas.kind(from) === 'note' ? 'note' : 'text') : this.#shape === 'transcript' ? 'text' : this.#shape;
 		const made = as === 'note' ? canvas.recast(id, as) : undefined;
 		if (!made) return id;
 		this.#became.set(id, made);
@@ -536,6 +555,9 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	#heard(event: VoiceEvent) {
+		// Written as one transcript: every word goes into it, nothing becomes a block of its own.
+		const sink = this.#shape === 'transcript' ? this.#options.transcript?.() : undefined;
+		if (sink) return this.#transcribe(sink, event);
 		const canvas = this.#options.canvas();
 		if (!canvas) return;
 		const { block, done } = hear(this.#block, event);
@@ -710,6 +732,73 @@ export class VoiceNotes extends VoiceListening {
 		if (chosen.length > 1 || (chosen.length === 1 && chosen[0] !== from)) return;
 		this.#focus = id;
 		canvas.show([id], false);
+	}
+
+	/** Who is speaking, as a transcript names them. */
+	#by() { return this.#options.speaker?.name ?? this.#options.name?.() ?? 'Me'; }
+
+	/**
+	 * A voice note written as one transcript: words still arriving show in it as they come, and a
+	 * pause makes them a passage of it, tidied by a model when that is chosen. Of the spoken
+	 * commands only those about the voice note itself are heard ("that's all", "use text blocks"):
+	 * a meeting is written down, not carried out.
+	 */
+	#transcribe(sink: TranscriptSink, event: VoiceEvent) {
+		const { block, done } = hear(this.#block, event);
+		this.#block = block;
+		const text = blockText(block);
+		const by = this.#by();
+		if (!done) {
+			if (text && !this.#spoke) { this.#spoke = Date.now(); this.#passages++; }
+			if (text) sink.live(by, text);
+			return;
+		}
+		this.#block = { settled: '', partial: '' };
+		const said = this.#spoke || Date.now();
+		this.#spoke = 0;
+		sink.live(by, '');
+		if (!text) return;
+		const passage: VoiceLogEntry = { n: this.#passages, heard: text, spoke_ms: Date.now() - said, transcript: true };
+		if (this.#commands && !this.#options.speaker) {
+			if (endsSession(text)) {
+				this.#log('passage', { ...passage, was: 'that’s all' });
+				return this.stop();
+			}
+			const shape = shapeCommand(text);
+			if (shape) {
+				this.shape = shape;
+				this.did = { text: VOICE_SHAPE_SAID[shape] };
+				this.#tally.commands++;
+				this.#log('passage', { ...passage, was: 'shape, without a model', did: this.did.text });
+				return;
+			}
+		}
+		const place = sink.add(by, text, said);
+		this.#tally.notes++;
+		const refine = this.#correct ? this.#options.refine : undefined;
+		if (!refine) return this.#log('passage', { ...passage, was: 'transcript, as heard' });
+		this.thinking++;
+		sink.thinking(1);
+		const began = Date.now();
+		const asked = refine({ text, correct: true, connect: false, trace: `${this.#trace}.${passage.n}`, ...(this.#words.length ? { words: this.#words } : {}) });
+		// Corrections are written in the order the passages were said.
+		this.#settling = this.#settling
+			.then(async () => {
+				const answer = await asked;
+				if (answer?.usage) { const used = answer.usage; this.#spend((usage) => addText(usage, used)); }
+				const tidy = answer ? [answer.text, ...(answer.more ?? [])].filter(Boolean).join(' ') : '';
+				if (tidy && tidy !== text) sink.rewrite(place, text, tidy);
+				if (!answer) this.notice = 'No model is set up here to correct the text, so it stays as heard.';
+				this.#log('passage', { ...passage, was: answer ? 'transcript' : 'transcript, as heard (no answer)', ask_ms: Date.now() - began, ...(tidy ? { text: tidy } : {}) });
+			})
+			.catch((error) => {
+				this.notice = 'The text couldn’t be corrected just now, so it stays as heard.';
+				this.#log('passage', { ...passage, was: 'transcript, as heard', error: String((error as Error)?.message ?? error).slice(0, 200) });
+			})
+			.finally(() => {
+				this.thinking = Math.max(0, this.thinking - 1);
+				sink.thinking(-1);
+			});
 	}
 
 	/** Asks a model about a block: what it should read, what it follows, and whether part of it was a command. Never throws. */

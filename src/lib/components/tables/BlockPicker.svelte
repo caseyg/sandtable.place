@@ -2,6 +2,7 @@
 	import { flushSync, tick, untrack } from 'svelte';
 	import { blockKey, mergeBlocks, placedTest, typedLink, type Block, type LinkAs } from '$lib/tables';
 	import { likeKey, type FeedItem, type LikeThing } from '$lib/table-feed';
+	import type { LiveSaves } from '$lib/live-saves.svelte';
 	import { linkedBlock } from '$lib/table-sources';
 	import { siftPieces } from '$lib/table-pieces';
 	import type { SearchPart, SourceFilter } from '$lib/table-sources';
@@ -41,6 +42,8 @@
 		 * day, newest first, for a roundup of the week.
 		 */
 		recent?: (since: Date) => Promise<FeedItem[]>;
+		/** Live mode for Recent: watching for new saves while the table is open. */
+		live?: LiveSaves;
 		/**
 		 * Everything selected on the table, to find the like of: blocks, and stickies and text
 		 * boxes by their words. Left out, it is `source` alone.
@@ -80,7 +83,7 @@
 		filter?: SourceFilter;
 	}
 
-	let { search, onadd, ongoto, onclose, placed = [], source, like, linkFrom, sourceFrom, onaddlinked, pieces, onscreenshot, pdf = false, shooting = false, owner = false, recent, similar, pinned = false, onpin, prefer, onlisted, numbered = false, tab = $bindable(), query = $bindable(''), filter = $bindable('all') }: Props = $props();
+	let { search, onadd, ongoto, onclose, placed = [], source, like, linkFrom, sourceFrom, onaddlinked, pieces, onscreenshot, pdf = false, shooting = false, owner = false, recent, live, similar, pinned = false, onpin, prefer, onlisted, numbered = false, tab = $bindable(), query = $bindable(''), filter = $bindable('all') }: Props = $props();
 
 	const onTable = $derived(placedTest(placed));
 	/** A list's lines: the same link from several sources as one, and what is on the table in gray. */
@@ -284,7 +287,7 @@
 	{:else if showing === 'similar' && thingsKey}
 		<BlockList groups={[{ rows: alikeRows }]} onadd={linked(linkFrom, 'alike')} {ongoto} link={linkFrom} linkAs="alike" {numbered} busy={alike === null} />
 	{:else if showing === 'recent' && recent}
-		<BlockFeed load={recent} {onadd} {ongoto} {placed} />
+		<BlockFeed load={recent} {onadd} {ongoto} {placed} {live} />
 	{:else}
 		<!-- One box for both: words search, and an address is added as a link. -->
 		<form class="search" bind:this={searchForm} onsubmit={addLink}>

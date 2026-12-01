@@ -292,6 +292,13 @@
 		outline-offset: 2px;
 	}
 
+	/* Something not in any of the viewer's places yet, while they ask to see what isn't. */
+	.table-canvas :global(.site-block--unplaced) {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 5px;
+		border-radius: 4px;
+	}
+
 	/* The whole of a picture being cropped, faint behind the part kept. */
 	.table-canvas :global(.site-block-ghost) {
 		position: absolute;

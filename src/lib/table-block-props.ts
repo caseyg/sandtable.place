@@ -8,6 +8,7 @@ import { quoteSize } from './table-pieces';
 import { cardSize, isCard } from './table-card';
 import { clippingSize, isClipping } from './table-clipping';
 import { isSocialPiece, isSourcePost, socialSize } from './table-post-source';
+import { TRANSCRIPT_SIZE } from './transcript';
 
 /** A block's props: the `Block` it shows, with '' for anything it lacks, and its size. */
 export interface SiteBlockProps {
@@ -36,6 +37,7 @@ export interface SiteBlockProps {
 /** The size a block starts at: covers are portrait, pictures landscape, text square. */
 export function blockSize(block: Block): { w: number; h: number } {
 	if (isCard(block)) return cardSize(block);
+	if (block.kind === 'transcript') return { ...TRANSCRIPT_SIZE };
 	if (block.kind === 'book') return { w: 180, h: 300 };
 	if (isClipping(block)) return clippingSize(block.excerpt!);
 	if (block.kind === 'quote' && block.excerpt && !block.image) return quoteSize(block.excerpt);
