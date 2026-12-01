@@ -11,6 +11,7 @@
 import { createShapeId, getArrowBindings, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowShape, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import { GRID, type Box } from '$lib/table-layout';
 import { steerState } from './voiceSteer';
+import { descendantsOf } from './dropLinks';
 import { MIND_WRAP } from './TableTextShapeUtil';
 import { afterSibling, lastChild, mindGraph, mindMove, mindRemoval, mindStep, type MindDirection, type MindGraph, type MindLink } from '$lib/table-mindmap';
 
@@ -373,9 +374,29 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		});
 	});
 
+	// A node dragged takes everything that hangs from it along, as in MindNode. Only a drag by hand:
+	// the layout's own moves and changes from others at the table are left as they are.
+	let carrying = false;
+	let carried = new Set<TLShapeId>();
+	const offDrag = editor.sideEffects.registerAfterChangeHandler('shape', (prev, next, source) => {
+		if (carrying || source !== 'user' || !deps.on() || !editor.isIn('select.translating') || !isNode(next)) return;
+		const dx = next.x - prev.x, dy = next.y - prev.y;
+		const selected = editor.getSelectedShapeIds();
+		if ((!dx && !dy) || next.parentId !== prev.parentId || !selected.includes(next.id)) return;
+		// A node under two that move together moves once.
+		if (!carried.size) queueMicrotask(() => { carried = new Set(); });
+		const along = descendantsOf(editor, [next.id]).map((id) => editor.getShape(id)).filter((shape): shape is TLShape => !!shape && shape.parentId === next.parentId && !selected.includes(shape.id) && !carried.has(shape.id) && !editor.isShapeOrAncestorLocked(shape));
+		if (!along.length) return;
+		for (const shape of along) carried.add(shape.id);
+		carrying = true;
+		try { editor.updateShapes(along.map((shape) => ({ id: shape.id, type: shape.type, x: shape.x + dx, y: shape.y + dy }))); }
+		finally { carrying = false; }
+	});
+
 	window.addEventListener('keydown', onKey, true);
 	return () => {
 		window.removeEventListener('keydown', onKey, true);
 		offEdit();
+		offDrag();
 	};
 }

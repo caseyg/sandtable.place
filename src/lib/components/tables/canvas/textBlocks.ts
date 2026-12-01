@@ -2,7 +2,8 @@
  * Text blocks that behave like an outline's lines, and the canvas side of voice notes
  * (`$lib/voice-notes`):
  *
- * - dropping one text block on another makes them one (`mergeRich`), arrows and all;
+ * - dropping one text block on another makes them one (`mergeRich`), arrows and all (not in mind
+ *   map mode, where the drop moves the block under the other: `./dropLinks`);
  * - Enter in a text block divides it at the caret into two, the second just below (Shift+Enter
  *   is still a new line);
  * - `voiceCanvas` is what a voice note writes with: a block whose words change as they are
@@ -78,6 +79,11 @@ export interface TextBlockDeps {
 	openSpot(editor: Editor, size: { w: number; h: number }): { x: number; y: number };
 	/** Moves down whatever the shape lies on. */
 	pushAside(editor: Editor, id: TLShapeId): void;
+	/**
+	 * Sets a tree out as mind map mode does (`./mindMap`): the compact outline, left to right, with
+	 * curved lines, `root` staying where it is.
+	 */
+	layOutTree?(editor: Editor, ids: string[], root: string): void;
 	/** `quiet`: no step to undo of its own, so a note and the arrow and layout it brings undo as one. */
 	perform(op: VoiceOp | Extract<TableOp, { op: 'read' }>, quiet?: boolean): Promise<unknown>;
 }
@@ -206,8 +212,10 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 	 * one is used, over the whole table, so the two never pull against each other; otherwise the
 	 * note alone becomes a mind map.
 	 */
-	const setOut = (tied: TLShapeId[]) => {
+	const setOut = (given: TLShapeId[]) => {
 		const meta = editor.getDocumentSettings().meta;
+		// In mind map mode the whole tree the note grew on is set out, as the keyboard sets it out, not only this note's part.
+		const tied = mindMapOf(meta) && given.length ? tiedTo(editor, given[0], new Set(editor.getCurrentPageShapeIds())) : given;
 		// Mind map mode keeps the table itself, and holds auto layout off while it is on.
 		const kept = mindMapOf(meta) ? undefined : layoutOp(autoLayoutOf(meta) ?? '', 'table', []);
 		// Laid out from the note nothing in it hangs from, so the tree keeps its root as it grows:
@@ -219,6 +227,12 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 			return ends.start && ends.end && within.has(ends.start.toId) && within.has(ends.end.toId) ? [ends.end.toId] : [];
 		}));
 		const root = tied.find((id) => !pointedAt.has(id));
+		// In mind map mode a voice note grows the tree the way the keyboard does, so its lines curve like the rest.
+		if (mindMapOf(meta) && deps.layOutTree && root) {
+			const layOut = deps.layOutTree;
+			editor.run(() => layOut(editor, tied.map(short), short(root)));
+			return Promise.resolve();
+		}
 		return deps.perform(kept ?? { op: 'arrange', layout: 'mindmap', ids: tied.map(short), ...(root ? { root: short(root) } : {}), keepSides: true }, true);
 	};
 	/**
@@ -530,7 +544,8 @@ export function installTextBlocks(editor: Editor, deps: Pick<TextBlockDeps, 'pus
 	};
 	const onEvent = (info: TLEventInfo) => {
 		if (info.type === 'pointer' && info.name === 'pointer_move') {
-			const only = editor.isIn('select.translating') ? editor.getOnlySelectedShape() : undefined;
+			// In mind map mode a drop on a node moves the block under it instead (`./dropLinks`).
+			const only = editor.isIn('select.translating') && !mindMapOf(editor.getDocumentSettings().meta) ? editor.getOnlySelectedShape() : undefined;
 			if (!isText(only ?? undefined)) return clear();
 			carried = only!.id;
 			const over = textBlockAt(editor, editor.inputs.getCurrentPagePoint(), carried)?.id;
