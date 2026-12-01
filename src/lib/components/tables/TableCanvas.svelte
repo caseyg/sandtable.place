@@ -9,7 +9,7 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { cleanBlock, isLinkAs, type Block, type LinkAs } from '$lib/tables';
-	import { TLDRAW_LICENSE_KEY, TLDRAW_PREVIEW_LICENSE_KEY, tldrawLicenseKey, tldrawLicensed } from '$lib/tldraw-license';
+	import { TLDRAW_LICENSE_KEY, TLDRAW_PREVIEW_LICENSE_KEY, tldrawLicenseKey } from '$lib/tldraw-license';
 	import Notice from '../ui/Notice.svelte';
 	import TableWireframe from './TableWireframe.svelte';
 	import type { TableApi } from './canvas/TableEditor';
@@ -57,7 +57,6 @@
 	}
 
 	onMount(() => {
-		unlicensed = !tldrawLicensed(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, new Date(), siteKey);
 		let root: import('react-dom/client').Root | undefined;
 		let cancelled = false;
 		// React and tldraw load with the table page only, and never on the server.
@@ -75,6 +74,8 @@
 						licenseKey: tldrawLicenseKey(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, siteKey),
 						onChange: (next: () => unknown) => onchange?.(next),
 						onMenu: (point: { x: number; y: number }) => menu(point),
+						// The notice follows tldraw's own check of the key, not a guess from the host's name.
+						onLicense: (wanting: boolean) => (unlicensed = wanting),
 						onReady: (ready: TableApi) => {
 							api = ready;
 							onready?.(ready);

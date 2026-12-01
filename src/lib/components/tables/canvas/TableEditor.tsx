@@ -253,6 +253,8 @@ export interface TableEditorProps {
 	/** Told at each change the person makes; `document` reads the canvas as it then is, when it is wanted (to save it). */
 	onChange?: (document: () => unknown) => void;
 	onReady?: (api: TableApi) => void;
+	/** Whether tldraw itself found the licence wanting on this host, so it will hide the canvas after a few seconds. */
+	onLicense?: (unlicensed: boolean) => void;
 	/** A finger was held on an editable canvas: where, in the viewport. A right-click reaches the page by itself. */
 	onMenu?: (point: { x: number; y: number }) => void;
 }
@@ -1729,7 +1731,7 @@ function keepLaidOut(editor: Editor, api: TableApi) {
 const OPTIONS = { maxShapesPerPage: 20_000 };
 
 /** A table's canvas: tldraw without its own interface, drawn in the site's colours. */
-export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu }: TableEditorProps) {
+export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu, onLicense }: TableEditorProps) {
 	// Read when a press is heard, so a new handler doesn't remake the canvas.
 	const menuNow = useRef(onMenu);
 	menuNow.current = onMenu;
@@ -1739,6 +1741,12 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 	const assets = useMemo(() => tableAssetStore(() => keeperNow.current), []);
 	const onMount = useCallback(
 		(editor: Editor) => {
+			// tldraw's own verdict on the key for this host, which is what decides whether the canvas stays up.
+			const license = (editor as Editor & { licenseManager?: { state: { get(): string } } }).licenseManager;
+			const stopLicense = license ? react('licence', () => {
+				const state = license.state.get();
+				if (state !== 'pending') onLicense?.(state === 'unlicensed-production' || state === 'expired');
+			}) : () => {};
 			editor.user.updateUserPreferences({ colorScheme: 'dark' });
 			// A dot grid that blocks, notes and drawings snap to, for everyone who sees the table.
 			editor.updateInstanceState({ isGridMode: true });
@@ -1847,6 +1855,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				offText?.();
 				offMind?.();
 				offNotes?.();
+				stopLicense();
 				offDrops?.();
 				offPress?.();
 				offStray?.();
@@ -1856,7 +1865,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				editor.off('event', offEvent);
 			};
 		},
-		[editable, embedded, onChange, onReady]
+		[editable, embedded, onChange, onReady, onLicense]
 	);
 
 	const snapshot = document ? ({ document } as unknown as TLEditorSnapshot) : undefined;
