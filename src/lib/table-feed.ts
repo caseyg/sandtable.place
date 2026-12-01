@@ -15,6 +15,8 @@ export interface FeedItem {
 	source: FeedSource;
 	/** The other sources the same link was saved in. */
 	also?: FeedSource[];
+	/** Where it is kept in the person's own copy, for asking how far it has got (`$lib/live-progress`). Never put on a table. */
+	key?: string;
 }
 
 /** Every source a thing in the feed was found in. */

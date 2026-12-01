@@ -22,6 +22,7 @@ import type { LinkGiven, SourceId, SourceLinkView } from '../../source-links';
 import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
 import type { AiChoice } from '../../ai-features';
+import type { LiveProgress } from '../../live-progress';
 import type { SendDestination, SendResult } from './send';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
@@ -62,6 +63,8 @@ export interface SourceBackend {
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
+	/** Where each of these documents stands, with its block as it reads now (`$lib/live-progress`), for the owner alone. */
+	progress?(keys: string[]): Promise<LiveProgress[]>;
 }
 
 export interface SourceOverview { indexing: boolean; links: SourceLinkView[]; estimate: SourceEstimate; surveys: Partial<Record<SourceId, SourceSurvey>> }

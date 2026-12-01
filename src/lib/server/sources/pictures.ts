@@ -172,7 +172,7 @@ export interface KeepReport { kept: number; failed: number; bytes: number; left:
  * Stores pictures that have no copy yet, newest saves first, for about `ms` and at most `most`
  * pictures. One that can't be fetched is recorded and passed over. `left` says there are more.
  */
-export async function keepPending(index: SourceIndex, env: PictureEnv, { ms, most = Infinity }: { ms: number; most?: number }): Promise<KeepReport> {
+export async function keepPending(index: SourceIndex, env: PictureEnv, { ms, most = Infinity, keys }: { ms: number; most?: number; keys?: string[] }): Promise<KeepReport> {
 	const report: KeepReport = { kept: 0, failed: 0, bytes: 0, left: false };
 	if (!env.STATE || most < 1) return report;
 	const began = Date.now();
@@ -181,7 +181,7 @@ export async function keepPending(index: SourceIndex, env: PictureEnv, { ms, mos
 	let stopped = false;
 	while (!stopped && Date.now() - began < ms && report.kept < most) {
 		const before = new Date(Date.now() - KEEP_AGAIN_MS).toISOString();
-		const addresses = index.unkeptPictures(Math.min(KEEP_BATCH, most - report.kept), before);
+		const addresses = index.unkeptPictures(Math.min(KEEP_BATCH, most - report.kept), before, keys);
 		if (!addresses.length) break;
 		await Promise.all(addresses.map((address) => inTurn(async () => {
 			// Out of time: the rest are left for the next round.
@@ -205,6 +205,6 @@ export async function keepPending(index: SourceIndex, env: PictureEnv, { ms, mos
 	}
 	if (report.failed) report.why = why;
 	// After the bucket's trouble the next round waits for the next sync rather than trying at once.
-	report.left = !stopped && index.unkeptPictures(1, new Date(Date.now() - KEEP_AGAIN_MS).toISOString()).length > 0;
+	report.left = !stopped && index.unkeptPictures(1, new Date(Date.now() - KEEP_AGAIN_MS).toISOString(), keys).length > 0;
 	return report;
 }

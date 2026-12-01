@@ -347,11 +347,11 @@ export async function readPending(index: SourceIndex, env: EmbedEnv, count: numb
 }
 
 /** Embeds a batch of what has no vector yet. `left` says there is more to do. */
-export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { text?: boolean; images?: boolean } = {}): Promise<{ text: number; images: number; left: boolean }> {
+export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { text?: boolean; images?: boolean; keys?: string[] } = {}): Promise<{ text: number; images: number; left: boolean }> {
 	if (!env.AI) return { text: 0, images: 0, left: false };
 	const stamp = new Date().toISOString();
 	// What the person has turned off is never sent (`$lib/ai-features`): text for finding similar things, pictures for reading them.
-	const documents = wanted.text === false ? [] : index.unembedded('text', TEXT_ROUND);
+	const documents = wanted.text === false ? [] : index.unembedded('text', TEXT_ROUND, wanted.keys);
 	const calls: (typeof documents)[] = [];
 	for (let at = 0; at < documents.length; at += TEXT_BATCH) calls.push(documents.slice(at, at + TEXT_BATCH));
 	// Each call's documents are kept as soon as it answers, so one call failing doesn't lose the others' work.
@@ -373,7 +373,7 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 	}));
 	const failed = sent.find((call): call is PromiseRejectedResult => call.status === 'rejected');
 	if (failed) throw failed.reason;
-	const pictured = wanted.images === false || env.COOP ? [] : index.unembedded('image', IMAGE_BATCH);
+	const pictured = wanted.images === false || env.COOP ? [] : index.unembedded('image', IMAGE_BATCH, wanted.keys);
 	let images = 0;
 	// Each on its own: a picture that can't be fetched or read is marked and not tried again.
 	const one = async (document: (typeof pictured)[number]) => {

@@ -7,6 +7,7 @@
  * plugin marked them public come back. Callers must pass `owner: true` only for the signed-in
  * owner (`ownerSources` in `access.ts`).
  */
+import type { ProgressFacts } from '../../live-progress';
 import { documentKey, type LooseHighlight, type SourceDocument, type SourceHighlight, type SyncState } from './types';
 
 /** The little of a SQLite connection this needs. */
@@ -45,6 +46,10 @@ export function pictureKey(url: string): string | undefined {
 }
 /** Words of its own a link needs before its page is worth reading for more. */
 const THIN = 80;
+/** A link with few words of its own whose page hasn't been read yet (`?` is `THIN`). */
+const THIN_WHERE = "filled_at IS NULL AND words < ? AND kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND url LIKE 'http%'";
+/** Keys as a JSON list for `json_each`, or null for no filter. */
+const keysJson = (keys?: string[]) => (keys ? JSON.stringify(keys) : null);
 
 export interface SearchOptions {
 	/** True only for the signed-in owner; otherwise private documents are left out. */
@@ -416,6 +421,27 @@ export class SourceIndex {
 		};
 	}
 
+	/** The keys of what was saved since a time (by when it was saved at its source), newest first: what live mode fills in first. */
+	savedSince(since: string, limit: number): string[] {
+		return this.sql.all<{ key: string }>('SELECT key FROM docs WHERE created >= ? ORDER BY created DESC LIMIT ?', since, limit).map((row) => row.key);
+	}
+
+	/**
+	 * How far each of these documents has got (`$lib/live-progress`): whether its source is still making
+	 * it, whether its picture has a file here or was tried, whether its page is still to be read, and
+	 * whether its words and its picture have likeness. Documents not here are left out.
+	 */
+	progressFacts(keys: string[]): (ProgressFacts & { key: string })[] {
+		if (!keys.length) return [];
+		return this.sql.all<{ key: string; extra: string; image: string | null; tried: number; kept: number; unread: number; embedded: string | null; image_embedded: string | null }>(
+			`SELECT d.key, d.extra, d.image, (p.url IS NOT NULL) AS tried, (p.hash IS NOT NULL) AS kept, (d.filled_at IS NULL AND d.words < ? AND d.kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND d.url LIKE 'http%') AS unread, d.embedded, d.image_embedded
+			 FROM docs d LEFT JOIN pictures p ON p.url = d.image WHERE d.key IN (SELECT value FROM json_each(?))`, THIN, JSON.stringify(keys.slice(0, 100))
+		).map((row) => ({
+			key: row.key, making: json<Record<string, unknown>>(row.extra, {}).making === true, picture: !!row.image && /^https?:/.test(row.image), pictureTried: !!row.tried, pictureKept: !!row.kept,
+			unread: !!row.unread, wordsEmbedded: row.embedded !== null, pictureEmbedded: row.image_embedded !== null
+		}));
+	}
+
 	/** Every picture file kept, by its hash: for the download and for deleting it all. */
 	keptHashes(): string[] {
 		return this.sql.all<{ hash: string }>('SELECT DISTINCT hash FROM pictures WHERE hash IS NOT NULL').map((row) => row.hash);
@@ -439,10 +465,10 @@ export class SourceIndex {
 		this.sql.all('UPDATE docs_fts SET body = ? WHERE rowid = ?', text, row.rowid);
 	}
 
-	/** Links with few words of their own whose page hasn't been read yet, newest first. */
-	thin(limit: number): { key: string; url: string; private: boolean }[] {
+	/** Links with few words of their own whose page hasn't been read yet, newest first. With `keys`, only among those. */
+	thin(limit: number, keys?: string[]): { key: string; url: string; private: boolean }[] {
 		return this.sql.all<{ key: string; url: string; private: number }>(
-			"SELECT key, url, private FROM docs WHERE filled_at IS NULL AND words < ? AND kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND url LIKE 'http%' ORDER BY created DESC LIMIT ?", THIN, limit
+			`SELECT key, url, private FROM docs WHERE ${THIN_WHERE} AND (? IS NULL OR key IN (SELECT value FROM json_each(?))) ORDER BY created DESC LIMIT ?`, THIN, keysJson(keys), keysJson(keys), limit
 		).map((row) => ({ ...row, private: !!row.private }));
 	}
 
@@ -559,11 +585,12 @@ export class SourceIndex {
 		this.sql.all('INSERT INTO pictures (url, at, tries, why) VALUES (?1, ?2, 1, ?3) ON CONFLICT (url) DO UPDATE SET at = ?2, tries = tries + 1, why = ?3 WHERE hash IS NULL', url, now, why.slice(0, 120));
 	}
 
-	/** Pictures with no file kept yet, newest saves first: never tried, or last tried before `again` and not yet three times */
-	unkeptPictures(limit: number, again: string): string[] {
+	/** Pictures with no file kept yet, newest saves first: never tried, or last tried before `again` and not yet three times. With `keys`, only those documents' pictures. */
+	unkeptPictures(limit: number, again: string, keys?: string[]): string[] {
 		return this.sql.all<{ image: string }>(
 			`SELECT d.image, MAX(d.created) AS newest FROM docs d LEFT JOIN pictures p ON p.url = d.image
-			 WHERE d.image LIKE 'http%' AND (p.url IS NULL OR (p.hash IS NULL AND p.tries < 3 AND p.at < ?)) GROUP BY d.image ORDER BY newest DESC LIMIT ?`, again, limit
+			 WHERE d.image LIKE 'http%' AND (p.url IS NULL OR (p.hash IS NULL AND p.tries < 3 AND p.at < ?)) AND (? IS NULL OR d.key IN (SELECT value FROM json_each(?))) GROUP BY d.image ORDER BY newest DESC LIMIT ?`,
+			again, keysJson(keys), keysJson(keys), limit
 		).map((row) => row.image);
 	}
 
@@ -659,12 +686,13 @@ export class SourceIndex {
 		return { text: { total: row?.total ?? 0, done: row?.text ?? 0 }, images: { total: row?.pictured ?? 0, done: row?.images ?? 0, failed: row?.failed ?? 0 } };
 	}
 
-	/** Documents whose words (or picture) have no vector yet, newest first. */
-	unembedded(what: 'text' | 'image', limit: number): { key: string; title: string; summary: string; text: string; highlights: string; image?: string; seen?: string; private: boolean; source: string; kind: string }[] {
+	/** Documents whose words (or picture) have no vector yet, newest first. With `keys`, only among those. */
+	unembedded(what: 'text' | 'image', limit: number, keys?: string[]): { key: string; title: string; summary: string; text: string; highlights: string; image?: string; seen?: string; private: boolean; source: string; kind: string }[] {
 		const where = what === 'text' ? 'd.embedded IS NULL' : "d.image_embedded IS NULL AND d.image IS NOT NULL AND d.image != ''";
 		return this.sql.all<{ key: string; title: string; summary: string | null; text: string; highlights: string; image: string | null; seen: string | null; private: number; source: string; kind: string }>(
 			`SELECT d.key, d.title, d.summary, substr(f.body, 1, 6000) AS text, substr(f.highlights, 1, 2000) AS highlights, d.image, substr(t.text || CASE WHEN t.about IS NULL OR t.about = '' THEN '' ELSE char(10) || t.about END, 1, 2400) AS seen, d.private, d.source, d.kind
-			 FROM docs d JOIN docs_fts f ON f.rowid = d.rowid LEFT JOIN image_text t ON t.url = d.image WHERE ${where} ORDER BY d.created DESC LIMIT ?`, limit
+			 FROM docs d JOIN docs_fts f ON f.rowid = d.rowid LEFT JOIN image_text t ON t.url = d.image WHERE ${where} AND (? IS NULL OR d.key IN (SELECT value FROM json_each(?))) ORDER BY d.created DESC LIMIT ?`,
+			keysJson(keys), keysJson(keys), limit
 		).map((row) => ({ ...row, summary: row.summary ?? '', image: row.image ?? undefined, seen: row.seen || undefined, private: !!row.private }));
 	}
 

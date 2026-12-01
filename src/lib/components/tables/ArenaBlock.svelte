@@ -1,26 +1,30 @@
 <script lang="ts">
 	import { ARENA_USER_NAME, arenaKind } from '$lib/tables';
 	import type { Block } from '$lib/tables';
+	import Skeleton from '../ui/Skeleton.svelte';
 
 	interface Props {
 		block: Block;
 		/** Shows the title under the block, as Are.na does, and who made a channel and its size. Off, only the content. */
 		details?: boolean;
+		/** Are.na is still making it (fetching its page's title and picture): its square breathes, named by its address underneath, until it has them. */
+		arriving?: boolean;
 	}
 
-	let { block, details = true }: Props = $props();
+	let { block, details = true, arriving = false }: Props = $props();
 
 	let failed = $state(false);
 	const kind = $derived(arenaKind(block));
 	const image = $derived(failed ? undefined : block.image);
 	// A text block is its words; its title is only their first line, so it isn't repeated underneath.
 	const text = $derived(block.excerpt || block.title);
-	const caption = $derived(kind.type === 'channel' || (!image && text.startsWith(block.title.replace(/…$/, ''))) ? '' : block.title);
+	const waiting = $derived(arriving && !image && kind.type !== 'channel');
+	const caption = $derived(waiting ? block.title : kind.type === 'channel' || (!image && text.startsWith(block.title.replace(/…$/, ''))) ? '' : block.title);
 </script>
 
 <!-- One of Casey's Are.na blocks as Are.na draws it: a square holding the picture whole or the words, the title
      underneath; a channel is a square ruled in its colour, green for open and red for private. -->
-<article class="arena-block arena-block--{kind.type}" class:private={kind.private} class:picture={!!image} data-kind="arena">
+<article class="arena-block arena-block--{kind.type}" class:private={kind.private} class:picture={!!image || waiting} data-kind="arena">
 	<div class="square">
 		{#if kind.type === 'channel'}
 			<div class="channel">
@@ -30,6 +34,8 @@
 					{#if kind.detail}<span>{kind.detail}</span>{/if}
 				{/if}
 			</div>
+		{:else if waiting}
+			<Skeleton label="{block.title}, on its way from Are.na" />
 		{:else if image}
 			<img src={image} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (failed = true)} />
 		{:else}

@@ -24,6 +24,8 @@ import { estimateFor, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
+import { stageOf, type LiveProgress, type ProgressWork } from '../../live-progress';
+import { sourceBlock } from './access';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
@@ -43,6 +45,17 @@ const MANUAL = 'sync:manual';
 const FORCED = 'sync:forced';
 /** Seconds between passes of one source while a table is watching for new saves (live mode), unless the source says otherwise. */
 const LIVE_EVERY_SECONDS = 3;
+/** Steps, and milliseconds, one source may take in a live round. */
+const LIVE_STEPS = 4;
+const LIVE_BUDGET_MS = 8_000;
+/** For this long after something new comes in live, what was saved in that time is filled in by each live round (`freshen`). */
+const LIVE_FRESH_MS = 3 * 60_000;
+/** As many documents as a live round fills in; more coming in at once is a pass catching up, not someone saving. */
+const LIVE_FRESH_MOST = 12;
+/** As long as a live round spends keeping pictures. */
+const LIVE_KEEP_MS = 4_000;
+/** Until when (milliseconds) live rounds fill in what was just saved. */
+const FRESH_UNTIL = 'live:fresh-until';
 /** How many more pictures the owner asked to have read for their words; none are read in bulk without it. */
 const READ_BUDGET = 'read:budget';
 /** A trial's worth of pictures; a larger ask is for them all. */
@@ -417,6 +430,44 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return [];
 	}
 
+	/** What can be done to a document here: keep its picture, and work out likeness for what the person turned on. */
+	private progressWork(): ProgressWork {
+		const ai = this.ai();
+		const keeps = !!this.env.STATE && (this.env.SOURCES_SYNC === 'true' || this.index.keptCounts().kept < KEEP_TRIAL);
+		// With cooperative AI, pictures are found by their words, not by how they look (`embedPending`).
+		const cooperative = !!ai.cooperative && !!(this.raw as { INFERENCE_COOP_API_KEY?: string }).INFERENCE_COOP_API_KEY;
+		return { keeps, words: !!this.env.AI && !!ai.similar, pictures: !!this.env.AI && !!ai.pictures && !cooperative };
+	}
+
+	/**
+	 * Fills in what was saved in the last few minutes, in the order a block on a table shows it
+	 * (`$lib/live-progress`): its picture kept, its page read, then likeness for its words and picture.
+	 * Bounded by those few documents, so a live round stays a matter of seconds.
+	 */
+	private async freshen(): Promise<void> {
+		const keys = this.index.savedSince(new Date(Date.now() - LIVE_FRESH_MS).toISOString(), LIVE_FRESH_MOST);
+		if (!keys.length) return;
+		const work = this.progressWork();
+		const began = Date.now();
+		this.index.setState(DOING, 'freshen');
+		const kept = work.keeps ? await keepPending(this.index, this.env, { ms: LIVE_KEEP_MS, keys }).catch(() => ({ kept: 0, failed: 0 })) : { kept: 0, failed: 0 };
+		const filled = await fillThin(this.index, (url, isPublic) => this.pageText(url, isPublic), LIVE_FRESH_MOST, keys).catch(() => ({ read: 0, filled: 0 }));
+		const embedded = work.words || work.pictures ? await embedPending(this.index, this.work(), { text: work.words, images: work.pictures, keys }).catch(() => ({ text: 0, images: 0 })) : { text: 0, images: 0 };
+		// Counts only, as for every round.
+		if (kept.kept || kept.failed || filled.read || embedded.text || embedded.images) console.log(JSON.stringify({ event: 'source_freshen', kept: kept.kept, failed: kept.failed, pages: filled.read, embedded: embedded.text, images: embedded.images, ms: Date.now() - began }));
+	}
+
+	/** Where each of these documents stands, with its block as it reads now: for the things live mode set down on a table. */
+	async progress(keys: string[]): Promise<LiveProgress[]> {
+		const work = this.progressWork();
+		const facts = new Map(this.index.progressFacts(keys).map((row) => [row.key, row]));
+		const hits = new Map(this.index.byKeys([...facts.keys()], true).map((hit) => [hit.key, hit]));
+		return [...facts.values()].flatMap((row) => {
+			const hit = hits.get(row.key);
+			return hit ? [{ key: row.key, stage: stageOf(row, work), block: sourceBlock(hit) }] : [];
+		});
+	}
+
 	/** A thin link's page: from the shared cache when it is public and someone's copy read it lately, else fetched (and shared, if public). */
 	private async pageText(url: string, isPublic: boolean) {
 		const shared = isPublic ? this.env.COMMONS : undefined;
@@ -429,25 +480,38 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 
 	private async round(force: boolean | 'live'): Promise<SyncReport[]> {
 		const raw = this.env.STATE as RawStore | undefined;
-		const reports: SyncReport[] = [];
-		for (const plugin of SOURCE_PLUGINS) {
+		const live = force === 'live';
+		const one = async (plugin: (typeof SOURCE_PLUGINS)[number]): Promise<SyncReport | null> => {
 			const context = this.context(plugin.id as SourceId);
-			if (!plugin.configured(context.link)) continue;
-			this.index.setState(DOING, `sync:${plugin.id}`);
+			if (!plugin.configured(context.link)) return null;
+			if (!live) this.index.setState(DOING, `sync:${plugin.id}`);
+			// A live round takes a source's pass to its end where it can (Are.na lists what changed, then reads that
+			// channel: two steps), so a save is in the copy one round after it is made, not two or three.
+			const steps = live ? { budgetMs: LIVE_BUDGET_MS, maxSteps: LIVE_STEPS } : { budgetMs: 12_000, maxSteps: 1 };
 			// One source's trouble is its own: the others still get their turn.
-			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force === 'live' ? (plugin.liveEverySeconds ?? LIVE_EVERY_SECONDS) / 60 : force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
+			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: live ? (plugin.liveEverySeconds ?? LIVE_EVERY_SECONDS) / 60 : force ? 0 : 10, ...steps }).catch((error): SyncReport => {
 				console.error(JSON.stringify({ event: 'source_sync_failed', source: plugin.id, error: (error as Error)?.name, message: String((error as Error)?.message ?? '').slice(0, 160) }));
 				return { source: plugin.id, steps: 0, added: 0, changed: 0, removed: 0, done: false, failed: true };
 			});
-			reports.push(report);
 			// Counts only: a title or an address in a log would be Casey's private reading.
-			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...report }));
-		}
+			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...(live ? { live: true } : {}), ...report }));
+			return report;
+		};
+		// A live round asks every source at once, so a save waits on one service and not on all of them in turn.
+		if (live) this.index.setState(DOING, 'sync:live');
+		const reports: SyncReport[] = [];
+		if (live) reports.push(...(await Promise.all(SOURCE_PLUGINS.map(one))).filter((report) => report !== null));
+		else for (const plugin of SOURCE_PLUGINS) { const report = await one(plugin); if (report) reports.push(report); }
 		const fetching = reports.some((report) => !report.done && !report.failed && !report.busy);
-		// A table watching for new saves asks every few seconds: its round only syncs, and sets off no
-		// rounds of its own after it (pages, likeness and pictures wait for the cron or a sync someone asked
-		// for). Only a pass that has more pages to fetch carries on, as any pass does.
-		if (force === 'live' && !this.index.state<boolean>(MANUAL)) {
+		// A table watching for new saves asks every few seconds: its round syncs, and fills in only what was
+		// saved in the last few minutes (`freshen`), so what live mode sets down is finished in seconds. The rest
+		// of the copy's pages, likeness and pictures wait for the cron or a sync someone asked for. Only a pass
+		// that has more pages to fetch carries on, as any pass does.
+		if (live && !this.index.state<boolean>(MANUAL)) {
+			const arrived = reports.reduce((sum, report) => sum + report.added + report.changed, 0);
+			// A first pass bringing in hundreds is no save made just now: it is left to the rounds that follow.
+			if (arrived > 0 && arrived <= LIVE_FRESH_MOST) this.index.setState(FRESH_UNTIL, Date.now() + LIVE_FRESH_MS);
+			if ((this.index.state<number>(FRESH_UNTIL) ?? 0) > Date.now()) await this.freshen().catch((error) => console.error(JSON.stringify({ event: 'source_freshen_failed', message: String((error as Error)?.message ?? error).slice(0, 160) })));
 			if (fetching && this.env.SOURCES_SYNC === 'true') await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
 			return reports;
 		}

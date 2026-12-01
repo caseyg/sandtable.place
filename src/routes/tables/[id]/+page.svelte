@@ -16,6 +16,7 @@
 	import { withOwnerSources } from '$lib/table-sources';
 	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
 	import { LiveSaves } from '$lib/live-saves.svelte';
+	import { LiveFill } from '$lib/live-fill';
 	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
@@ -91,11 +92,16 @@
 	function setDownFresh(items: FeedItem[]) {
 		if (!live.add || !working || !api) return;
 		const there = placedTest(view.placed);
-		const blocks = items.map((item) => item.block).filter((block) => !there(block));
+		const placing = items.filter((item) => !there(item.block));
+		const blocks = placing.map((item) => item.block);
 		if (!blocks.length) return;
-		api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
+		const ids = api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
 		liveLast = blocks[blocks.length - 1];
+		// Each is set down as soon as its source has it, then filled in as its picture, words and likeness come.
+		liveFill.follow(ids.map((id, at) => ({ id, key: placing[at]?.key, block: blocks[at] })));
 	}
+	/** Follows what live mode set down until it is filled in (`$lib/live-fill`), showing how far each has got. */
+	const liveFill = new LiveFill({ canvas: () => api });
 	// Only someone signed in has saves to watch; leaving the table stops it.
 	$effect(() => {
 		if (!session?.user) live.stop();
@@ -106,6 +112,7 @@
 		return () => {
 			window.document.removeEventListener('visibilitychange', back);
 			live.stop();
+			liveFill.stop();
 		};
 	});
 	/** Linked sources nothing new is copied from (a sign-in to do again): Recent says so, rather than look up to date. */
