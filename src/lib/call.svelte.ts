@@ -192,6 +192,16 @@ export class Call {
 		this.#tell();
 	}
 
+	/**
+	 * All the sound the call's connections have carried so far, added up: grows while anyone speaks
+	 * (`call-watch.svelte.ts`). `undefined` with no connection, or a browser that doesn't say.
+	 */
+	async audioEnergy(): Promise<number | undefined> {
+		const each = await Promise.all([...this.#links.values()].map(({ link }) => link.audioEnergy?.()));
+		const known = each.filter((one): one is number => typeof one === 'number');
+		return known.length ? known.reduce((sum, one) => sum + one, 0) : undefined;
+	}
+
 	/** Sends something straight to one person on the call, or to everyone on it. */
 	send(message: CallData, to?: string) {
 		for (const [id, { link }] of this.#links) if (!to || to === id) void link.send(message);
