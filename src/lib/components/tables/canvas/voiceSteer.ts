@@ -1,24 +1,22 @@
 /**
  * Where a voice note's next words will land, drawn on the table while it listens: a ring round the
  * node it is building from, and a dashed place where the next note will stand, joined to it by a
- * dashed line. The place says which way the map keeps growing: a list under this node (↓) or a
- * chain running deeper (→).
+ * dashed line.
  *
  * Nothing of it goes away while words arrive. The draft being spoken stands in its place, joined to
- * the ringed node by the line its arrow will take, and the place moves on to where the note after
- * it will go: so it is always plain where the words now, and the ones after, will land.
+ * the ringed node by the line its arrow will take, and the place moves on below it, where the note
+ * after it will go: so it is always plain where the words now, and the ones after, will land.
  *
- * The voice note says it is listening, which way it grows, and what it is drafting from where,
+ * The voice note says it is listening, and what it is drafting from where,
  * through `steerState`; otherwise the node is whatever is selected, so a click moves it as surely
  * as "up" or "left" does.
  */
 import { atom, OverlayUtil, type Atom, type Editor, type TLOverlay, type TLShape } from 'tldraw';
-import type { VoiceGrow } from '$lib/voice-notes';
 import { childSlot } from './mindMap';
 import { GRID } from '$lib/table-layout';
 
 /** What the voice note tells the canvas: it is listening and grows this way, and the draft being spoken, with the node it will hang from. */
-export interface SteerState { grow: VoiceGrow; draft?: string; from?: string }
+export interface SteerState { draft?: string; from?: string }
 
 const states = new WeakMap<Editor, Atom<SteerState | undefined>>();
 
@@ -38,7 +36,7 @@ const INK = '#e8590c';
 const anchorable = (shape: TLShape | null | undefined): shape is TLShape => !!shape && !['arrow', 'draw', 'line', 'highlight', 'frame'].includes(shape.type);
 
 type Box = { x: number; y: number; w: number; h: number };
-type SteerOverlay = TLOverlay<{ ring: Box; draft?: Box; slot?: Box; grow: VoiceGrow }>;
+type SteerOverlay = TLOverlay<{ ring: Box; draft?: Box; slot?: Box }>;
 
 const box = (bounds: { x: number; y: number; w: number; h: number }): Box => ({ x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h });
 const shapeId = (id: string) => (id.startsWith('shape:') ? id : `shape:${id}`) as TLShape['id'];
@@ -56,11 +54,8 @@ export function steerMarks(editor: Editor): SteerOverlay['props'] | undefined {
 	const node = state.from && draft ? editor.getShape(shapeId(state.from)) : editor.getOnlySelectedShape();
 	const bounds = anchorable(node) ? editor.getShapePageBounds(node) : undefined;
 	if (!node || !bounds) return undefined;
-	let spot: { x: number; y: number } | undefined;
-	if (!draft) spot = childSlot(editor, node.id, SLOT);
-	else if (state.grow === 'deeper') spot = childSlot(editor, drafted!.id, SLOT);
-	else spot = { x: draft.x, y: draft.maxY + GRID };
-	return { ring: box(bounds), ...(draft ? { draft: box(draft) } : {}), ...(spot ? { slot: { ...spot, ...SLOT } } : {}), grow: state.grow };
+	const spot = draft ? { x: draft.x, y: draft.maxY + GRID } : childSlot(editor, node.id, SLOT);
+	return { ring: box(bounds), ...(draft ? { draft: box(draft) } : {}), ...(spot ? { slot: { ...spot, ...SLOT } } : {}) };
 }
 
 /** A dashed line from one box's side to another's, bending as the arrow between them will. */
@@ -138,9 +133,8 @@ export class VoiceSteerOverlayUtil extends OverlayUtil<SteerOverlay> {
 		}
 		const slot = marks.slot;
 		if (slot) {
-			// Where the note after this one goes: from the draft going deeper, from the node in a list.
-			const from = draft && marks.grow === 'deeper' ? draft : draft ? undefined : ring;
-			if (from) joint(ctx, from, slot);
+			// Where the note after this one goes: beside it, from the same ringed node.
+			if (!draft) joint(ctx, ring, slot);
 			// The place itself: dashed, faintly filled, with what goes there and which way it grows.
 			// While a draft is spoken it is fainter: it is the place after the one being filled.
 			ctx.globalAlpha = draft ? 0.55 : 1;
@@ -152,10 +146,31 @@ export class VoiceSteerOverlayUtil extends OverlayUtil<SteerOverlay> {
 			ctx.fillStyle = this.editor.getColorMode() === 'dark' ? '#ffa94d' : INK;
 			ctx.font = `600 ${14 * px}px system-ui, -apple-system, sans-serif`;
 			ctx.textBaseline = 'middle';
-			ctx.fillText(marks.grow === 'deeper' ? 'Next note  →  deeper' : 'Next note  ↓  list', slot.x + 12 * px, slot.y + slot.h / 2);
+			ctx.fillText('Next note', slot.x + 12 * px, slot.y + slot.h / 2);
 			ctx.globalAlpha = 1;
 		}
 		ctx.setLineDash([]);
 		ctx.restore();
 	}
+}
+
+/**
+ * The words being spoken follow the ring: select another node mid-sentence (a click, an arrow key)
+ * and the draft moves at once into the place a new child of that node takes, and is hung from it
+ * at the pause. The target can be moved around for as long as the words keep coming.
+ */
+export function installVoiceFollow(editor: Editor): () => void {
+	return editor.sideEffects.registerAfterChangeHandler('instance_page_state', (prev, next) => {
+		if (prev.selectedShapeIds === next.selectedShapeIds || next.selectedShapeIds.length !== 1) return;
+		const state = steerState(editor).get();
+		if (!state?.draft) return;
+		const draft = editor.getShape(shapeId(state.draft));
+		const target = editor.getShape(next.selectedShapeIds[0]);
+		if (!draft || !anchorable(target) || target.id === draft.id || (state.from && target.id === shapeId(state.from))) return;
+		const size = editor.getShapePageBounds(draft);
+		const spot = size && childSlot(editor, target.id, { w: size.w, h: SLOT.h });
+		if (!size || !spot) return;
+		editor.updateShape({ id: draft.id, type: draft.type, x: draft.x + Math.round(spot.x) - size.x, y: draft.y + Math.round(spot.y) - size.y });
+		steerState(editor).set({ ...state, from: target.id.replace(/^shape:/, '') });
+	});
 }
