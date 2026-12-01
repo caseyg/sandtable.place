@@ -11,9 +11,9 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { readableMarkdown } from '../net/fetch-page';
-import { alike, embedPending, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
+import { alike, embedPending, EMBED_MODEL, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
 import { keepPending, type KeptPicture } from './pictures';
-import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument } from './index';
+import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument, type StoredRecord } from './index';
 import { readPageText } from './page';
 import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
@@ -27,6 +27,7 @@ import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { addressForms, cleanItems, createArenaChannel, destinations, type NewChannel, isSendSource, RAINDROP_UNSORTED, sameAddress, sendItems, type SendDestination, type SendResult, type SendSource, type WhereKept } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
+import { linkedOnTable } from './linked';
 
 export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
@@ -39,10 +40,10 @@ export interface SourceStoreEnv extends EmbedEnv {
 const CONTINUE_AFTER = 12;
 /** Set while a sync the owner asked for is under way. */
 const MANUAL = 'sync:manual';
-/** Set until the round a forced sync asked for has begun: `true` for every source now, `'live'` for those not synced in the last minute. */
+/** Set until the round a forced sync asked for has begun: `true` for every source now, `'live'` for those not synced in the last few seconds. */
 const FORCED = 'sync:forced';
-/** Minutes between passes of one source while a table is watching for new saves (live mode). */
-const LIVE_EVERY_MINUTES = 1;
+/** Seconds between passes of one source while a table is watching for new saves (live mode), unless the source says otherwise. */
+const LIVE_EVERY_SECONDS = 3;
 /** How many more pictures the owner asked to have read for their words; none are read in bulk without it. */
 const READ_BUDGET = 'read:budget';
 /** A trial's worth of pictures; a larger ask is for them all. */
@@ -97,6 +98,15 @@ function sentPlace(source: SendSource, place: string, surveys: Partial<Record<So
 }
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
+
+/** Names the model beside each likeness vector a document has. */
+const withModels = (document: StoredRecord, models: { words: string; picture: string }): StoredRecord => ({
+	...document,
+	likeness: {
+		...(document.likeness.words ? { words: { ...document.likeness.words, model: models.words } } : {}),
+		...(document.likeness.picture ? { picture: { ...document.likeness.picture, model: models.picture } } : {})
+	}
+});
 
 export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private readonly index: SourceIndex;
@@ -170,20 +180,22 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
 		links[given.source] = link;
 		this.index.setState(LINKS, links);
-		this.rescope(link);
+		this.rescope(link, had);
 		await this.survey(given.source).catch(() => null);
 		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
 		return this.overview();
 	}
 
 	/** Takes out of the copy what no longer fits a link's choice. */
-	private rescope(link: SourceLink): void {
+	private rescope(link: SourceLink, had?: SourceLink): void {
 		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
 		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
+		// Raindrop's private bookmarks are kept only while the person allows them.
+		if (link.source === 'raindrop' && !link.scope.private) out.push(...this.index.privateIds(link.source));
 		if (out.length) this.index.remove(link.source, out);
-		// Choosing fewer places: a whole pass is needed to know what is in the rest, so the next one lists everything.
+		// Choosing fewer places, or allowing private bookmarks: a whole pass is needed to know what is in the rest, so the next one lists everything.
 		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
-		if (kept && link.scope.places?.length) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+		if (kept && (link.scope.places?.length || (link.scope.private && !had?.scope.private))) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
 	}
 
 	/** Unlinks a source: its link, token and everything copied from it go now. */
@@ -332,8 +344,30 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return [...kept.values()];
 	}
 
-	/** A page of everything kept, for the person's download. */
-	exportPage(after: number) { return this.index.exportPage(after); }
+	/**
+	 * Which of the pages on a table (`others`) the page at `url` links to, and which link to it, from
+	 * the links kept with their text. Its page is read now if it is a thin link not read yet, while the copy is on.
+	 */
+	async linkedPages(url: string, others: string[]): Promise<{ to: string[]; from: string[] }> {
+		const reading = this.index.state<boolean>(INDEXING) === true;
+		return linkedOnTable(this.index, url, others, reading ? (address, isPublic) => this.pageText(address, isPublic) : undefined);
+	}
+
+	/** A page of everything kept, for the person's download: one source's, or all; with each likeness vector's numbers, or not. */
+	exportPage(after: number, options: { source?: string; numbers?: boolean } = {}) {
+		const page = this.index.exportPage(after, 50, options);
+		const models = this.likenessModels();
+		return { ...page, documents: page.documents.map((document) => withModels(document, models)) };
+	}
+	/** A page of what is kept, to look through, with what is kept for each in brief. */
+	browse(options: { source?: string; query?: string; limit?: number; offset?: number }) { return this.index.browse(options); }
+	/** One document whole, as kept, with the models its likeness was worked out with. */
+	stored(key: string) {
+		const document = this.index.stored(key);
+		return document ? withModels(document, this.likenessModels()) : null;
+	}
+	/** The models likeness is worked out with here: words with the cooperative's model when it is chosen; pictures always on Workers AI. */
+	private likenessModels() { return { words: this.ai().cooperative ? COOP_EMBED_MODEL : EMBED_MODEL, picture: EMBED_MODEL }; }
 	/** The kept picture files, by hash, for the download. */
 	keptHashes(): string[] { return this.index.keptHashes(); }
 
@@ -431,7 +465,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	 * call: a caller that goes away (a request that has answered, a cron run that has ended) takes
 	 * its call's work with it, which once left a first copy stuck after one page.
 	 * `force` starts a pass even when one finished a moment ago. `live` is a table watching for new
-	 * saves: a round soon, in which each source that wasn't synced in the last minute is.
+	 * saves: a round soon, in which each source that wasn't synced in the last few seconds is.
 	 */
 	async tick(options: { force?: boolean; live?: boolean } = {}): Promise<SyncReport[]> {
 		// Only production syncs by itself (`SOURCES_SYNC`). Anywhere else, such as a branch preview, a sync runs
@@ -445,8 +479,8 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (this.index.state<boolean>(INDEXING) !== true) return [];
 		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && !options.live) return [];
 		const due = await this.ctx.storage.getAlarm();
-		// A round already coming within a few seconds does for a live one.
-		if (options.force || due === null || (options.live && due > Date.now() + 5000)) await this.ctx.storage.setAlarm(Date.now() + 100);
+		// A round already coming within a second does for a live one.
+		if (options.force || due === null || (options.live && due > Date.now() + 1000)) await this.ctx.storage.setAlarm(Date.now() + 100);
 		return [];
 	}
 
@@ -468,7 +502,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!plugin.configured(context.link)) continue;
 			this.index.setState(DOING, `sync:${plugin.id}`);
 			// One source's trouble is its own: the others still get their turn.
-			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force === 'live' ? LIVE_EVERY_MINUTES : force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
+			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force === 'live' ? (plugin.liveEverySeconds ?? LIVE_EVERY_SECONDS) / 60 : force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
 				console.error(JSON.stringify({ event: 'source_sync_failed', source: plugin.id, error: (error as Error)?.name, message: String((error as Error)?.message ?? '').slice(0, 160) }));
 				return { source: plugin.id, steps: 0, added: 0, changed: 0, removed: 0, done: false, failed: true };
 			});
@@ -477,7 +511,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...report }));
 		}
 		const fetching = reports.some((report) => !report.done && !report.failed && !report.busy);
-		// A table watching for new saves asks about once a minute: its round only syncs, and sets off no
+		// A table watching for new saves asks every few seconds: its round only syncs, and sets off no
 		// rounds of its own after it (pages, likeness and pictures wait for the cron or a sync someone asked
 		// for). Only a pass that has more pages to fetch carries on, as any pass does.
 		if (force === 'live' && !this.index.state<boolean>(MANUAL)) {

@@ -57,6 +57,7 @@
 	let from = $state('');
 	let to = $state('');
 	let pictures = $state(true);
+	let withPrivate = $state(false);
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
 		account = link?.account ?? '';
@@ -66,6 +67,7 @@
 		from = link?.scope.from?.slice(0, 10) ?? '';
 		to = link?.scope.to?.slice(0, 10) ?? '';
 		pictures = link?.scope.pictures !== false;
+		withPrivate = link?.scope.private === true;
 	});
 	const everyPlace = $derived(!places.length);
 	const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -88,6 +90,7 @@
 		if (from) chosen.from = from;
 		if (to) chosen.to = to;
 		if (!pictures) chosen.pictures = false;
+		if (withPrivate && info.id === 'raindrop') chosen.private = true;
 		return chosen;
 	}
 
@@ -182,8 +185,16 @@
 			{:else}
 				<p class="found">
 					{survey.approximate ? 'About ' : ''}{count(survey.items)} items{survey.pictures ? `, ${count(survey.pictures)} with pictures` : ''}.
-					{#if copied}<span class="muted">{copied}</span>{/if}
+					{#if copied}<span class="muted">{copied}</span> <a class="browse" href="/account/data/?source={info.id}">See what’s kept</a>{/if}
 				</p>
+			{/if}
+
+			{#if info.id === 'raindrop'}
+				<!-- Saved as soon as it is switched: whether private bookmarks come in is not a detail to leave unsaved. -->
+				<div class="private-choice">
+					<Switch bind:checked={() => withPrivate, (on) => { withPrivate = on; void onlink({ scope: scope() }); }} disabled={busy}>Also read Unsorted and private collections</Switch>
+					<p class="muted small">{withPrivate ? 'Your private bookmarks are copied too. Only you see them: they never show to people you share a table with.' : 'Off: only public collections are read, so saves to Unsorted or a private collection don’t come in.'}</p>
+				</div>
 			{/if}
 
 			<!-- What to include: a line saying what is chosen, the choices when opened. -->
@@ -285,6 +296,15 @@
 		min-width: 0;
 	}
 
+	.private-choice {
+		display: grid;
+		gap: var(--space-1);
+	}
+
+	.private-choice p {
+		margin: 0;
+	}
+
 	.include {
 		padding: var(--space-2) 0 0;
 	}
@@ -354,6 +374,10 @@
 	.found,
 	.muted {
 		margin: 0;
+	}
+
+	.browse {
+		white-space: nowrap;
 	}
 
 	.muted {

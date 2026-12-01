@@ -23,6 +23,8 @@ export interface SourceScope {
 	to?: string;
 	/** Read pictures for their words and likeness, not only their captions. On unless turned off. */
 	pictures?: boolean;
+	/** Raindrop only: also read Unsorted and private collections, which the person turns on. Off unless turned on. */
+	private?: boolean;
 }
 
 /** What signing in to a source left to read with. Kept in the person's own copy, never sent to a browser. */
@@ -115,9 +117,9 @@ export const SOURCES: readonly SourceInfo[] = [
 	{
 		id: 'raindrop', name: 'Raindrop', icon: '💧', private: false, tags: true, placesLabel: 'Collections',
 		ask: { label: 'Connect Raindrop', placeholder: '', kind: 'connect' },
-		reads: 'You sign in to Raindrop to show the account is yours. Then only the collections you have made public, and the bookmarks in them.',
+		reads: 'You sign in to Raindrop to show the account is yours. Then the collections you have made public, and the bookmarks in them. If you switch it on, Unsorted and your private collections too.',
 		keeps: 'Each bookmark’s title, link, excerpt, tags and picture; for thin bookmarks, the text of the page it links to. The sign-in is kept so your copy can stay up to date.',
-		never: 'Private collections, even though signing in could reach them, or your highlights. Sandtable never sees your Raindrop password. A bookmark is saved to Raindrop only when you send something to a collection from a table; nothing there is ever changed or removed.'
+		never: 'Unsorted or private collections unless you switch them on (and then only you see them), or your highlights. Sandtable never sees your Raindrop password. A bookmark is saved to Raindrop only when you send something to a collection from a table; nothing there is ever changed or removed.'
 	},
 	{
 		id: 'websites', name: 'Websites', icon: '🌐', private: false, tags: false, placesLabel: 'Sites',
@@ -155,6 +157,7 @@ export function cleanScope(value: unknown): SourceScope {
 	if (from) scope.from = from;
 	if (to) scope.to = to;
 	if (raw.pictures === false) scope.pictures = false;
+	if (raw.private === true) scope.private = true;
 	return scope;
 }
 

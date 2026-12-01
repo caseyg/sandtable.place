@@ -16,6 +16,7 @@
 	import { withOwnerSources } from '$lib/table-sources';
 	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
 	import { LiveSaves } from '$lib/live-saves.svelte';
+	import { askLinked, joinsFor } from '$lib/page-links';
 	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
@@ -29,6 +30,7 @@
 	const wikiHref = () => null;
 	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
+	import { canShareSound, SharedSound } from '$lib/shared-sound.svelte';
 	import { Call } from '$lib/call.svelte';
 	import { callIce, callInvite, callRoom } from '$lib/call-client';
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
@@ -83,7 +85,7 @@
 
 	/**
 	 * Live mode: while it is on, what the signed-in person saves elsewhere turns up in Recent within
-	 * a minute or so, and, if they chose, is set down on the table, each next to the one before.
+	 * a few seconds, and, if they chose, is set down on the table, each next to the one before.
 	 */
 	const live = new LiveSaves({ csrf: () => session?.csrf ?? '', onfresh: setDownFresh });
 	/** The last thing live mode set down: the next goes beside it. */
@@ -93,8 +95,23 @@
 		const there = placedTest(view.placed);
 		const blocks = items.map((item) => item.block).filter((block) => !there(block));
 		if (!blocks.length) return;
-		api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
+		const ids = api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
 		liveLast = blocks[blocks.length - 1];
+		void joinLinked(ids);
+	}
+	/**
+	 * Joins each page live mode set down to the pages on the table it links to, or that link to it, by
+	 * the links kept with their text: one ask each, one after another, so each sees the one before.
+	 */
+	async function joinLinked(ids: string[]) {
+		for (const id of ids) {
+			const pages = api?.pagesOnTable() ?? [];
+			const page = pages.find((one) => one.id === id.replace(/^shape:/, ''));
+			const others = pages.filter((one) => one !== page);
+			if (!page || !others.length) continue;
+			const found = await askLinked(page.url, others.map((one) => one.url));
+			if (working) api?.joinLinked(page.id, joinsFor(found, others));
+		}
 	}
 	// Only someone signed in has saves to watch; leaving the table stops it.
 	$effect(() => {
@@ -378,8 +395,23 @@
 	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
 	const ownName = () => session?.user?.name || 'Me';
 	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
+	// Sound from this computer (a lecture or another call in a tab), written down as one more speaker on the call.
+	const sound = new SharedSound();
+	const soundShareable = typeof window !== 'undefined' && canShareSound();
+	async function shareSound() {
+		if (!soundShareable) {
+			sound.notice = 'Safari and Firefox can’t share a tab’s or the computer’s sound. Open this table in Chrome or Edge to write down a lecture or another call.';
+			return;
+		}
+		// Sharing sound is asking for it to be written down: voice notes come on with it.
+		const shared = await sound.start();
+		if (shared && !voice.listening) await voice.start();
+	}
+	$effect(() => { if (!call.joined || callAs !== 'owner') untrack(() => sound.stop()); });
+	// A word on why sound wasn't shared goes after a while.
+	$effect(() => { if (!sound.notice) return; const gone = setTimeout(() => (sound.notice = ''), 12_000); return () => clearTimeout(gone); });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink() });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
 	$effect(() => callVoices.sync());
 	// The call's block, and a voice note's, kept in step with the call and the microphone.
 	$effect(() => {
@@ -597,6 +629,7 @@
 			window.removeEventListener('pagehide', leaving);
 			voice.stop();
 			callVoices.stop();
+			sound.stop();
 			transcripts.stop();
 			phone.removeEventListener('change', fit);
 			// Leaving for another page (or another table): save what's waiting now.
@@ -1307,7 +1340,9 @@
 					name={call.name}
 					full={call.full}
 					listening={call.listening}
-					notice={call.notice}
+					notice={call.notice || sound.notice}
+					sound={callAs === 'owner' ? { shareable: soundShareable, sharing: sound.sharing, name: sound.name, writing: sound.sharing && voice.listening } : undefined}
+					onsound={(on) => (on ? void shareSound() : sound.stop())}
 					onjoin={(as) => void call.join({ name: callAs === 'owner' ? session?.user?.name || as : as })}
 					onleave={() => call.leave()}
 					onaudio={(on) => call.setAudio(on)}

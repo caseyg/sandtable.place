@@ -13,7 +13,7 @@
  */
 import type { Block } from '../../tables';
 import { alike, readPending, similar, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type ReadUsage, type SimilarOptions } from './embed';
-import type { SearchOptions, SearchResult, SourceHit, SourceIndex, StoredDocument } from './index';
+import type { SearchOptions, SearchResult, SourceHit, SourceIndex, StoredBrief, StoredDocument, StoredRecord } from './index';
 import type { KeptPicture } from './pictures';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { syncStatus, type SyncReport } from './sync';
@@ -47,7 +47,11 @@ export interface SourceBackend {
 	survey?(source: SourceId): Promise<SourceSurvey | null>;
 	start?(owner: string): Promise<SourceOverview>;
 	pause?(owner: string): Promise<SourceOverview>;
-	exportPage?(after: number): Promise<{ next: number | null; documents: Record<string, unknown>[] }> | { next: number | null; documents: Record<string, unknown>[] };
+	exportPage?(after: number, options?: { source?: string; numbers?: boolean }): Promise<{ next: number | null; documents: StoredRecord[] }> | { next: number | null; documents: StoredRecord[] };
+	/** A page of what is kept, to look through, for the owner alone. */
+	browse?(options: { source?: string; query?: string; limit?: number; offset?: number }): Promise<{ total: number; items: (SourceHit & StoredBrief)[] }> | { total: number; items: (SourceHit & StoredBrief)[] };
+	/** One document whole, as kept, for the owner alone. */
+	stored?(key: string): Promise<StoredRecord | null> | StoredRecord | null;
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
 	/** Where the person can send things from a table (`send.ts`). */
@@ -59,6 +63,8 @@ export interface SourceBackend {
 	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
 	whereIs?(url: string): Promise<WhereKept[]> | WhereKept[];
+	/** Which of the pages on a table one page links to, and which link to it (`linked.ts`). */
+	linkedPages?(url: string, others: string[]): Promise<{ to: string[]; from: string[] }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }

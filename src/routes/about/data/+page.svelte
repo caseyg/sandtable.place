@@ -22,9 +22,9 @@
 	<Prose>
 		<h2>The short version</h2>
 		<ul>
-			<li><strong>Only public things are read.</strong> Sandtable reads what anyone can already see on Are.na, Bluesky, Mastodon, public Raindrop collections and the websites you list. It never reads private channels, private collections, messages, likes or follows.</li>
+			<li><strong>Only public things are read.</strong> Sandtable reads what anyone can already see on Are.na, Bluesky, Mastodon, public Raindrop collections and the websites you list. It never reads private channels, messages, likes or follows, and reads private Raindrop collections only if you switch that on.</li>
 			<li><strong>Only your own accounts.</strong> You link Are.na, Bluesky, Mastodon and Raindrop by signing in to them on their own pages, so nobody can bring in someone else’s account by typing its name. Sandtable never sees those passwords. For Are.na, Mastodon and Raindrop the sign-in is kept in your copy, so it can keep up to date and so those services count the requests against you rather than everyone at once; signing in could reach private things, so every item is checked to be public before it is kept. For Bluesky the sign-in only proves who you are and is handed straight back. Removing a source deletes its sign-in.</li>
-			<li><strong>Readwise is the one exception, and only if you choose it.</strong> Readwise and Reader have no public side, so linking them means pasting your own access token. That source is labeled private everywhere it appears, and you choose which parts are included.</li>
+			<li><strong>Readwise and private Raindrop are the exceptions, and only if you choose them.</strong> Readwise and Reader have no public side, so linking them means pasting your own access token. That source is labeled private everywhere it appears, and you choose which parts are included. On Raindrop you can switch on Unsorted and your private collections; those bookmarks are kept as private, shown only to you.</li>
 			<li><strong>Your copy is yours alone.</strong> What is copied from your sources is searchable only by you, from your own tables. Other people never search it. They see a piece of it only when you put that piece on a table and publish the table or invite them to it.</li>
 			<li><strong>You can download or delete it at any time</strong>, from <a href="/account/">your account</a>. Deleting is immediate and nothing is held back.</li>
 			<li><strong>Nothing is copied until you press Start</strong>, after you have seen how many items there are, how long it should take and what it costs to index. Casey pays for the indexing.</li>
@@ -99,9 +99,10 @@
 			cookies.
 		</p>
 
-		<h2>Downloading and deleting</h2>
+		<h2>Looking, downloading and deleting</h2>
 		<p>
-			From <a href="/account/">your account</a> you can download everything kept for you as one file, remove one source (which deletes everything
+			<a href="/account/data/">What we keep</a> shows every copied item exactly as it is kept: its text, its picture and the words read in it,
+			its likeness numbers, and the record the service sent. From <a href="/account/">your account</a> you can download everything kept for you as one file, remove one source (which deletes everything
 			copied from it and, for Readwise, the token), delete all your sources, or delete your account along with every table you made.
 		</p>
 	</Prose>

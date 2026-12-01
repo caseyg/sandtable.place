@@ -41,6 +41,8 @@ export interface CallVoicesOptions {
 	transcript?: () => TranscriptSink | undefined;
 	/** The call's block, which keeps what everyone says whatever the notes are written as. */
 	record?: () => TranscriptSink | undefined;
+	/** Sound from the owner's computer (a lecture in a tab), written down as one more speaker (`$lib/shared-sound`). */
+	extra?: () => CallPerson[];
 }
 
 const KEY = 'tables-voice-guests';
@@ -74,7 +76,7 @@ export class CallVoices {
 	sync() {
 		const { call, voice } = this.#options;
 		const on = voice.listening && voice.via !== 'browser' && call.joined && call.role === 'owner';
-		const people = on ? call.people.filter((person) => person.audio && person.stream) : [];
+		const people = on ? [...call.people, ...(this.#options.extra?.() ?? [])].filter((person) => person.audio && person.stream) : [];
 		const how = { correct: voice.correct, arrange: voice.arrange, commands: voice.commands && this.#guestCommands, words: voice.words, shape: voice.shape };
 		// Only the call and the owner's voice note are watched: what the guests' own voice notes do meanwhile is theirs.
 		untrack(() => this.#match(people, how));
@@ -94,7 +96,7 @@ export class CallVoices {
 			let held = this.#sessions.get(person.id);
 			if (!held) {
 				const id = person.id;
-				const now = () => call.people.find((one) => one.id === id);
+				const now = () => call.people.find((one) => one.id === id) ?? this.#options.extra?.().find((one) => one.id === id);
 				const notes = new VoiceNotes({
 					canvas: this.#options.canvas,
 					sources: () => [(this.#options.source ?? ((who) => streamSource(() => who()?.stream)))(now)],
