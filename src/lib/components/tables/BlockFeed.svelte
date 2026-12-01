@@ -6,6 +6,7 @@
 	import ToggleChip from '../ui/ToggleChip.svelte';
 	import BlockList from './BlockList.svelte';
 	import { FEED_REFRESH } from '$lib/live-saves';
+	import { namesList } from '$lib/source-status';
 	import type { LiveSaves } from '$lib/live-saves.svelte';
 
 	interface Props {
@@ -25,6 +26,8 @@
 		 * and one to set them down on the table as they come in.
 		 */
 		live?: LiveSaves;
+		/** Linked sources that nothing new is copied from (a sign-in to do again), by name: said above the list. */
+		paused?: string[];
 		/** Milliseconds between quiet re-reads while the list shows; 0 never. */
 		every?: number;
 		/** The moment the days are counted back from, and the reader's time zone; for stories and tests. */
@@ -32,7 +35,7 @@
 		timeZone?: string;
 	}
 
-	let { load, onadd, ongoto, placed = [], range = $bindable('7'), off = $bindable([]), live, every = FEED_REFRESH, now, timeZone }: Props = $props();
+	let { load, onadd, ongoto, placed = [], range = $bindable('7'), off = $bindable([]), live, paused = [], every = FEED_REFRESH, now, timeZone }: Props = $props();
 
 	let items = $state.raw<FeedItem[]>([]);
 	let phase = $state<'loading' | 'done' | 'failed'>('loading');
@@ -109,6 +112,9 @@
 			</div>
 		{/if}
 	</div>
+	{#if paused.length}
+		<p class="paused" role="status">Nothing new is coming in from {namesList(paused)} until {paused.length > 1 ? 'they’re' : 'it’s'} reconnected. <a href="/account/">Fix it in your account</a>.</p>
+	{/if}
 	{#if live}
 		<div class="live" class:on={live.on}>
 			<ToggleChip bind:pressed={() => live.on, (on) => live.set(on)} title={live.on ? 'Stop watching for new saves' : 'Watch for new saves while this table is open, checking about once a minute'}>
@@ -157,6 +163,18 @@
 	.pill-count {
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.paused {
+		margin: 0 0 var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border-left: 2px solid var(--border-strong);
+		background: var(--surface-1);
+		font-size: var(--fs-xs);
+	}
+
+	.paused a {
+		color: inherit;
 	}
 
 	/* Live mode: a switch, and what it has found. */

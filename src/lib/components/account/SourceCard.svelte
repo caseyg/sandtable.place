@@ -14,9 +14,10 @@
 </script>
 
 <script lang="ts">
-	import { Button, Checkbox, Chip, Notice, Switch, TextField } from '$lib/components/ui';
+	import { Button, Checkbox, Chip, Disclosure, Notice, Switch, TextField } from '$lib/components/ui';
 	import type { SourceInfo, SourceLinkView, SourceScope } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
+	import { untrack } from 'svelte';
 
 	interface Props {
 		info: SourceInfo;
@@ -32,9 +33,17 @@
 		onsurvey: () => unknown;
 	}
 
+	const MASTODON_SERVERS = ['mastodon.social', 'social.coop', 'hachyderm.io', 'mastodon.online', 'fosstodon.org', 'mas.to', 'infosec.exchange', 'mstdn.social'];
+
 	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey }: Props = $props();
 	const connects = $derived(info.ask.kind === 'connect');
-	let input = $state('');
+	/** Signing in again while still signed in: the box and button open on asking. */
+	let again = $state(false);
+	/** What they are known as there, to sign in again with: a Bluesky handle, a Mastodon server. */
+	const knownAs = (value?: string) => (info.id === 'mastodon' ? value?.split('@').pop() : value) ?? '';
+	let input = $state(untrack(() => knownAs(link?.account)));
+	/** Offered as they type: what they signed in with before, and for Mastodon some large servers. */
+	const known = $derived([...new Set([knownAs(link?.account), ...(info.id === 'mastodon' ? MASTODON_SERVERS : [])].filter(Boolean))]);
 	function begin() {
 		void onconnect?.(input.trim());
 	}
@@ -59,6 +68,17 @@
 		pictures = link?.scope.pictures !== false;
 	});
 	const everyPlace = $derived(!places.length);
+	const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+	/** What is chosen, in a few words: everything, or how it is narrowed. */
+	const chosen = $derived.by(() => {
+		const parts = [
+			!everyPlace && survey?.places?.length ? `${places.length} of ${survey.places.length} ${(info.placesLabel ?? 'places').toLowerCase()}` : '',
+			tags.trim() ? `tagged ${tags.split(',').map((tag) => tag.trim()).filter(Boolean).join(', ')}` : '',
+			from && to ? `${day(from)} to ${day(to)}` : from ? `since ${day(from)}` : to ? `until ${day(to)}` : '',
+			pictures ? '' : 'no picture reading'
+		].filter(Boolean);
+		return parts.length ? parts.join(', ') : 'everything';
+	});
 
 	function scope(): SourceScope {
 		const chosen: SourceScope = {};
@@ -91,46 +111,56 @@
 
 	const count = (value: number) => value.toLocaleString('en-US');
 	const when = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-	const copied = $derived(status?.documents ? `${count(status.documents)} copied${status.syncing ? ', copying now' : status.synced ? `, last checked ${when(status.synced)}` : ''}.` : '');
+	/** Linked, but missing what copying needs (a sign-in, a token): the copy is kept and nothing new comes in. */
+	const paused = $derived(linked && (status?.configured === false || (connects && !link?.connected) || (info.ask.kind === 'token' && !link?.hasToken)));
+	const copied = $derived(status?.documents ? `${count(status.documents)} copied${paused ? ', nothing new until it’s set up again' : status.syncing ? ', copying now' : status.synced ? `, last checked ${when(status.synced)}` : ''}.` : '');
 </script>
 
 <article class="source" class:private={info.private}>
 	<header>
 		<h3><span aria-hidden="true">{info.icon}</span> {info.name}</h3>
-		{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private source, only you can see it</Chip>{/if}
-		{#if linked}<Chip variant="soft">Linked</Chip>{/if}
+		{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private, only you see it</Chip>{/if}
+		{#if paused}<Chip variant="soft">Needs signing in</Chip>{:else if linked}<Chip variant="soft">Linked</Chip>{/if}
 	</header>
 
-	<dl class="disclosure">
-		<dt>What is read</dt>
-		<dd>{info.reads}</dd>
-		<dt>What is kept</dt>
-		<dd>{info.keeps}</dd>
-		<dt>Never</dt>
-		<dd>{info.never}</dd>
-	</dl>
+	<!-- What is read, kept and never touched: one line until opened. -->
+	<Disclosure>
+		{#snippet summary()}What Sandtable reads from {info.name}, and what it never does{/snippet}
+		<dl class="facts">
+			<dt>What is read</dt>
+			<dd>{info.reads}</dd>
+			<dt>What is kept</dt>
+			<dd>{info.keeps}</dd>
+			<dt>Never</dt>
+			<dd>{info.never}</dd>
+		</dl>
+	</Disclosure>
 
 	{#if connects}
-		<div class="connect">
-			{#if linked}
-				<p>Signed in as <strong>{link?.account}</strong>{link?.connected ? '' : ', but the sign-in needs doing again'}.</p>
-			{:else if connectReady}
+		<!-- Signing in: who you are there, and the button, on one line. -->
+		{#if link?.connected}
+			<div class="signed">
+				<p>Signed in as <strong>{link.account || info.name}</strong>.</p>
+				{#if connectReady}<Button variant="quiet" size="sm" disabled={busy} onclick={() => (again = !again)}>{again ? 'Cancel' : 'Sign in again'}</Button>{/if}
+			</div>
+		{:else if linked}
+			<p class="warn">
+				{#if link?.account}Linked as <strong>{link.account}</strong>, but not{:else}Not{/if} signed in, so nothing new is being copied from {info.name}.
+				{connectReady ? '' : `Signing in to ${info.name} isn’t switched on for this site yet.`}
+			</p>
+		{:else if !connectReady}
+			<p class="muted">Signing in to {info.name} isn’t set up here yet.</p>
+		{/if}
+		{#if connectReady && (!link?.connected || again)}
+			<form class="sign-in" onsubmit={(event) => (event.preventDefault(), begin())}>
 				{#if info.ask.input}
-					<TextField label={info.ask.label} placeholder={info.ask.placeholder} bind:value={input} autocomplete="off" spellcheck="false" />
+					<TextField label={info.ask.label} placeholder={info.ask.placeholder} bind:value={input} autocomplete={info.id === 'bluesky' ? 'username' : 'url'} spellcheck="false" list="{info.id}-known" />
+					<datalist id="{info.id}-known">{#each known as option (option)}<option value={option}></option>{/each}</datalist>
 				{/if}
-			{:else}
-				<p class="muted">Signing in to {info.name} isn’t set up here yet.</p>
-			{/if}
-			{#if connectReady && (!linked || !link?.connected || info.ask.input)}
-				<div class="actions">
-					<Button variant={linked ? 'quiet' : 'primary'} disabled={busy || (!!info.ask.input && !linked && !input.trim())} onclick={begin}>{linked ? 'Sign in again' : `Connect ${info.name}`}</Button>
-					{#if !linked}<span class="muted">You’ll sign in on {info.name}’s own page, then come back here.</span>{/if}
-				</div>
-			{/if}
-			{#if linked && info.ask.input}
-				<TextField label={`To sign in again, your ${info.ask.label.toLowerCase()}`} placeholder={info.ask.placeholder} bind:value={input} autocomplete="off" spellcheck="false" />
-			{/if}
-		</div>
+				<Button type="submit" variant="primary" disabled={busy || (!!info.ask.input && !input.trim())}>{linked ? `Sign in to ${info.name}` : `Connect ${info.name}`}</Button>
+			</form>
+			{#if !linked}<p class="muted small">You’ll sign in on {info.ask.input && info.id === 'mastodon' ? 'your server’s' : `${info.name}’s`} own page, then come back here.</p>{/if}
+		{/if}
 	{/if}
 
 	{#if !connects || linked}
@@ -142,6 +172,7 @@
 		{:else if info.ask.kind === 'urls'}
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} hint="One per line, up to 20." multiline bind:value={urls} spellcheck="false" />
 		{:else}
+			{#if linked && !link?.hasToken}<p class="warn">No token is saved, so nothing is being copied from {info.name}. Paste one below and press Save.</p>{/if}
 			<TextField label={info.ask.label} placeholder={link?.hasToken ? 'Saved. Paste a new one to replace it.' : info.ask.placeholder} hint="Copy it from readwise.io/access_token. It is never shown again, and removing Readwise deletes it." type="password" mono bind:value={token} autocomplete="off" />
 		{/if}
 
@@ -155,32 +186,34 @@
 				</p>
 			{/if}
 
-			<fieldset class="include">
-				<legend>What to include</legend>
-				<p class="muted">Everything, unless you narrow it here.</p>
-				{#if info.placesLabel && survey.places?.length}
-					<div role="group" aria-label={info.placesLabel}>
-						<p class="label">{info.placesLabel}: {everyPlace ? 'all' : `${places.length} of ${survey.places.length}`}</p>
-						<ul class="places">
-							{#each survey.places as place (place.id)}
-								<li>
-									<Checkbox checked={everyPlace || places.includes(place.id)} onCheckedChange={(on) => togglePlace(place.id, on)}>
-										{place.name}{#if typeof place.count === 'number'}&nbsp;<span class="muted">{count(place.count)}</span>{/if}
-									</Checkbox>
-								</li>
-							{/each}
-						</ul>
+			<!-- What to include: a line saying what is chosen, the choices when opened. -->
+			<Disclosure>
+				{#snippet summary()}What to include: {chosen}{/snippet}
+				<div class="include">
+					{#if info.placesLabel && survey.places?.length}
+						<div role="group" aria-label={info.placesLabel}>
+							<p class="label">{info.placesLabel}: {everyPlace ? 'all' : `${places.length} of ${survey.places.length}`}</p>
+							<ul class="places">
+								{#each survey.places as place (place.id)}
+									<li>
+										<Checkbox checked={everyPlace || places.includes(place.id)} onCheckedChange={(on) => togglePlace(place.id, on)}>
+											{place.name}{#if typeof place.count === 'number'}&nbsp;<span class="muted">{count(place.count)}</span>{/if}
+										</Checkbox>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+					{#if info.tags}
+						<TextField label="Only items with these tags" hint={survey.tags?.length ? `Separated by commas. Yours include ${survey.tags.slice(0, 6).map((tag) => tag.name).join(', ')}.` : 'Separated by commas. Leave empty for everything.'} bind:value={tags} />
+					{/if}
+					<div class="dates">
+						<TextField label="Saved on or after" type="date" bind:value={from} />
+						<TextField label="Saved on or before" type="date" bind:value={to} />
 					</div>
-				{/if}
-				{#if info.tags}
-					<TextField label="Only items with these tags" hint={survey.tags?.length ? `Separated by commas. Yours include ${survey.tags.slice(0, 6).map((tag) => tag.name).join(', ')}.` : 'Separated by commas. Leave empty for everything.'} bind:value={tags} />
-				{/if}
-				<div class="dates">
-					<TextField label="Saved on or after" type="date" bind:value={from} />
-					<TextField label="Saved on or before" type="date" bind:value={to} />
+					<Switch bind:checked={pictures}>Read pictures for their words and likeness</Switch>
 				</div>
-				<Switch bind:checked={pictures}>Read pictures for their words and likeness</Switch>
-			</fieldset>
+			</Disclosure>
 		{/if}
 
 		<div class="actions">
@@ -219,7 +252,7 @@
 		font-size: 1.05rem;
 	}
 
-	.disclosure {
+	.facts {
 		display: grid;
 		grid-template-columns: max-content 1fr;
 		gap: var(--space-1) var(--space-3);
@@ -227,26 +260,25 @@
 		font-size: 0.9rem;
 	}
 
-	.disclosure dt {
+	.facts dt {
 		color: var(--text-muted);
 	}
 
-	.disclosure dd {
+	.facts dd {
 		margin: 0;
 	}
 
 	@media (max-width: 34rem) {
-		.disclosure {
+		.facts {
 			grid-template-columns: 1fr;
 		}
 
-		.disclosure dd {
+		.facts dd {
 			margin-bottom: var(--space-2);
 		}
 	}
 
 	form,
-	.connect,
 	.include {
 		display: grid;
 		gap: var(--space-3);
@@ -254,15 +286,47 @@
 	}
 
 	.include {
-		margin: 0;
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-sm, 6px);
+		padding: var(--space-2) 0 0;
 	}
 
-	legend {
-		padding: 0 var(--space-1);
-		font-weight: 600;
+	/* Signing in: the box grows, the button sits at its end. */
+	.sign-in {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: var(--space-2);
+	}
+
+	.sign-in :global(.text-field) {
+		flex: 1 1 14rem;
+		margin: 0;
+	}
+
+	.sign-in :global(.text-field-control) {
+		min-height: 2.5rem;
+	}
+
+	.signed {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+
+	.signed p,
+	.warn {
+		margin: 0;
+	}
+
+	.warn {
+		padding: var(--space-2) var(--space-3);
+		border-left: 2px solid var(--text-primary);
+		background: var(--surface-sunken);
+		font-size: var(--fs-sm);
+	}
+
+	.small {
+		font-size: var(--fs-sm);
 	}
 
 	.places {
