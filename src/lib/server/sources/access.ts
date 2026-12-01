@@ -60,6 +60,8 @@ export interface SourceBackend {
 	send?(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult>;
 	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
+	/** Which of the pages on a table one page links to, and which link to it (`linked.ts`). */
+	linkedPages?(url: string, others: string[]): Promise<{ to: string[]; from: string[] }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }

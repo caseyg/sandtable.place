@@ -19,6 +19,7 @@
 	import type { Block } from '$lib/tables';
 	import type { LikeThing } from '$lib/table-feed';
 	import { addressesToCheck, sendMenu, type SendDestination } from '$lib/table-send';
+	import { joinsFor, linkedWith } from '$lib/page-links';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -191,6 +192,35 @@
 		ready.addBlocks([blocks.raindrop], { x: 420, y: 200 }, { page: true, select: false, linkFrom: [page.replace(/^shape:/, '')], linkAs: 'alike' });
 		const notes = (await ready.perform({ op: 'add_notes', notes: [{ text: 'Kettles' }, { text: 'Steam' }], at: { x: 0, y: 520 }, layout: 'row' })) as { added: string[] };
 		await ready.perform({ op: 'connect', links: [{ from: notes.added[0], to: notes.added[1] }] });
+		ready.zoomToFit();
+	}
+
+	// Live mode sets a page down beside what came in before it, and joins it to the pages on the table its text links to, or that link to it.
+	const WIKI = 'https://en.wikipedia.org/wiki/';
+	const wikiBlock = (name: string, excerpt: string): Block => ({ kind: 'raindrop', url: `${WIKI}${name}`, title: `${name.replaceAll('_', ' ')} - Wikipedia`, meta: 'Raindrop · en.wikipedia.org', icon: '💧', excerpt });
+	const livePages = {
+		weiser: wikiBlock('Mark_Weiser', 'Mark D. Weiser was an American computer scientist and chief technology officer at Xerox PARC. Weiser is widely considered to be the father of ubiquitous computing.'),
+		kettle: { ...blocks.raindrop },
+		calm: wikiBlock('Calm_technology', 'Calm technology or calm design is a type of information technology where the interaction between the technology and its user is designed to occur in the user’s periphery.')
+	};
+	// The links kept with each page's text, as reading the pages found them.
+	const pageLinks: Record<string, string[]> = {
+		[livePages.weiser.url]: [`${WIKI}Xerox_PARC`, `${WIKI}Ubiquitous_computing`, `${WIKI}Calm_technology`],
+		[livePages.calm.url]: [`${WIKI}Information_technology`, `${WIKI}Mark_Weiser`, `${WIKI}John_Seely_Brown`, `${WIKI}Ubiquitous_computing`]
+	};
+	async function onlivelinksready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.addBlocks([livePages.weiser], { x: 0, y: 0 }, { page: true, select: false });
+		ready.addBlocks([livePages.kettle], { x: 280, y: 420 }, { page: true, select: false });
+		ready.zoomToFit();
+		await new Promise((done) => setTimeout(done, 600));
+		const [id] = ready.addBlocks([livePages.calm], { x: 640, y: 120 }, { page: true, select: false });
+		const pages = ready.pagesOnTable();
+		const page = pages.find((one) => one.id === id.replace(/^shape:/, ''))!;
+		const others = pages.filter((one) => one !== page);
+		const found = linkedWith({ url: page.url, links: pageLinks[page.url] }, others.map((other) => ({ url: other.url, links: pageLinks[other.url] })));
+		ready.joinLinked(page.id, joinsFor(found, others));
 		ready.zoomToFit();
 	}
 
@@ -740,6 +770,17 @@ Each morning starts with a short demo, then people work on their own sites.
 	<div class="frame tall">
 		<TableCanvas document={null} editable onready={onlinesready} />
 		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} line={view.line} online={(change) => api?.setLine(change)} arrange={view.arrange} onselection={(action) => api?.selectionAction(action)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Live mode, adding to the table: Calm technology comes in while Mark Weiser is on the table. Each
+	page's text links to the other, so they are joined by an arrow with a head at both ends and 🔗 on
+	it; the bookmark beside them links to neither and is left alone.
+-->
+<Story asChild name="Live mode joins linked pages">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onlivelinksready} />
 	</div>
 </Story>
 

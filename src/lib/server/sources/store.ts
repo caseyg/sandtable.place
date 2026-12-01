@@ -27,6 +27,7 @@ import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
+import { linkedOnTable } from './linked';
 
 export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
@@ -286,6 +287,15 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (sources.size) out[url] = [...sources];
 		}
 		return out;
+	}
+
+	/**
+	 * Which of the pages on a table (`others`) the page at `url` links to, and which link to it, from
+	 * the links kept with their text. Its page is read now if it is a thin link not read yet, while the copy is on.
+	 */
+	async linkedPages(url: string, others: string[]): Promise<{ to: string[]; from: string[] }> {
+		const reading = this.index.state<boolean>(INDEXING) === true;
+		return linkedOnTable(this.index, url, others, reading ? (address, isPublic) => this.pageText(address, isPublic) : undefined);
 	}
 
 	/** A page of everything kept, for the person's download: one source's, or all; with each likeness vector's numbers, or not. */

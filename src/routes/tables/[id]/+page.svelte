@@ -16,6 +16,7 @@
 	import { withOwnerSources } from '$lib/table-sources';
 	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
 	import { LiveSaves } from '$lib/live-saves.svelte';
+	import { askLinked, joinsFor } from '$lib/page-links';
 	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
@@ -93,8 +94,23 @@
 		const there = placedTest(view.placed);
 		const blocks = items.map((item) => item.block).filter((block) => !there(block));
 		if (!blocks.length) return;
-		api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
+		const ids = api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
 		liveLast = blocks[blocks.length - 1];
+		void joinLinked(ids);
+	}
+	/**
+	 * Joins each page live mode set down to the pages on the table it links to, or that link to it, by
+	 * the links kept with their text: one ask each, one after another, so each sees the one before.
+	 */
+	async function joinLinked(ids: string[]) {
+		for (const id of ids) {
+			const pages = api?.pagesOnTable() ?? [];
+			const page = pages.find((one) => one.id === id.replace(/^shape:/, ''));
+			const others = pages.filter((one) => one !== page);
+			if (!page || !others.length) continue;
+			const found = await askLinked(page.url, others.map((one) => one.url));
+			if (working) api?.joinLinked(page.id, joinsFor(found, others));
+		}
 	}
 	// Only someone signed in has saves to watch; leaving the table stops it.
 	$effect(() => {
