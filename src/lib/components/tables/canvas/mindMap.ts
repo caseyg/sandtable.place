@@ -10,6 +10,7 @@
  */
 import { createShapeId, getArrowBindings, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowShape, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import { GRID, type Box } from '$lib/table-layout';
+import { MIND_WRAP } from './TableTextShapeUtil';
 import { afterSibling, lastChild, mindGraph, mindMove, mindRemoval, mindStep, type MindDirection, type MindGraph, type MindLink } from '$lib/table-mindmap';
 
 /** What the mode needs of the table's editor module, which owns layout and arrows. */
@@ -28,9 +29,9 @@ export interface MindMapDeps {
 	reveal(editor: Editor, id: TLShapeId): void;
 }
 
-/** A node the mode made is one line until it has more words than this; then it wraps at `WRAP_WIDTH`. */
+/** A node the mode made is one line until it has more words than this; then it wraps at `WRAP_WIDTH` (as it is typed, once it is that wide: `TableTextShapeUtil`). */
 const ONE_LINE = 32;
-const WRAP_WIDTH = 280;
+const WRAP_WIDTH = MIND_WRAP;
 
 const long = (id: string) => (id.startsWith('shape:') ? id : `shape:${id}`) as TLShapeId;
 const short = (id: string) => id.replace(/^shape:/, '');
@@ -278,8 +279,9 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 			} else if (event.altKey) { if (node) move(node, direction); }
 			else step(direction, event.shiftKey);
 		} else if (event.key === 'Enter' && !event.altKey && !event.shiftKey) {
-			if (command) { if (node) { take(event); addSibling(node); } }
-			else if (!editor.getSelectedShapeIds().length) { take(event); change(() => make(undefined)); }
+			// As in MindNode: Enter adds a sibling, ⌘Enter edits the node. With nothing selected, Enter starts one.
+			if (!editor.getSelectedShapeIds().length) { if (!command) { take(event); change(() => make(undefined)); } }
+			else if (!command) { if (node) { take(event); addSibling(node); } }
 			else if (node && 'richText' in node.props) { take(event); lead = node.id; editor.select(node.id); startEditingShapeWithRichText(editor, node.id); }
 		} else if (event.key === 'Tab' && !command && !event.altKey) {
 			// With nothing selected Tab is the browser's, so the keyboard can still leave the canvas.

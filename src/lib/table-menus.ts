@@ -156,7 +156,7 @@ export const PDF_PAGE_CHOICES: TableMenuItem[] = [
 ];
 
 /** What can be done to whatever is selected on a table, whatever kind of thing it is. */
-export type SelectionAction = 'duplicate' | 'delete' | 'front' | 'back' | 'group' | 'ungroup' | 'tags';
+export type SelectionAction = 'duplicate' | 'delete' | 'front' | 'back' | 'group' | 'ungroup' | 'tags' | 'markdown';
 
 /** Which of the less common ones apply: grouping needs two things, ungrouping a group, tags something that has them (a post, a bookmark, a Readwise item). */
 export interface SelectionArrange {
@@ -165,14 +165,15 @@ export interface SelectionArrange {
 	ungroup?: boolean;
 }
 
-/** The selection bar's ⋯ menu, and the same rows in the right-click menu: tags, order, then grouping. */
+/** The selection bar's ⋯ menu, and the same rows in the right-click menu: tags, order, grouping, then copying it as an outline. */
 export function selectionMore(arrange: SelectionArrange = {}): TableMenuItem[] {
 	return [
 		...(arrange.tags ? [{ value: 'tags', label: 'Tags', icon: 'hash' as const }] : []),
 		{ value: 'front', label: 'Bring to front', icon: 'bring-front' },
 		{ value: 'back', label: 'Send to back', icon: 'send-back' },
 		...(arrange.group ? [{ value: 'group', label: 'Group', icon: 'group' as const, group: 'Group' }] : []),
-		...(arrange.ungroup ? [{ value: 'ungroup', label: 'Ungroup', icon: 'ungroup' as const, group: 'Group' }] : [])
+		...(arrange.ungroup ? [{ value: 'ungroup', label: 'Ungroup', icon: 'ungroup' as const, group: 'Group' }] : []),
+		{ value: 'markdown', label: 'Copy as Markdown', icon: 'list', group: 'Copy' }
 	];
 }
 

@@ -497,6 +497,8 @@
 	name = data.table?.name ?? '';
 	published = data.table?.published !== false;
 	document = data.table?.document ?? null;
+	/** A table never saved yet: it starts in mind map mode once its owner's canvas is ready. */
+	let fresh = !!data.table && !data.table.document && !seed;
 
 	onMount(() => watchKeyboardGhost());
 
@@ -560,6 +562,11 @@
 	function onready(ready: TableApi) {
 		api = ready;
 		ready.subscribe((state) => (view = state));
+		// A new table, opened by its owner, starts in mind map mode: notes are typed straight in as a tree.
+		if (fresh && session?.mode === 'owner' && editable) {
+			fresh = false;
+			if (view.empty) ready.setMindMap(true);
+		}
 		ready.subscribeSelectionBox((box) => (selectionBox = box));
 		// The demo's sample table is set out the first time it opens.
 		if (seed?.length && view.empty) {
