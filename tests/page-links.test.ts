@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { askLinked, joinsFor, linkedWith, pageKey } from '../src/lib/page-links';
+import { askLinked, joinsFor, linkedWith, linksForSelection, mergeLines, pageKey } from '../src/lib/page-links';
+import { edgeToward } from '../src/lib/components/tables/canvas/linkPreview';
 import { linkedOnTable } from '../src/lib/server/sources/linked';
 import { document, memoryIndex } from './helpers/sources';
 
@@ -77,5 +78,43 @@ describe('pages on a table, from the person’s copy', () => {
 		await linkedOnTable(index, CALM, [WEISER], read);
 		expect(reads).toBe(1);
 		expect(index.thin(10)).toEqual([]);
+	});
+});
+
+describe('Link, for what is selected', () => {
+	test('a pair found from both sides is one line, with heads at both ends when each links to the other', () => {
+		expect(mergeLines([
+			{ from: 'a', to: 'b', both: false },
+			{ from: 'b', to: 'a', both: false },
+			{ from: 'c', to: 'a', both: false },
+			{ from: 'a', to: 'c', both: false },
+			{ from: 'd', to: 'a', both: false },
+			{ from: 'a', to: 'a', both: true }
+		])).toEqual([
+			{ from: 'a', to: 'b', both: true },
+			{ from: 'a', to: 'c', both: true },
+			{ from: 'd', to: 'a', both: false }
+		]);
+	});
+
+	test('several selected pages: each is asked about once, and two selected pages that link are joined once', async () => {
+		const pages = [{ id: 'w', url: WEISER }, { id: 'c', url: CALM }, { id: 'k', url: KETTLE }, { id: 'u', url: 'https://en.wikipedia.org/wiki/Ubiquitous_computing' }];
+		const links: Record<string, string[]> = { [WEISER]: [CALM, pages[3].url], [CALM]: [WEISER], [pages[3].url]: [WEISER] };
+		const asked: string[] = [];
+		const ask = async (url: string, others: string[]) => {
+			asked.push(url);
+			return linkedWith({ url, links: links[url] }, others.map((other) => ({ url: other, links: links[other] })));
+		};
+		const lines = await linksForSelection(['shape:w', 'shape:c', 'shape:k'], pages, ask);
+		expect(asked.toSorted()).toEqual([CALM, KETTLE, WEISER].toSorted());
+		expect(lines.toSorted((a, b) => a.to.localeCompare(b.to))).toEqual([
+			{ from: 'c', to: 'w', both: true },
+			{ from: 'u', to: 'w', both: true }
+		].toSorted((a, b) => a.to.localeCompare(b.to)));
+	});
+
+	test('a preview line leaves each block at its edge, toward the other', () => {
+		expect(edgeToward({ x: 0, y: 0, w: 100, h: 50 }, { x: 300, y: 25 })).toEqual({ x: 100, y: 25 });
+		expect(edgeToward({ x: 0, y: 0, w: 100, h: 50 }, { x: 50, y: -200 }, 5)).toEqual({ x: 50, y: -5 });
 	});
 });

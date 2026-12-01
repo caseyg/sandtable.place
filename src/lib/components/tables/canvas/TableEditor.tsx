@@ -35,7 +35,8 @@ import {
 	type TldrawOptions
 } from 'tldraw';
 import 'tldraw/tldraw.css';
-import type { LinkedJoin } from '$lib/page-links';
+import { linesOf, type LinkedJoin, type LinkLine } from '$lib/page-links';
+import { linkPreview, LinkPreviewOverlayUtil } from './linkPreview';
 import { BLOCK_SHAPE, LINK_MARK, blockKey, linkBlock, linksOut, nextPlaced, placedKeys, placedTest, type Block, type LinkAs } from '$lib/tables';
 import { linkedBlock, richerBlock } from '$lib/table-sources';
 /** A selected thing as the page describes it: its id, kind, and title or first words. */
@@ -151,6 +152,12 @@ export interface TableApi {
 	 * and 🔗 on it. Pairs already joined by a line are left as they are. Answers the arrows' ids.
 	 */
 	joinLinked(id: string, joins: LinkedJoin[]): string[];
+	/** Draws these lines as arrows, as `joinLinked` does: pairs already joined by a line, and blocks no longer there, are left out. Answers the arrows' ids. */
+	joinLines(lines: LinkLine[]): string[];
+	/** Of these lines, the ones that would be drawn now: both blocks still there and not joined yet. */
+	newLines(lines: LinkLine[]): LinkLine[];
+	/** Shows these lines faintly over the table, here only, until called again (empty takes them away). */
+	previewLines(lines: LinkLine[]): void;
 	/** What the chat assistant asks of the canvas (`TableOp`s the canvas itself handles); returns what it reports back. */
 	perform(op: Exclude<TableOp, { op: 'add_from_search' | 'add_links' | 'add_pieces' | 'add_pdf_pages' | 'relink' | 'rename' | 'tag' }>): Promise<unknown>;
 	/** What a voice note writes with: blocks whose words arrive as they are heard (`$lib/voice-session.svelte`). */
@@ -303,7 +310,7 @@ export interface TableEditorProps {
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
-const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil];
+const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil];
 /** The dot grid's spacing; blocks snap to it, and are set out a grid step apart. */
 export { GRID };
 const GAP = GRID;
@@ -486,15 +493,23 @@ function apiFor(editor: Editor): TableApi {
 				.map((shape) => ({ id: short(shape.id), url: shape.props.url }));
 		},
 		joinLinked(id, joins) {
-			const self = shapeOf(editor, id);
-			if (!self || !joins.length) return [];
-			const joined = joinedTo(editor, self.id);
-			const links = joins.filter((join) => (join.to || join.from) && !joined.has(`shape:${short(join.other)}`)).map((join) => ({
-				from: short(join.to ? self.id : join.other), to: short(join.to ? join.other : self.id), arrow: true, both_ends: join.to && join.from, label: LINK_MARK
-			}));
-			if (!links.length) return [];
+			return api.joinLines(linesOf(short(id), joins));
+		},
+		newLines(lines) {
+			return lines.filter((line) => {
+				const from = shapeOf(editor, line.from), to = shapeOf(editor, line.to);
+				return !!from && !!to && from.id !== to.id && !joinedTo(editor, from.id).has(to.id);
+			});
+		},
+		joinLines(lines) {
+			const fresh = api.newLines(lines);
+			linkPreview(editor).set([]);
+			if (!fresh.length) return [];
 			editor.markHistoryStoppingPoint('join linked pages');
-			return connect(editor, links).added;
+			return connect(editor, fresh.map((line) => ({ from: short(line.from), to: short(line.to), arrow: true, both_ends: line.both, label: LINK_MARK }))).added;
+		},
+		previewLines(lines) {
+			linkPreview(editor).set(lines.length ? api.newLines(lines) : []);
 		},
 		perform(op) {
 			// Reading moves nothing; a selection sees to the view itself.
