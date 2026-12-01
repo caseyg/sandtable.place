@@ -59,10 +59,29 @@ export interface SourceLink {
 	scope: SourceScope;
 	/** ISO time it was linked. */
 	linked: string;
+	/** Readwise only: the webhook address it pushes what is new to (`server/sources/hooks.ts`). */
+	hook?: SourceHook;
 }
 
+/** A webhook a service pushes to: the secret part of its address, and what last arrived. */
+export interface SourceHook {
+	/** The address's secret part: `/api/sources/readwise/hook/<token>`. */
+	token: string;
+	/** ISO time the address was made. */
+	made: string;
+	/** The secret the service shows once the webhook is made; when it is kept, every delivery must carry it. */
+	secret?: string;
+	/** The last delivery: when, and the service's name for the event (none for a test). */
+	last?: { at: string; event?: string };
+	/** How many deliveries have arrived. */
+	count?: number;
+}
+
+/** A webhook as its owner's page sees it: the address, never the service's secret. */
+export type SourceHookView = Omit<SourceHook, 'secret'> & { hasSecret?: boolean };
+
 /** What a link looks like to the browser: no token is ever sent back. */
-export type SourceLinkView = Omit<SourceLink, 'token' | 'auth'> & { hasToken?: boolean; connected?: boolean };
+export type SourceLinkView = Omit<SourceLink, 'token' | 'auth' | 'hook'> & { hasToken?: boolean; connected?: boolean; hook?: SourceHookView };
 
 /** What linking a source is given: from the person's page, or (`auth`) from a finished sign-in. */
 export interface LinkGiven { source: SourceId; account?: string; urls?: string[]; token?: string; auth?: SourceAuth; scope?: unknown }
@@ -71,8 +90,9 @@ export interface LinkGiven { source: SourceId; account?: string; urls?: string[]
 export const NOT_CONNECTED = 'Sign in to it first, with Connect.';
 
 /** A link as its owner's page may see it. */
-export function linkView({ token, auth, ...link }: SourceLink): SourceLinkView {
-	return { ...link, ...(token ? { hasToken: true } : {}), ...(auth ? { connected: true } : {}) };
+export function linkView({ token, auth, hook, ...link }: SourceLink): SourceLinkView {
+	const { secret, ...shown } = hook ?? ({} as Partial<SourceHook>);
+	return { ...link, ...(token ? { hasToken: true } : {}), ...(auth ? { connected: true } : {}), ...(hook ? { hook: { ...(shown as Omit<SourceHook, 'secret'>), ...(secret ? { hasSecret: true } : {}) } } : {}) };
 }
 
 export interface SourceInfo {

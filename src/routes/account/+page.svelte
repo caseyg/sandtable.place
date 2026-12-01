@@ -253,6 +253,9 @@
 						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
 						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
 						onunlink={() => (unlinking = info.id)}
+						indexing={overview?.indexing ?? false}
+						onhook={(action: 'hook' | 'unhook' | 'hook-secret', secret?: string) => act(info.id, { action, source: info.id, ...(secret !== undefined ? { secret } : {}) })}
+						onrefresh={load}
 					/>
 				{/each}
 			</div>
