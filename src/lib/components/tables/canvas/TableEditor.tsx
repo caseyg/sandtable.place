@@ -35,6 +35,7 @@ import {
 	type TldrawOptions
 } from 'tldraw';
 import 'tldraw/tldraw.css';
+import type { LinkedJoin } from '$lib/page-links';
 import { BLOCK_SHAPE, LINK_MARK, blockKey, linkBlock, linksOut, nextPlaced, placedKeys, placedTest, type Block, type LinkAs } from '$lib/tables';
 import { linkedBlock, richerBlock } from '$lib/table-sources';
 /** A selected thing as the page describes it: its id, kind, and title or first words. */
@@ -140,6 +141,14 @@ export interface TableApi {
 	 * `piece` by a solid line (🔗 on it when the piece is a page linked to), something `alike` by a dashed one.
 	 */
 	addBlocks(blocks: Block[], at?: { x: number; y: number }, options?: { columns?: number; select?: boolean; near?: Block; page?: boolean; sizes?: ({ w: number; h: number } | null | undefined)[]; plain?: boolean; linkFrom?: string[]; linkAs?: LinkAs }): string[];
+	/** The pages on the table, by id and address: every block that is a whole page, not a piece taken from one. */
+	pagesOnTable(): { id: string; url: string }[];
+	/**
+	 * Joins a block to others whose pages link with its own (`$lib/page-links`): an arrow from the page
+	 * that links to the page linked to, with an arrowhead at both ends when each links to the other,
+	 * and 🔗 on it. Pairs already joined by a line are left as they are. Answers the arrows' ids.
+	 */
+	joinLinked(id: string, joins: LinkedJoin[]): string[];
 	/** What the chat assistant asks of the canvas (`TableOp`s the canvas itself handles); returns what it reports back. */
 	perform(op: Exclude<TableOp, { op: 'add_from_search' | 'add_links' | 'add_pieces' | 'add_pdf_pages' | 'relink' | 'rename' | 'tag' }>): Promise<unknown>;
 	/** What a voice note writes with: blocks whose words arrive as they are heard (`$lib/voice-session.svelte`). */
@@ -460,6 +469,22 @@ function apiFor(editor: Editor): TableApi {
 			const added = editor.getShapePageBounds(ids[0]);
 			if (!attending(editor) && (!at || page) && added && !editor.getViewportPageBounds().contains(added)) editor.centerOnPoint(added.center, { animation: { duration: 220 } });
 			return ids;
+		},
+		pagesOnTable() {
+			return editor.getCurrentPageShapes().filter((shape): shape is SiteBlockShape => shape.type === BLOCK_SHAPE)
+				.filter((shape) => linksOut(shape.props as Pick<Block, 'kind'>) && /^https?:\/\//i.test(shape.props.url))
+				.map((shape) => ({ id: short(shape.id), url: shape.props.url }));
+		},
+		joinLinked(id, joins) {
+			const self = shapeOf(editor, id);
+			if (!self || !joins.length) return [];
+			const joined = joinedTo(editor, self.id);
+			const links = joins.filter((join) => (join.to || join.from) && !joined.has(`shape:${short(join.other)}`)).map((join) => ({
+				from: short(join.to ? self.id : join.other), to: short(join.to ? join.other : self.id), arrow: true, both_ends: join.to && join.from, label: LINK_MARK
+			}));
+			if (!links.length) return [];
+			editor.markHistoryStoppingPoint('join linked pages');
+			return connect(editor, links).added;
 		},
 		perform(op) {
 			// Reading moves nothing; a selection sees to the view itself.
@@ -1347,6 +1372,15 @@ async function look(editor: Editor, ids?: string[]): Promise<TableLook | { empty
 
 const shapeOf = (editor: Editor, id: string) => editor.getShape(`shape:${id.replace(/^shape:/, '')}` as TLShapeId);
 const short = (id: string) => id.replace(/^shape:/, '');
+
+/** The ids of everything joined to a shape by a line, either way. */
+function joinedTo(editor: Editor, id: TLShapeId): Set<string> {
+	const joined = new Set<string>();
+	for (const binding of editor.getBindingsToShape(id, 'arrow')) {
+		for (const end of editor.getBindingsFromShape(binding.fromId, 'arrow')) if (end.toId !== id) joined.add(end.toId);
+	}
+	return joined;
+}
 
 /** Lines tied to the items at each end (tldraw arrow bindings), so they follow when things move. Plain unless a link asks for an arrowhead. */
 function connect(editor: Editor, links: TableLink[]) {

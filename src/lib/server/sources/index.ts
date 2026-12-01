@@ -834,6 +834,20 @@ export class SourceIndex {
 		});
 	}
 
+	/**
+	 * The pages kept at these addresses (as the page's address or the service's own), with what each
+	 * links to, and whether it is a thin link whose page hasn't been read yet (`thin`). Addresses are
+	 * matched as given, as `whereAre` matches them.
+	 */
+	pagesAt(addresses: string[]): { key: string; url: string; openUrl?: string; links: string[]; unread: boolean; private: boolean }[] {
+		if (!addresses.length) return [];
+		const wanted = JSON.stringify([...new Set(addresses)].slice(0, 5000));
+		return this.sql.all<{ key: string; url: string; open_url: string | null; links: string; unread: number; private: number }>(
+			`SELECT key, url, open_url, links, private, (filled_at IS NULL AND words < ? AND kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND url LIKE 'http%') AS unread
+			 FROM docs WHERE url IN (SELECT value FROM json_each(?)) OR open_url IN (SELECT value FROM json_each(?))`, THIN, wanted, wanted
+		).map((row) => ({ key: row.key, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}), links: json<string[]>(row.links, []), unread: !!row.unread, private: !!row.private }));
+	}
+
 	stats(): SourceStats[] {
 		const highlights = new Map(this.sql.all<{ source: string; count: number }>('SELECT source, count(*) AS count FROM highlights GROUP BY source').map((row) => [row.source, row.count]));
 		return this.sql.all<{ source: string; documents: number; private: number; own: number; withText: number; embedded: number; newest: string | null; synced: string | null }>(
