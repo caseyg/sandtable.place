@@ -335,6 +335,11 @@ export class SourceIndex {
 	}
 
 	/** What a source holds, in brief: for taking out what no longer fits a person's choice. */
+	/** The ids of a source's private documents. */
+	privateIds(source: string): string[] {
+		return this.sql.all<{ id: string }>('SELECT id FROM docs WHERE source = ? AND private = 1', source).map((row) => row.id);
+	}
+
 	briefs(source: string): { id: string; created?: string; tags: string[]; places: string[] }[] {
 		return this.sql.all<{ id: string; created: string | null; tags: string; places: string }>('SELECT id, created, tags, places FROM docs WHERE source = ?', source)
 			.map((row) => ({ id: row.id, ...(row.created ? { created: row.created } : {}), tags: json<string[]>(row.tags, []), places: json<string[]>(row.places, []) }));
