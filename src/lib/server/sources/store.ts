@@ -25,7 +25,7 @@ import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-feature
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
-import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
+import { addressForms, cleanItems, createArenaChannel, destinations, type NewChannel, isSendSource, RAINDROP_UNSORTED, sameAddress, sendItems, type SendDestination, type SendResult, type SendSource, type WhereKept } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
 import { fromHook, READWISE_EVENTS } from './plugins/readwise';
 import { sameSecret } from './hooks';
@@ -84,10 +84,22 @@ const SURVEYS = 'surveys';
 const CHOSEN = (source: SourceId) => `chosen:${source}`;
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
+/** When Are.na's channels were last looked at for the Send to menu, and how often they may be. */
+const ARENA_LOOKED = 'send:arena-looked';
+const FRESH_EVERY = 5_000;
 /** Addresses the person sent somewhere from a table, so they count as kept before the next sync brings them in. */
 const SENT = 'sent';
 /** As many sent addresses as are remembered; the sync has them long before this many more are sent. */
 const SENT_MAX = 2000;
+/** Between a source and a place it was sent to, in what `SENT` remembers (`arena#Reading`): a source alone has none. */
+const PLACE_MARK = '#';
+
+/** The name of the place something was sent to, as the person's places are named in what is kept. */
+function sentPlace(source: SendSource, place: string, surveys: Partial<Record<SourceId, SourceSurvey>>): string | undefined {
+	if (source === 'raindrop' && place === RAINDROP_UNSORTED) return 'Unsorted';
+	if (source === 'readwise') return undefined;
+	return surveys[source]?.places?.find((one) => one.id === place)?.name;
+}
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
 
@@ -319,12 +331,33 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	}
 
 	/** Where the person can send things from a table: what they linked, with the places last surveyed. */
-	async destinations(): Promise<SendDestination[]> {
+	async destinations(options: { fresh?: boolean } = {}): Promise<SendDestination[]> {
 		const links = this.links();
 		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
 		// A source never surveyed is looked at once, so its places can be offered.
 		for (const source of ['arena', 'raindrop'] as const) if (links[source]?.auth?.token && !surveys[source]) await this.survey(source).catch(() => null);
+		// Asked as the Send to menu opens: Are.na's channels again, so one made a moment ago is there. Not more than every few seconds.
+		const lastLooked = this.index.state<number>(ARENA_LOOKED) ?? 0;
+		if (options.fresh && links.arena?.auth?.token && surveys.arena && Date.now() - lastLooked > FRESH_EVERY) {
+			this.index.setState(ARENA_LOOKED, Date.now());
+			await this.survey('arena').catch(() => null);
+		}
 		return destinations(links, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
+	}
+
+	/** Makes an Are.na channel to send to, with the person's own sign-in, and offers it from now on. */
+	async newChannel(owner: string, title: unknown): Promise<NewChannel> {
+		this.claim(owner);
+		const token = this.links().arena?.auth?.token;
+		if (!token) return { error: 'Connect Are.na from your account page first.' };
+		const made = await createArenaChannel(((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, token, title);
+		if (made.place) {
+			const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+			const arena = surveys.arena ?? { items: 0, pictures: 0, places: [] };
+			surveys.arena = { ...arena, places: [{ ...made.place, count: 0 }, ...(arena.places ?? []).filter((place) => place.id !== made.place!.id)] };
+			this.index.setState(SURVEYS, surveys);
+		}
+		return made;
 	}
 
 	/** Sends things from a table to one of the person's places, with their own sign-in. */
@@ -341,9 +374,10 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const result = await sendItems({ env: this.raw as never, link, fetcher: context.fetcher, now: () => Date.now(), saveAuth: context.saveAuth }, source, given.place, items);
 		if (result.urls.length) {
 			const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+			const where = sentPlace(source, given.place, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
 			for (const url of result.urls) {
 				const key = sameAddress(url);
-				sent[key] = [...new Set([...(sent[key] ?? []), source])];
+				sent[key] = [...new Set([...(sent[key] ?? []), source, ...(where ? [`${source}${PLACE_MARK}${where}`] : [])])];
 			}
 			const keys = Object.keys(sent);
 			for (const key of keys.slice(0, Math.max(0, keys.length - SENT_MAX))) delete sent[key];
@@ -361,10 +395,31 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
 		const out: Record<string, string[]> = {};
 		for (const [url, forms] of formsOf) {
-			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? [])]);
+			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? []).filter((one) => !one.includes(PLACE_MARK))]);
 			if (sources.size) out[url] = [...sources];
 		}
 		return out;
+	}
+
+	/**
+	 * Where one address is kept: each source it is in, the places (channels, collections) it is in
+	 * there, and where to open it there. Counts what was sent from a table before the next sync brings it in.
+	 */
+	whereIs(url: string): WhereKept[] {
+		if (typeof url !== 'string' || url.length > 2000) return [];
+		const kept = new Map<string, WhereKept>();
+		const at = (source: string) => kept.get(source) ?? kept.set(source, { source, places: [] }).get(source)!;
+		for (const row of this.index.whereAre(addressForms(url))) {
+			const here = at(row.source);
+			here.places = [...new Set([...here.places, ...row.places])];
+			if (!here.open && row.open) here.open = row.open;
+		}
+		for (const one of this.index.state<Record<string, string[]>>(SENT)?.[sameAddress(url)] ?? []) {
+			const mark = one.indexOf(PLACE_MARK);
+			const here = at(mark < 0 ? one : one.slice(0, mark));
+			if (mark >= 0 && !here.places.includes(one.slice(mark + 1))) here.places.push(one.slice(mark + 1));
+		}
+		return [...kept.values()];
 	}
 
 	/**
