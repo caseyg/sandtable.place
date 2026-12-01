@@ -123,7 +123,7 @@
 				<span class="choice">New notes are</span>
 				<SegmentedPill segments={[{ label: 'Matched', value: 'auto' }, { label: 'Text', value: 'text' }, { label: 'Stickies', value: 'note' }, { label: 'Transcript', value: 'transcript' }]} size="sm" label="New notes are" value={voice.shape} onValueChange={(value) => onshape?.(value as VoiceShape)} />
 				{#if voice.shape === 'transcript'}
-					<small>Everything said goes into one block, with who said it and when: on a call, the call’s own block. Search it, pull quotes out of it, or summarize it by double-clicking it. Spoken commands are off, apart from “that’s all” and “use text”.</small>
+					<small>Everything said goes into one block, with who said it and when, instead of notes. On a call, what’s said is kept in the call’s own block whichever you choose. Search it, pull quotes out of it, or summarize it by double-clicking it. Spoken commands are off, apart from “that’s all” and “use text”.</small>
 				{:else}
 					<small>Matched: a note said about a sticky is a sticky, and about text is text. Or say “use stickies”, “switch to text”, “match what I’m adding from”, “use a transcript”.</small>
 				{/if}

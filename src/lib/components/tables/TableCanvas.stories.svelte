@@ -39,7 +39,10 @@
 	const voice = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource()], refine: scriptedRefine });
 	// On a call: Casey's voice note, and a guest's beside it, each heard apart and written down in turn.
 	const turn = inTurn();
-	const hosting = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['so the workshop is in march', 'we need a room for thirty people'], 110)], refine: scriptedRefine, turn, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	// The call's own block keeps what everyone says, while the notes are made as usual.
+	const callRecord = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
+	let recording = $state(false);
+	const hosting = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['so the workshop is in march', 'we need a room for thirty people'], 110)], refine: scriptedRefine, turn, log: (entry) => console.debug('voice log', JSON.stringify(entry)), record: () => callRecord.callSink(), name: () => 'Casey' });
 	const guests = new CallVoices({
 		call: { joined: true, role: 'owner', people: [{ id: 'robin', name: 'Robin', role: 'guest', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] },
 		voice: hosting,
@@ -47,9 +50,19 @@
 		refine: scriptedRefine,
 		turn,
 		source: () => scriptedSource(['i can ask the library about their big room', 'and i will bring the projector'], 140),
-		log: (entry) => console.debug('voice log', JSON.stringify(entry))
+		log: (entry) => console.debug('voice log', JSON.stringify(entry)),
+		record: () => callRecord.callSink()
 	});
 	$effect(() => guests.sync());
+	$effect(() => {
+		if (!recording) return;
+		const writing = hosting.listening;
+		untrack(() => callRecord.sync({ call: true, people: ['Casey', 'Robin'], writing }));
+	});
+	function oncallready(ready: TableApi) {
+		onvoiceready(ready);
+		recording = true;
+	}
 	// The same, with requests among the thoughts: an arrow, an edit, a shape and a colour, asked for aloud.
 	const commanding = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(COMMANDS)], refine: scriptedRefine });
 	// A ramble, as Todoist's Ramble takes one: several things at once, some taken back, ended by saying so.
@@ -544,7 +557,7 @@ Each morning starts with a short demo, then people work on their own sites.
 <!-- A voice note while on a call: what the guest says is written down too, under their name, with their words kept apart from Casey's. -->
 <Story asChild name="Voice note on a call">
 	<div class="frame">
-		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableCanvas document={null} editable onready={oncallready} />
 		<TableControls
 			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
