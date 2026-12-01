@@ -299,6 +299,62 @@
 		border-radius: 4px;
 	}
 
+	/*
+	 * How far something live mode set down has got: a line just over its top edge, the same size on
+	 * the screen at any zoom, as an area's name is.
+	 */
+	.table-canvas :global(.live-status) {
+		--tl-scale: calc(1 / max(var(--tl-zoom), 0.5));
+		position: absolute;
+		left: 0;
+		bottom: 100%;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-bottom: 4px;
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: var(--bg-primary);
+		color: var(--text-primary);
+		box-shadow: 0 0 0 1px var(--border);
+		font-family: var(--font-sans);
+		font-size: var(--fs-xs);
+		line-height: 1.5;
+		white-space: nowrap;
+		transform: scale(var(--tl-scale));
+		transform-origin: bottom left;
+		pointer-events: none;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.table-canvas :global(.live-status-dot) {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--accent);
+		animation: live-status-pulse 1.4s ease-in-out infinite alternate;
+	}
+
+	.table-canvas :global(.live-status-count),
+	.table-canvas :global(.live-status-time) {
+		color: var(--text-tertiary, var(--text-secondary));
+	}
+
+	.table-canvas :global(.live-status--done .live-status-step::before) {
+		content: '✓ ';
+	}
+
+	@keyframes live-status-pulse {
+		from { opacity: 0.3; }
+		to { opacity: 1; }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.table-canvas :global(.live-status-dot) {
+			animation: none;
+		}
+	}
+
 	/* The whole of a picture being cropped, faint behind the part kept. */
 	.table-canvas :global(.site-block-ghost) {
 		position: absolute;

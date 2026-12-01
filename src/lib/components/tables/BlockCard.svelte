@@ -113,7 +113,7 @@
 {:else if native && block.form === 'card'}
 	<SourceCard {block} {details} />
 {:else if native && block.kind === 'arena'}
-	<ArenaBlock {block} {details} />
+	<ArenaBlock {block} {details} {arriving} />
 {:else if native && isClipping(block)}
 	<!-- A clipping is the words as their page prints them; until that picture is here, the quote as text. -->
 	<Clipping src={clipSrc ?? clippingSrc(block)} alt={block.excerpt ?? ''} fallback={plain} {taking} />

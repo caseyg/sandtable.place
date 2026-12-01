@@ -156,8 +156,8 @@ export interface PageText { text: string; links?: string[]; image?: string }
  * Reads the pages of links that came with few words of their own (a Raindrop bookmark, an Are.na
  * link block) and keeps their text. Each is tried once; a page that can't be read stays thin.
  */
-export async function fillThin(index: SourceIndex, read: (url: string, isPublic: boolean) => Promise<PageText | null>, limit = 2): Promise<{ read: number; filled: number }> {
-	const thin = index.thin(limit);
+export async function fillThin(index: SourceIndex, read: (url: string, isPublic: boolean) => Promise<PageText | null>, limit = 2, keys?: string[]): Promise<{ read: number; filled: number }> {
+	const thin = index.thin(limit, keys);
 	let filled = 0;
 	// One at a time, and marked as tried before it is read: a page big enough to take the Worker down is then never asked for twice.
 	for (const { key, url, private: hidden } of thin) {
