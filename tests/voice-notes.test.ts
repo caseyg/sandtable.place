@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, steerCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -672,5 +672,14 @@ describe('steering a mind map aloud', () => {
 
 	test('leaves notes that only begin with a direction alone', () => {
 		for (const said of ['left the house early', 'up next is the budget', 'the right answer', 'down to the wire', 'next week we ship', 'deeper questions about pricing', 'a new topic for the newsletter']) expect(steerCommand(said)).toBeNull();
+	});
+});
+
+describe('mightCommand', () => {
+	test('sends commands and take-backs with the command instructions', () => {
+		for (const said of ['scratch that', 'connect these two', 'make it red', 'actually, make that Friday', 'add a sticky for work', 'move the venue under planning']) expect(mightCommand(said)).toBe(true);
+	});
+	test('sends plain notes without them', () => {
+		for (const said of ['planning the workshop', 'the speakers a keynote and a panel', 'I wonder if we can speed that up with a quicker model']) expect(mightCommand(said)).toBe(false);
 	});
 });

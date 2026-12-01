@@ -177,7 +177,7 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 		if (heard.includes('bunch of things')) return { text: 'Things I’m working on', follows: null, more: ['Mostly procrastinating'], hangs: [0], usage };
 		if (heard.includes('yak shaving')) return { text: 'Classic yak shaving', follows: named('working on'), more: ['Everything besides the work'], hangs: [0], usage };
 		if (heard.includes('couple things')) return { text: 'Things I want to do', follows: null, more: ['Revise the homepage', 'Publish some posts'], hangs: [0, 0], usage };
-		if (heard.includes('keynote and a panel')) return { text: 'The speakers', more: ['A keynote', 'A panel'], hangs: [0, 0], usage };
+		if (heard.includes('keynote and a panel')) return { text: 'The speakers', more: ['A keynote', 'A panel'], hangs: [0, null], usage };
 		if (heard.includes('journals')) return { text: 'Keep my journals updated', follows: named('things i want to do'), usage };
 	}
 	// The convert story's notes each hang from its topic.

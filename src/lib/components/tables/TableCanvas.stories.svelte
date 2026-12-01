@@ -72,7 +72,6 @@
 	// Steering the map aloud: "right", "go deeper", "left", "new topic", with the ring and the place for the next note showing.
 	const steering = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(STEER, 160)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	steering.arrange = true;
-	steering.grow = 'branch';
 	// A ramble with the layout on: short branches under their topics.
 	const rambleMap = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(RAMBLE_MAP)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	rambleMap.arrange = true;
@@ -621,8 +620,9 @@ Each morning starts with a short demo, then people work on their own sites.
 <!--
 	Steering a voice mind map: the ringed note is what the next note hangs from, and the dashed place
 	beside it is where that note will stand. "Right" moves onto what hangs from it, "left" back to
-	what it hangs from, "up" and "down" along the notes beside it; "go deeper" makes each note hang
-	from the one before, "stay here" a list under one note, and "new topic" starts another tree.
+	what it hangs from, "up" and "down" along the notes beside it; "go deeper" moves onto the note
+	just said, and "new topic" starts another tree. A click or an arrow key moves the ring too, even
+	mid-sentence: the words being spoken move with it.
 	Clicking a note moves the ring too.
 -->
 <Story asChild name="Voice steering">
@@ -631,8 +631,8 @@ Each morning starts with a short demo, then people work on their own sites.
 		<TableControls
 			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
-			voice={{ status: steering.status, level: steering.level, notice: steering.notice, correct: steering.correct, arrange: steering.arrange, commands: steering.commands, did: steering.did, thinking: steering.thinking > 0, usage: steering.usageView, words: steering.words, shape: steering.shape, grow: steering.grow }}
-			onvoice={steering.toggle} onvoicecorrect={(on) => (steering.correct = on)} onvoicearrange={(on) => (steering.arrange = on)} onvoicecommands={(on) => (steering.commands = on)} onvoicemeter={(on) => (steering.meter = on)} onvoicewords={(words) => (steering.words = words)} onvoiceshape={(shape) => (steering.shape = shape)} onvoicegrow={(grow) => (steering.grow = grow)}
+			voice={{ status: steering.status, level: steering.level, notice: steering.notice, correct: steering.correct, arrange: steering.arrange, commands: steering.commands, did: steering.did, thinking: steering.thinking > 0, usage: steering.usageView, words: steering.words, shape: steering.shape }}
+			onvoice={steering.toggle} onvoicecorrect={(on) => (steering.correct = on)} onvoicearrange={(on) => (steering.arrange = on)} onvoicecommands={(on) => (steering.commands = on)} onvoicemeter={(on) => (steering.meter = on)} onvoicewords={(words) => (steering.words = words)} onvoiceshape={(shape) => (steering.shape = shape)}
 		/>
 	</div>
 </Story>

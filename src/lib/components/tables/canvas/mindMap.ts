@@ -10,6 +10,7 @@
  */
 import { createShapeId, getArrowBindings, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowShape, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import { GRID, type Box } from '$lib/table-layout';
+import { steerState } from './voiceSteer';
 import { MIND_WRAP } from './TableTextShapeUtil';
 import { afterSibling, lastChild, mindGraph, mindMove, mindRemoval, mindStep, type MindDirection, type MindGraph, type MindLink } from '$lib/table-mindmap';
 
@@ -81,7 +82,8 @@ export function childSlot(editor: Editor, id: string, size: { w: number; h: numb
 	const bounds = isNode(shape) ? editor.getShapePageBounds(shape) : undefined;
 	if (!shape || !bounds) return undefined;
 	const graph = read(editor, shape.parentId);
-	const children = graph.children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []);
+	// A child lying over the node itself (not yet set out) says nothing about where the next one goes.
+	const children = graph.children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []).filter((child) => child.maxX <= bounds.minX || child.minX >= bounds.maxX);
 	const lefts = children.filter((child) => child.midX < bounds.midX), rights = children.filter((child) => child.midX >= bounds.midX);
 	const parent = graph.parents(short(shape.id))[0];
 	let left: boolean;
@@ -89,10 +91,9 @@ export function childSlot(editor: Editor, id: string, size: { w: number; h: numb
 		// Off a branch, children go the way the branch already runs: away from what it hangs from.
 		left = graph.middle(parent).x > bounds.midX;
 	} else {
-		// Off a root, as the mind map layout will set them: the right side filled until it holds half
-		// the height, the rest to the left. So the note lands where the layout will leave it.
-		const height = (boxes: typeof children) => boxes.reduce((sum, child) => sum + child.h, 0);
-		left = height(rights) >= (height(rights) + height(lefts) + size.h) / 2 && rights.length > 0;
+		// Off a root, to the right, where reading runs and the rest of what was said is: a note set
+		// out on the left read as an orphan (Casey, testing voice). Left only when that is all the root has.
+		left = rights.length === 0 && lefts.length > 0;
 	}
 	const side = left ? lefts : rights;
 	if (!side.length) return { x: left ? bounds.minX - GRID * 4 - size.w : bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 };
@@ -275,11 +276,16 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 	};
 
 	const onKey = (event: KeyboardEvent) => {
-		if (!deps.on() || event.isComposing || editor.getIsReadonly()) return;
+		// While a voice note listens, the arrow keys move its ring from node to node, mind map mode or not,
+		// and from the microphone's button too: it keeps the focus after it is pressed.
+		const plainArrow = !!ARROWS[event.key] && !event.altKey && !event.shiftKey && !event.metaKey && !event.ctrlKey;
+		const steering = plainArrow && !!steerState(editor).get();
+		if (!(deps.on() || steering) || event.isComposing || editor.getIsReadonly()) return;
 		const target = event.target as HTMLElement | null;
 		const inside = !!target && container.contains(target);
+		const onButton = steering && !inside && !!target?.closest('button') && !target.closest('[role="menu"], [role="radiogroup"], [popover], dialog');
 		// The canvas, or nothing in particular: never a menu, a field or a button somewhere else on the page.
-		if (!inside && target !== document.body && target !== document.documentElement) return;
+		if (!inside && !onButton && target !== document.body && target !== document.documentElement) return;
 		const command = event.metaKey || event.ctrlKey;
 		if (editor.getEditingShapeId()) {
 			// The keys that build the tree work from inside a node too: they end the edit, then build from

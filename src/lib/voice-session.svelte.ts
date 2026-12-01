@@ -9,7 +9,7 @@
  * (`voice-source.ts`), the canvas (`VoiceCanvas`) and the model are handed in, so Storybook and
  * the tests run the same session with scripted ones.
  */
-import { convertCommand, historyCommand, steerCommand, VOICE_GROWS, type SteerCommand, type VoiceGrow, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
+import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
 import { VoiceListening, keepChoices, keptChoices } from './voice-listening.svelte';
 import type { VoiceSource, VoiceWordsStore } from './voice-source';
 import type { VoiceCanvas } from './components/tables/canvas/textBlocks';
@@ -97,8 +97,6 @@ const USAGE_KEY = 'tables-voice-usage';
 const WORDS_KEY = 'tables-voice-words';
 /** What new notes are written as, kept in this browser. */
 const SHAPE_KEY = 'tables-voice-shape';
-/** Which way a mind map keeps growing, kept in this browser. */
-const GROW_KEY = 'tables-voice-grow';
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 export class VoiceNotes extends VoiceListening {
@@ -109,7 +107,6 @@ export class VoiceNotes extends VoiceListening {
 	#commands = $state(true);
 	#meter = $state(false);
 	#shape = $state<VoiceShape>('auto');
-	#grow = $state<VoiceGrow>('branch');
 	/** "New topic" was said: the next note starts a tree of its own, whatever a model thinks it follows. */
 	#loose = false;
 	/** How many times "up", "left", "new topic"… have moved the voice note: a note said before a move doesn't move it back once it settles. */
@@ -178,7 +175,6 @@ export class VoiceNotes extends VoiceListening {
 		this.#meter = kept.meter ?? this.#meter;
 		try { this.#words = cleanWords(JSON.parse(options.storage?.getItem(WORDS_KEY) ?? '[]')); } catch { /* nothing kept */ }
 		try { const shape = options.storage?.getItem(SHAPE_KEY) as VoiceShape | null | undefined; if (shape && VOICE_SHAPES.includes(shape)) this.#shape = shape; } catch { /* nothing kept */ }
-		try { const grow = options.storage?.getItem(GROW_KEY) as VoiceGrow | null | undefined; if (grow && VOICE_GROWS.includes(grow)) this.#grow = grow; } catch { /* nothing kept */ }
 		try {
 			const spent = JSON.parse(options.storage?.getItem(USAGE_KEY) ?? 'null') as { month?: unknown; usage?: unknown } | null;
 			if (spent?.month === thisMonth()) this.month = readUsage(spent.usage);
@@ -205,18 +201,6 @@ export class VoiceNotes extends VoiceListening {
 		try { this.#options.storage?.setItem(SHAPE_KEY, value); } catch { /* private window */ }
 	}
 
-	/**
-	 * Which way a mind map keeps growing as notes are said (`VoiceGrow`): a list under the node the
-	 * voice note is on, or a chain that moves onto each new note. Chosen in the menu or aloud ("go
-	 * deeper", "stay here"), and remembered.
-	 */
-	get grow() { return this.#grow; }
-	set grow(value: VoiceGrow) {
-		this.#grow = value;
-		try { this.#options.storage?.setItem(GROW_KEY, value); } catch { /* private window */ }
-		this.#steer();
-	}
-
 	/** Whether finished notes are joined and set out as a tree: asked for, or the table is a mind map. */
 	#arranging(canvas: VoiceCanvas) { return this.#arrange || canvas.mindMap(); }
 
@@ -228,7 +212,7 @@ export class VoiceNotes extends VoiceListening {
 		const canvas = this.#options.canvas();
 		if (!canvas || this.#options.speaker) return;
 		// The draft being spoken, and what it hangs from: drawn joined, with the place after it, until the pause sets it down.
-		const state = this.listening ? { grow: this.#grow, ...(this.#writing ? { draft: this.#writing, ...(this.#draftFrom ? { from: this.#draftFrom } : {}) } : {}) } : undefined;
+		const state = this.listening ? { ...(this.#writing ? { draft: this.#writing, ...(this.#draftFrom ? { from: this.#draftFrom } : {}) } : {}) } : undefined;
 		const key = JSON.stringify(state ?? null);
 		if (key === this.#steered) return;
 		this.#steered = key;
@@ -247,19 +231,21 @@ export class VoiceNotes extends VoiceListening {
 
 	/**
 	 * "Up", "go left", "down twice": the voice note moves onto another node of the map, and the next
-	 * note hangs from it. "Go deeper", "stay here": which way it keeps growing. "New topic": the
+	 * note hangs from it. "Go deeper" moves onto the note just said, so what follows hangs under it;
+	 * "stay here" keeps the ring where it is. "New topic": the
 	 * selection is let go and the next note starts a tree of its own. Answers what was done.
 	 */
 	#steerBy(canvas: VoiceCanvas, command: SteerCommand): string {
 		if (command.kind === 'grow') {
-			this.grow = command.grow;
-			// "Go deeper" builds under what was just said: the ring moves onto it, unless a node was picked by hand.
-			const chosen = canvas.selected(), last = this.#last && !this.#gone.has(this.#last.id) ? this.#last.id : undefined;
-			if (command.grow === 'deeper' && last && (!chosen.length || (chosen.length === 1 && chosen[0] === this.#focus))) {
-				this.#focus = last;
-				canvas.show([last], false);
-			}
-			return command.grow === 'deeper' ? 'Going deeper: each note under the last' : 'Staying here: notes branch from this one';
+			// "Go deeper" builds under what was just said: the ring moves onto it, once. "Stay here" leaves it.
+			const last = this.#last && !this.#gone.has(this.#last.id) ? this.#last.id : undefined;
+			if (command.grow === 'branch') return 'Staying here';
+			if (!last) return 'Nothing said yet to go under';
+			this.#moves++;
+			this.#loose = false;
+			this.#focus = last;
+			canvas.show([last], false);
+			return `Under “${this.#last!.text.length > 32 ? `${this.#last!.text.slice(0, 30)}…` : this.#last!.text}”`;
 		}
 		if (command.kind === 'new') {
 			this.#moves++;
@@ -577,7 +563,8 @@ export class VoiceNotes extends VoiceListening {
 		if (record && done) record.live(this.#by(), '');
 		if (text && event.type !== 'break' && !((again || steer) && !this.#writing)) {
 			const fresh = !this.#writing;
-			if (fresh) this.#draftFrom = this.#under(canvas, undefined);
+			// The ring is wherever the selection is: picked another node mid-sentence, the draft has moved there (`installVoiceFollow`).
+			if (fresh || this.#under(canvas, this.#writing)) this.#draftFrom = this.#under(canvas, this.#writing);
 			this.#writing = canvas.write(this.#writing, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, fresh ? this.#draftFrom : undefined);
 			// Words still arriving are drawn faint: they are a draft until the pause settles them.
 			if (fresh) { canvas.pending(this.#writing, true); this.#passages++; this.#spoke = Date.now(); this.#likely = 0; }
@@ -620,7 +607,7 @@ export class VoiceNotes extends VoiceListening {
 			this.#log('passage', { n: this.#passages, heard: text, spoke_ms: 0, was: 'steer, without a model', did: this.did.text });
 			return;
 		}
-		if (!this.#writing) this.#draftFrom = this.#under(canvas, undefined);
+		if (!this.#writing || this.#under(canvas, this.#writing)) this.#draftFrom = this.#under(canvas, this.#writing);
 		const id = this.#writing ?? canvas.write(undefined, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, this.#draftFrom);
 		const drafted = this.#draftFrom;
 		this.#draftFrom = undefined;
@@ -727,8 +714,8 @@ export class VoiceNotes extends VoiceListening {
 	/**
 	 * Sets a note down at the pause, before any model answers: hung from the node the ring was on
 	 * while it was said, in the tree's place for it. A model may still tidy its words or split it,
-	 * but it stays where it was shown going. Going deeper, the voice note moves onto it at once, so
-	 * the next words are shown hanging from it even while this one is being thought about.
+	 * but it stays where it was shown going. The ring stays where it is: what is said next hangs
+	 * beside this, unless the speaker moves it ("go deeper", "right", an arrow key, a click).
 	 */
 	#place(canvas: VoiceCanvas, id: string, from: string | undefined, how: { arrange: boolean }, took: { anchor?: string; picked?: boolean; fixed?: boolean; placing?: Promise<void>; words?: string }) {
 		if (!how.arrange || !from || from === id || this.#blank) return;
@@ -738,12 +725,6 @@ export class VoiceNotes extends VoiceListening {
 		took.picked = from !== this.#focus;
 		took.fixed = true;
 		took.placing = canvas.settle(id, { follows: from, arrange: true, session: [...this.#session.filter((one) => !this.#gone.has(one)), ...this.#made] }).catch((error) => console.error('Voice note could not be placed:', error));
-		if (this.#grow !== 'deeper' || this.#options.speaker) return;
-		const chosen = canvas.selected();
-		// A node picked by hand since stays picked: that is the speaker pointing.
-		if (chosen.length > 1 || (chosen.length === 1 && chosen[0] !== from)) return;
-		this.#focus = id;
-		canvas.show([id], false);
 	}
 
 	/** Who is speaking, as a transcript names them. */
@@ -821,7 +802,9 @@ export class VoiceNotes extends VoiceListening {
 		const began = Date.now();
 		try {
 			const seen = how.commands || how.arrange ? await canvas.read() : undefined;
-			const table = how.commands && seen ? { ...seen, spoken: session } : undefined;
+			const table = seen ? { ...seen, spoken: session } : undefined;
+			// Only a passage that could be a command is sent with the command instructions, most of what a model reads: the rest are answered much sooner.
+			const commanding = how.commands && mightCommand(block.text);
 			// The one thing selected is where the speaker is pointing: an empty sticky is waiting for these words, anything else is the topic they branch from.
 			const chosen = seen?.selected.filter((id) => id !== block.id) ?? [];
 			const pointed = chosen.length === 1 ? seen!.items.find((item) => item.id === chosen[0]) : undefined;
@@ -837,7 +820,7 @@ export class VoiceNotes extends VoiceListening {
 			// the ring and the place shown for the next note are where it goes, not a model's guess.
 			else if (pointed && !took.loose && (!working || how.arrange) && pointed.type !== 'arrow' && pointed.type !== 'frame') { took.anchor = pointed.id; took.picked = !working; }
 			if (table && working) table.selected = table.selected.filter((id) => id !== working);
-			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table ? { commands: true, id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
+			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
 			took.ms = Date.now() - began;
 			if (!answer) took.failed = 'no model';
 			if (answer?.usage) { const used = answer.usage; this.#spend((usage) => addText(usage, used)); }
@@ -895,10 +878,7 @@ export class VoiceNotes extends VoiceListening {
 			if (rewritten && answer?.more?.length) made.more = answer.more.length;
 			// With no opinion from a model, a block follows the one spoken before it.
 			// What is selected is the topic being spoken about; otherwise the model says, and failing that the block before.
-			// Going deeper, a note hangs from the one said before it, unless a node was picked by hand meanwhile:
-			// the model may have been asked before that note had settled and the voice note moved onto it.
-			const chained = how.arrange && !took.fixed && this.#grow === 'deeper' && !took.picked && !took.loose && before && !this.#gone.has(before.id) ? before.id : undefined;
-			const follows = how.arrange && took.fixed ? took.anchor : how.arrange && took.loose ? null : chained ?? (how.arrange && took.anchor && took.anchor !== block.id ? took.anchor : answer && answer.follows !== undefined ? answer.follows : before && !this.#gone.has(before.id) ? before.id : undefined);
+			const follows = how.arrange && took.fixed ? took.anchor : how.arrange && took.loose ? null : (how.arrange && took.anchor && took.anchor !== block.id ? took.anchor : answer && answer.follows !== undefined ? answer.follows : before && !this.#gone.has(before.id) ? before.id : undefined);
 			if (how.arrange && took.anchor && follows === took.anchor) made.branch_of = 'the selection';
 			// A sticky when stickies were asked for, or when it is added from one.
 			const from = (how.arrange ? follows : undefined) ?? took.anchor ?? before?.id;
@@ -907,15 +887,15 @@ export class VoiceNotes extends VoiceListening {
 			if (!ops.length) {
 				this.#recent.push(recentLine(block.text, [], { id: block.id, follows: how.arrange ? follows : undefined }));
 				// The topic stays where the voice note is working; a note that began a new subject is the topic now.
-				// Going deeper, the note just said is where the next one hangs.
-				if (took.moves === this.#moves) await this.#work(canvas, how.arrange && follows && this.#grow === 'branch' ? follows : block.id, took.anchor);
+				if (took.moves === this.#moves) await this.#work(canvas, how.arrange && follows ? follows : block.id, took.anchor);
 			}
 			// A ramble that held several things: a block for each, one under the other, or (a mind map) each hung where it belongs.
 			let above = block.id;
 			const branches = [block.id];
 			for (const [at, words] of (rewritten ? answer?.more ?? [] : []).entries()) {
 				const hung = answer?.hangs?.[at];
-				const under = hung === undefined ? above : typeof hung === 'number' ? branches[hung] : hung === null ? null : this.#now(hung);
+				// A "new subject" is still part of what the ring was on: in a tree being steered, nothing said is left loose beside it.
+				const under = hung === undefined ? above : typeof hung === 'number' ? branches[hung] : hung === null ? (how.arrange && took.fixed ? took.anchor ?? null : null) : this.#now(hung);
 				// Written straight into the place a new child of what it hangs from takes, and set out with the rest at once.
 				const written = canvas.write(undefined, words, above, this.#options.speaker?.name, how.arrange ? (under ?? above) : undefined);
 				this.#session.splice(this.#session.indexOf(above) + 1, 0, written);

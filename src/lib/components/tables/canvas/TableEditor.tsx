@@ -57,7 +57,7 @@ import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, typ
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
 import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
-import { VoiceSteerOverlayUtil } from './voiceSteer';
+import { VoiceSteerOverlayUtil, installVoiceFollow } from './voiceSteer';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
 import { homeArrows, installArrowHomes } from './arrowHomes';
 import { tableChanged } from './tableChanges';
@@ -2007,6 +2007,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			if (editable && keeperNow.current) void keepInlineFiles(editor, keeperNow.current);
 			// Text blocks combine when one is dropped on another, and divide on Enter.
 			const offText = editable ? installTextBlocks(editor, { pushAside }) : undefined;
+			const offFollow = editable ? installVoiceFollow(editor) : () => {};
 			const offMind = editable
 				? installMindMap(editor, {
 						on: () => mindMapOf(editor.getDocumentSettings().meta),
@@ -2036,6 +2037,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				offMind?.();
 				offNotes?.();
 				stopLicense();
+				offFollow();
 				offDrops?.();
 				offPress?.();
 				offStray?.();

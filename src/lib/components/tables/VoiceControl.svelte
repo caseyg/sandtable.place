@@ -17,7 +17,6 @@
 		/** What new notes are written as. Left out, the choice isn't offered. */
 		shape?: VoiceShape;
 		/** Which way a mind map keeps growing as notes are said. Left out, the choice isn't offered. */
-		grow?: VoiceGrow;
 		/** What the last spoken command did; shown by the microphone for a few seconds. */
 		did?: { text: string };
 		/** A model is considering what was just said: correcting it, or taking it as a command. */
@@ -49,7 +48,7 @@
 	import Switch from '../ui/Switch.svelte';
 	import VoiceMenu, { type VoiceChoice } from '../ui/VoiceMenu.svelte';
 	import SegmentedPill from '../ui/SegmentedPill.svelte';
-	import { formatUsd, type VoiceGrow, type VoiceShape, type VoiceSpend } from '$lib/voice-notes';
+	import { formatUsd, type VoiceShape, type VoiceSpend } from '$lib/voice-notes';
 
 	interface Props {
 		voice: VoiceView;
@@ -62,14 +61,13 @@
 		/** What new notes are written as, chosen here. */
 		onshape?: (shape: VoiceShape) => void;
 		/** Which way a mind map keeps growing, chosen here. */
-		ongrow?: (grow: VoiceGrow) => void;
 		/** The known words with one added or taken out. */
 		onwords?: (words: string[]) => void;
 		/** Whether the options are showing. They open by themselves when there is something to say. */
 		open?: boolean;
 	}
 
-	let { voice, ontoggle, oncorrect, onarrange, oncommands, onmeter, onshape, ongrow, onwords, open = $bindable(false) }: Props = $props();
+	let { voice, ontoggle, oncorrect, onarrange, oncommands, onmeter, onshape, onwords, open = $bindable(false) }: Props = $props();
 
 	let word = $state('');
 	function addWord(value: string) {
@@ -127,13 +125,6 @@
 				{:else}
 					<small>Matched: a note said about a sticky is a sticky, and about text is text. Or say “use stickies”, “switch to text”, “match what I’m adding from”, “use a transcript”.</small>
 				{/if}
-			</div>
-		{/if}
-		{#if voice.grow}
-			<div class="shape">
-				<span class="choice">Keep building</span>
-				<SegmentedPill segments={[{ label: 'A list ↓', value: 'branch' }, { label: 'Deeper →', value: 'deeper' }]} size="sm" label="Keep building" value={voice.grow} onValueChange={(value) => ongrow?.(value as VoiceGrow)} />
-				<small>A list: each note hangs from the ringed one, which stays put. Deeper: each note hangs from the one before. Or say “stay here”, “go deeper”, or “new topic”.</small>
 			</div>
 		{/if}
 		{#if voice.words}
