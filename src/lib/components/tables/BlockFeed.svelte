@@ -97,7 +97,7 @@
 	What was posted and saved lately, for a roundup: the site's posts and Casey's Are.na, Raindrop
 	and Readwise as one list, a group for each day, newest first. The pills (a source's emoji and
 	how many it has) switch sources off and on. It reads itself again every little while, so what is
-	saved elsewhere turns up; Live asks for the sources to be synced about once a minute.
+	saved elsewhere turns up; Live asks for the sources to be synced every few seconds.
 -->
 <div class="block-feed">
 	<div class="controls">
@@ -117,7 +117,7 @@
 	{/if}
 	{#if live}
 		<div class="live" class:on={live.on}>
-			<ToggleChip bind:pressed={() => live.on, (on) => live.set(on)} title={live.on ? 'Stop watching for new saves' : 'Watch for new saves while this table is open, checking about once a minute'}>
+			<ToggleChip bind:pressed={() => live.on, (on) => live.set(on)} title={live.on ? 'Stop watching for new saves' : 'Watch for new saves while this table is open, checking every few seconds'}>
 				<span class="dot" aria-hidden="true"></span>Live
 			</ToggleChip>
 			{#if live.on}

@@ -1,7 +1,7 @@
 /**
  * Live mode for a table (see `live-saves.ts`): switched on from Recent in the Add menu, it keeps
  * going while the menu is closed and while the tab is in the background (a browser then looks
- * about once a minute, which is as often as it asks anyway), and stops when the table is left.
+ * about once a minute, instead of every few seconds), and stops when the table is left.
  * Whether new saves are also set down on the table is remembered by this browser; live mode
  * itself is not, so a table never starts watching by itself.
  */

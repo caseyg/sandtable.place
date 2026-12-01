@@ -83,7 +83,7 @@
 
 	/**
 	 * Live mode: while it is on, what the signed-in person saves elsewhere turns up in Recent within
-	 * a minute or so, and, if they chose, is set down on the table, each next to the one before.
+	 * a few seconds, and, if they chose, is set down on the table, each next to the one before.
 	 */
 	const live = new LiveSaves({ csrf: () => session?.csrf ?? '', onfresh: setDownFresh });
 	/** The last thing live mode set down: the next goes beside it. */

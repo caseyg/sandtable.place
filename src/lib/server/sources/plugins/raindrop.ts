@@ -9,14 +9,14 @@
  */
 import { inScope, type SourceAuth } from '../../../source-links';
 import { refreshRaindrop } from '../connect';
-import { getJson as getAny, host, iso, webUrl } from './http';
+import { getJson as getAny, host, iso, wantsFull, webUrl } from './http';
 import type { SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncContext, SyncStep } from '../types';
 
 const API = 'https://api.raindrop.io/rest/v1';
 const PAGE = 50;
 const RENEW_BEFORE = 86_400_000;
 
-export interface Collection { _id: number; title?: string; public?: boolean; count?: number; parent?: { $id?: number } }
+export interface Collection { _id: number; title?: string; public?: boolean; count?: number; lastUpdate?: string; parent?: { $id?: number } }
 export interface Raindrop {
 	_id: number;
 	link: string;
@@ -30,7 +30,9 @@ export interface Raindrop {
 	lastUpdate?: string;
 	collection?: { $id?: number };
 }
-interface Cursor { at: number; page: number; full: boolean; ids: string[] }
+interface Cursor { at: number; page: number; full: boolean; ids: string[]; chosen?: { id: number; title: string }[] }
+/** A collection changed this long before the last pass began is still read again: clocks differ a little. */
+const CHANGED_MARGIN = 5 * 60_000;
 
 /** A sign-in good for a while yet: renewed and kept when it is close to running out. */
 async function auth(context: SyncContext): Promise<SourceAuth> {
@@ -86,14 +88,26 @@ export const raindrop: SourcePlugin = {
 	},
 	async sync(context, state): Promise<SyncStep> {
 		const scope = context.link?.scope ?? {};
-		const chosen = (await publicCollections(context)).filter((collection) => !scope.places?.length || scope.places.includes(String(collection._id)));
-		const cursor = (state.cursor as Cursor | undefined) ?? { at: 0, page: 0, full: true, ids: [] };
+		let cursor = state.cursor as Cursor | undefined;
+		if (!cursor?.chosen) {
+			// The collections are listed once a pass. Between whole passes only those changed since the last one are read
+			// again (a new bookmark changes its collection): one request when nothing is new, so live mode can ask often.
+			const full = !cursor && wantsFull(state, context.now());
+			const after = full ? 0 : Date.parse(state.since ?? '') - CHANGED_MARGIN || 0;
+			const chosen = (await publicCollections(context))
+				.filter((collection) => !scope.places?.length || scope.places.includes(String(collection._id)))
+				.filter((collection) => after <= 0 || !collection.lastUpdate || Date.parse(collection.lastUpdate) >= after)
+				.map((collection) => ({ id: collection._id, title: collection.title?.trim() || `Collection ${collection._id}` }));
+			cursor = { at: cursor?.at ?? 0, page: cursor?.page ?? 0, full: cursor ? cursor.full : full, ids: cursor?.ids ?? [], chosen };
+		}
+		const chosen = cursor.chosen!;
 		const collection = chosen[cursor.at];
-		if (!collection) return { documents: [], done: true, complete: true };
-		const title = collection.title?.trim() || `Collection ${collection._id}`;
-		const { items = [] } = await getJson<{ items?: Raindrop[] }>(context, `${API}/raindrops/${collection._id}?perpage=${PAGE}&page=${cursor.page}&sort=-created`);
+		// Only a whole pass can say a bookmark has gone.
+		if (!collection) return { documents: [], done: true, ...(cursor.full ? { complete: true } : {}) };
+		const { title } = collection;
+		const { items = [] } = await getJson<{ items?: Raindrop[] }>(context, `${API}/raindrops/${collection.id}?perpage=${PAGE}&page=${cursor.page}&sort=-created`);
 		// Only what is in this public collection itself: Raindrop is asked for one collection, and each answer is checked.
-		const own = items.filter((item) => (item.collection?.$id ?? collection._id) === collection._id && webUrl(item.link));
+		const own = items.filter((item) => (item.collection?.$id ?? collection.id) === collection.id && webUrl(item.link));
 		const documents: SourceRecord[] = own.map((item) => ({ document: raindropDocument(item, title), raw: item, keepPlaces: true })).filter(({ document }) => inScope({ ...scope, places: undefined }, document));
 		const ids = [...cursor.ids, ...documents.map((record) => record.document.id)];
 		const progress = { label: title, part: 0, parts: 1, done: cursor.at, total: chosen.length };
@@ -101,6 +115,6 @@ export const raindrop: SourcePlugin = {
 		const places = [{ place: title, ids }];
 		return cursor.at + 1 < chosen.length
 			? { documents, places, cursor: { ...cursor, at: cursor.at + 1, page: 0, ids: [] }, done: false, progress: { ...progress, done: cursor.at + 1 } }
-			: { documents, places, done: true, complete: true };
+			: { documents, places, done: true, ...(cursor.full ? { complete: true } : {}) };
 	}
 };

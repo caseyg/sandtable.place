@@ -15,8 +15,10 @@ import type { SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncCont
 
 const API = 'https://api.are.na/v3';
 const PAGE = 100;
+/** A channel changed this long before the last pass began is still read again: clocks differ a little. */
+const CHANGED_MARGIN = 5 * 60_000;
 
-interface Channel { slug: string; title: string; count?: number }
+interface Channel { slug: string; title: string; count?: number; updated?: string }
 interface Cursor { phase: 'channels' | 'contents'; page: number; full: boolean; channels: Channel[]; ids: string[]; of?: number }
 type Page = { data?: ArenaRecord[]; meta?: { has_more_pages?: boolean; total_count?: number; total_pages?: number } };
 export type ArenaRecord = ArenaItem & { content?: { markdown?: string | null; plain?: string | null } | null; description?: { markdown?: string | null; plain?: string | null } | null; attachment?: { filename?: string | null; url?: string | null; content_type?: string | null } | null };
@@ -51,12 +53,14 @@ export function arenaSourceDocument(item: ArenaRecord, user: string): SourceDocu
 /** The person's own sign-in, for every request. */
 const signedIn = (context: SyncContext): Record<string, string> => (context.link?.auth?.token ? { authorization: `Bearer ${context.link.auth.token}` } : {});
 
-async function publicChannels(context: SyncContext, user: string): Promise<Channel[]> {
+/** The person's own public channels, most lately changed first; with `after`, only as far back as that (milliseconds). */
+async function publicChannels(context: SyncContext, user: string, after = 0): Promise<Channel[]> {
 	const channels: Channel[] = [];
 	for (let page = 1; page <= 20; page++) {
 		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/users/${encodeURIComponent(user)}/contents?type=Channel&per=${PAGE}&page=${page}&sort=updated_at_desc`, signedIn(context));
-		for (const item of data) if (isPublicChannel(item) && item.slug && (!item.owner?.slug || item.owner.slug === user)) channels.push({ slug: item.slug, title: item.title?.trim() || item.slug, count: item.counts?.contents });
-		if (!meta?.has_more_pages || !data.length) break;
+		for (const item of data) if (isPublicChannel(item) && item.slug && (!item.owner?.slug || item.owner.slug === user)) channels.push({ slug: item.slug, title: item.title?.trim() || item.slug, count: item.counts?.contents, updated: item.updated_at });
+		const last = data.at(-1)?.updated_at;
+		if (!meta?.has_more_pages || !data.length || (after && last && Date.parse(last) < after)) break;
 	}
 	return channels;
 }
@@ -84,9 +88,15 @@ export const arena: SourcePlugin = {
 		const cursor = (state.cursor as Cursor | undefined) ?? { phase: 'channels', page: 1, full: wantsFull(state, context.now()), channels: [], ids: [] };
 
 		if (cursor.phase === 'channels') {
-			const all = await publicChannels(context, user);
-			const channels = scope.places?.length ? all.filter((channel) => scope.places!.includes(channel.slug)) : all;
-			if (!channels.length) return { documents: [], done: true, complete: true };
+			const after = cursor.full ? 0 : Date.parse(state.since ?? '') - CHANGED_MARGIN || 0;
+			const all = await publicChannels(context, user, Math.max(after, 0));
+			const chosen = scope.places?.length ? all.filter((channel) => scope.places!.includes(channel.slug)) : all;
+			// Only a whole pass can say a channel has gone: an empty list between passes says nothing changed.
+			if (!chosen.length) return { documents: [], done: true, ...(after > 0 ? {} : { complete: true }) };
+			// Between whole passes only the channels changed since the last pass are read again (a new block changes its
+			// channel): one request when nothing is new, which is what lets live mode ask every few seconds.
+			const channels = after > 0 ? chosen.filter((channel) => !channel.updated || Date.parse(channel.updated) >= after) : chosen;
+			if (!channels.length) return { documents: [], done: true };
 			return { documents: [], cursor: { ...cursor, phase: 'contents', page: 1, channels, ids: [], of: channels.length }, done: false, progress: { label: 'Channels', part: 0, parts: 2, done: 1, total: 1 } };
 		}
 
