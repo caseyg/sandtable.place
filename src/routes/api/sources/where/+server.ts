@@ -11,13 +11,20 @@ export const prerender = false;
  *
  * Takes `{ urls }` (up to 500) and answers `{ available, found: { <url>: [source, …] } }`, listing only the
  * addresses found. `available` is false where the person has no copy.
+ *
+ * Takes `{ url }` instead, for one selected thing, and answers `{ available, here: [{ source, places, open? }] }`:
+ * the sources it is in, the channels or collections it is in there, and where to open it.
  */
 export const POST: RequestHandler = async ({ request, platform }) => {
 	const viewer = await userRequest(request, platform?.env);
 	if (viewer instanceof Response) return viewer;
 	const backend = sourceBackend(platform?.env, viewer.id);
 	if (!backend?.whereAre) return Response.json({ available: false, found: {} }, { headers: PRIVATE });
-	const body = (await request.json().catch(() => null)) as { urls?: unknown } | null;
+	const body = (await request.json().catch(() => null)) as { urls?: unknown; url?: unknown } | null;
+	if (typeof body?.url === 'string') {
+		const here = backend.whereIs ? await backend.whereIs(body.url) : [];
+		return Response.json({ available: true, here }, { headers: PRIVATE });
+	}
 	const urls = (Array.isArray(body?.urls) ? body.urls : []).filter((url): url is string => typeof url === 'string').slice(0, 500);
 	const found = urls.length ? await backend.whereAre(urls) : {};
 	return Response.json({ available: true, found }, { headers: PRIVATE });

@@ -26,6 +26,14 @@ export type ArenaRecord = ArenaItem & { content?: { markdown?: string | null; pl
 const channelUrl = (item: ArenaItem, user: string) => `https://www.are.na/${item.owner?.slug ?? user}/${item.slug ?? item.id}`;
 const channelId = (slug: string) => `channel:${slug}`;
 const available = (item: ArenaItem) => !item.state || item.state === 'available';
+/**
+ * A block Are.na is still making: saved a moment ago, its page's title and picture not fetched yet
+ * (that takes Are.na a few seconds, sometimes ten or more). It is kept as it is, its address and no
+ * more, so live mode can set it down at once; the next pass, which reads its channel again, fills it in.
+ */
+const making = (item: ArenaItem) => item.state === 'processing' || item.state === 'pending';
+/** Blocks worth keeping: those Are.na has finished, and those it is still making. Never one that failed. */
+const keepable = (item: ArenaItem) => available(item) || making(item);
 /** Channels anyone can see (open and closed); never private ones, which Are.na doesn't show a guest anyway. */
 const isPublicChannel = (item: ArenaItem) => item.type === 'Channel' && available(item) && isVisible(item);
 
@@ -38,15 +46,19 @@ export function arenaSourceDocument(item: ArenaRecord, user: string): SourceDocu
 		};
 	}
 	const open = `https://www.are.na/block/${item.id}`;
-	const page = item.type === 'Link' || item.type === 'Embed' ? webUrl(item.source?.url) : undefined;
+	const unfinished = making(item);
+	const page = item.type === 'Link' || item.type === 'Embed' || unfinished ? webUrl(item.source?.url) : undefined;
 	const text = [item.content?.markdown ?? item.content?.plain, item.description?.markdown ?? item.description?.plain].map((part) => (typeof part === 'string' ? part.trim() : '')).filter(Boolean).join('\n\n');
 	const site = flat(item.source?.provider?.name).replace(/^www\./, '');
 	const image = webUrl(item.image?.src ?? item.image?.small?.src);
+	// Until Are.na has the page's title, the block is named by its address.
+	const title = unfinished && page && (!item.title?.trim() && !item.source?.title?.trim()) ? page.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') : about.title;
+	const kind = unfinished && !['link', 'embed', 'image', 'text', 'attachment', 'media'].includes(about.kind) ? (page ? 'link' : 'text') : about.kind;
 	return {
-		source: 'arena', id: String(item.id), kind: about.kind, title: about.title, url: page ?? open, ...(page ? { openUrl: open } : {}), ...(text ? { text } : {}),
+		source: 'arena', id: String(item.id), kind, title, url: page ?? open, ...(page ? { openUrl: open } : {}), ...(text ? { text } : {}),
 		...(site ? { site } : {}), ...(flat(item.embed?.author_name) ? { author: flat(item.embed?.author_name) } : {}), ...(image ? { image } : {}),
 		tags: [], places: [], created: iso(item.created_at), updated: iso(item.updated_at), private: false,
-		extra: { ...(item.user?.slug && item.user.slug !== user ? { addedBy: item.user.slug } : {}), ...(flat(item.attachment?.filename) ? { file: flat(item.attachment?.filename) } : {}), ...(webUrl(item.source?.url) && !page ? { sourceUrl: webUrl(item.source?.url)! } : {}) }
+		extra: { ...(unfinished ? { making: true } : {}), ...(item.user?.slug && item.user.slug !== user ? { addedBy: item.user.slug } : {}), ...(flat(item.attachment?.filename) ? { file: flat(item.attachment?.filename) } : {}), ...(webUrl(item.source?.url) && !page ? { sourceUrl: webUrl(item.source?.url)! } : {}) }
 	};
 }
 
@@ -102,7 +114,7 @@ export const arena: SourcePlugin = {
 
 		const [channel, ...rest] = cursor.channels;
 		const { data = [], meta } = await getJson<Page>(context, 'Are.na', `${API}/channels/${encodeURIComponent(channel.slug)}/contents?per=${PAGE}&page=${cursor.page}`, signedIn(context));
-		const blocks = data.filter((item) => item.type !== 'Channel' && available(item) && isVisible(item));
+		const blocks = data.filter((item) => item.type !== 'Channel' && keepable(item) && isVisible(item));
 		const documents: SourceRecord[] = blocks
 			.map((item) => ({ document: arenaSourceDocument(item, user), raw: item, keepPlaces: true }))
 			.filter(({ document }) => inScope({ ...scope, places: undefined }, document));

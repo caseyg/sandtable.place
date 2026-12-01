@@ -4,6 +4,7 @@
 	import { useClipContext, useClippingPictures } from '$lib/table-clipping';
 	import TableCanvas from './TableCanvas.svelte';
 	import TableControls from './TableControls.svelte';
+	import NewChannelDialog from './NewChannelDialog.svelte';
 	import MindMapHelp from './MindMapHelp.svelte';
 	import { layoutOp } from '$lib/table-menus';
 	import type { TableApi, TableState, TableTool } from './canvas/TableEditor';
@@ -20,6 +21,8 @@
 	import type { Block } from '$lib/tables';
 	import type { LikeThing } from '$lib/table-feed';
 	import { addressesToCheck, sendMenu, type SendDestination } from '$lib/table-send';
+	import { LiveFill } from '$lib/live-fill';
+	import type { LiveProgress, LiveStage } from '$lib/live-progress';
 	import { joinsFor, linkedWith } from '$lib/page-links';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
@@ -113,7 +116,14 @@
 		{ source: 'raindrop', name: 'Raindrop', places: [{ id: '-1', name: 'Unsorted' }, { id: '12', name: 'Reading' }] },
 		{ source: 'readwise', name: 'Readwise', places: [{ id: 'reader', name: 'Reader (Later)' }, { id: 'highlights', name: 'Readwise highlights' }] }
 	];
+	// Where the one selected page is kept already: a channel on Are.na, two collections on Raindrop.
+	const kept = [
+		{ source: 'arena', places: ['Is This This Website?'], open: 'https://www.are.na/block/1' },
+		{ source: 'raindrop', places: ['Reading', 'Tools'], open: 'https://app.raindrop.io/my/12/item/1' }
+	];
 	let marking = $state(true);
+	let naming = $state(false);
+	let channelName = $state('');
 	let missing = $state(new Set<string>());
 	function onplacesready(ready: TableApi) {
 		api = ready;
@@ -158,6 +168,54 @@
 	function onvoiceready(ready: TableApi) {
 		api = ready;
 		ready.subscribe((state) => (view = state));
+	}
+
+	// Live mode: Are.na saves set down the moment the copy has them, then filled in step by step.
+	const liveSaves = [
+		{ key: 'arena:53650614', at: 600, address: 'en.wikipedia.org/wiki/Mark_Weiser', title: 'Mark Weiser - Wikipedia', image: '/live/weiser.png' },
+		{ key: 'arena:53651363', at: 4200, address: 'en.wikipedia.org/wiki/Ubiquitous_computing', title: 'Ubiquitous computing - Wikipedia', image: '/live/ubicomp.png' }
+	];
+	/** Seconds from being set down to each step, as a save with a picture and likeness on goes through them. */
+	const liveSteps: [number, LiveStage][] = [[0, 'received'], [4.5, 'copying'], [5.5, 'extracting'], [6.5, 'embedding-text'], [8, 'embedding-image'], [10, 'done']];
+	const liveBlock = (save: (typeof liveSaves)[number], filled: boolean): Block => (filled
+		? { kind: 'arena', url: `https://www.are.na/block/${save.key.slice(6)}`, title: save.title, meta: 'Are.na · en.wikipedia.org · 2026-12-01', icon: '◼︎', image: save.image }
+		: { kind: 'arena', url: `https://www.are.na/block/${save.key.slice(6)}`, title: save.address, meta: 'Are.na · 2026-12-01', icon: '◼︎' });
+	function onliveready(ready: TableApi, before = false) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const placed = new Map<string, number>();
+		const fill = new LiveFill({
+			canvas: () => api,
+			fetcher: (async (input: RequestInfo | URL) => {
+				const keys = decodeURIComponent(String(input).split('progress=')[1] ?? '').split(',');
+				const items: LiveProgress[] = keys.flatMap((key) => {
+					const save = liveSaves.find((one) => one.key === key);
+					const since = placed.get(key);
+					if (!save || since === undefined) return [];
+					const seconds = (Date.now() - since) / 1000;
+					const stage = liveSteps.filter(([at]) => seconds >= at).at(-1)![1];
+					return [{ key, stage, block: liveBlock(save, stage !== 'received') }];
+				});
+				return Response.json({ items });
+			}) as typeof fetch
+		});
+		let last: Block | undefined;
+		for (const save of liveSaves) {
+			setTimeout(() => {
+				if (before) {
+					// As it was: nothing until Are.na had finished and a later round had brought it in, then the whole block.
+					const block = liveBlock(save, true);
+					ready.addBlocks([block], undefined, { near: last, select: false });
+					last = block;
+					return;
+				}
+				const block = liveBlock(save, false);
+				const [id] = ready.addBlocks([block], undefined, { near: last, select: false });
+				last = block;
+				placed.set(save.key, Date.now());
+				fill.follow([{ id, key: save.key, block }]);
+			}, before ? save.at + 12_000 : save.at);
+		}
 	}
 
 	// The Add drawer by voice: "show similar items" and "get context" open it, and its lines are added by place or by name.
@@ -449,7 +507,8 @@ Each morning starts with a short demo, then people work on their own sites.
 <Story asChild name="Send to, and what isn't in your places">
 	<div class="frame">
 		<TableCanvas document={null} editable onready={onplacesready} />
-		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }])} onsend={(value) => console.debug('send to', value)} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }], kept)} onsend={(value) => { if (value === 'arena:+new') naming = true; else console.debug('send to', value); }} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+		<NewChannelDialog bind:open={naming} bind:name={channelName} count={1} onmake={() => (naming = false)} />
 	</div>
 </Story>
 
@@ -871,6 +930,25 @@ Each morning starts with a short demo, then people work on their own sites.
 	<div class="frame tall">
 		<TableCanvas document={null} editable onready={onmarkdown} />
 		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Live mode setting down Are.na saves as they come in: each is on the table as soon as the copy has
+	it, named by its address while Are.na is still fetching its page, with a line over it saying which
+	step it is at (received, saving a copy, reading the page, embedding text, embedding the picture)
+	and for how long. Its title and picture fill in as they arrive; "Done" shows a moment, then goes.
+-->
+<Story asChild name="Live saves filling in">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={(ready) => onliveready(ready)} />
+	</div>
+</Story>
+
+<!-- The same saves as live mode set them down before: nothing for twelve seconds or so, then each whole block at once. -->
+<Story asChild name="Live saves, as before">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={(ready) => onliveready(ready, true)} />
 	</div>
 </Story>
 

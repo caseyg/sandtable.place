@@ -22,13 +22,15 @@ const PRIVATE = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex
  * the words in stored pictures has got (`PictureReading`), and with `?pictures=failed` the pictures that
  * couldn't be fetched, counted by why, source, year and host (`PictureFailures`). With `?picture=<address>` it answers the
  * site's own copy of the picture saved from that address, exactly as it was fetched, or 404.
+ * With `?progress=<key>,<key>…` (keys from the feed's items, at most 50) it answers how far each has
+ * got (`$lib/live-progress`) and its block as it reads now, for what live mode set down on a table.
  *
  * `POST` starts a sync; with a JSON body `{ read: <count> }` it instead has the words read in that
  * many more stored pictures (0 stops), which is never done in bulk unasked. With `{ live: true }`
  * (a table watching for new saves) it asks for a round soon that syncs each source not synced in the
  * last few seconds, and answers at once; what came in is then listed with `?since=`.
  */
-const feedItem = (hit: SourceHit): FeedItem | null => (isFeedSource(hit.source) && hit.saved ? { block: sourceBlock(hit), at: hit.saved, source: hit.source } : null);
+const feedItem = (hit: SourceHit): FeedItem | null => (isFeedSource(hit.source) && hit.saved ? { block: sourceBlock(hit), at: hit.saved, source: hit.source, key: hit.key } : null);
 const isoTime = (value: string | null) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined);
 
 export const GET: RequestHandler = async ({ request, url, platform }) => {
@@ -44,6 +46,13 @@ export const GET: RequestHandler = async ({ request, url, platform }) => {
 		const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
 		const result = await sources.search({ since, until: isoTime(url.searchParams.get('until')), source: url.searchParams.get('source') || undefined, limit, offset });
 		return Response.json({ total: result.total, items: result.hits.map(feedItem).filter((item) => item !== null) }, { headers: PRIVATE });
+	}
+	const progress = url.searchParams.get('progress');
+	if (progress !== null) {
+		const keys = [...new Set(progress.split(',').map((key) => key.trim()).filter(Boolean))].slice(0, 50);
+		// For a few minutes after a deploy the copy still runs the version before, which may not know this question.
+		const items = keys.length ? await Promise.resolve(backend.progress?.(keys)).catch(() => null) : [];
+		return Response.json(items ? { items } : { updating: true }, { status: items ? 200 : 503, headers: PRIVATE });
 	}
 	const picture = url.searchParams.get('picture');
 	if (picture) {

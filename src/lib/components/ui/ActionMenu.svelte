@@ -12,6 +12,10 @@
 		/** The key that does the same, shown as a hint at the end of the row. */
 		shortcut?: string;
 		disabled?: boolean;
+		/** Shown with a check, as something already true (a place the selection is in). */
+		checked?: boolean;
+		/** Opens somewhere else (a page on another site), shown with an arrow out. */
+		outlink?: boolean;
 		/** Picking it leaves the menu open, for things worth trying one after another. */
 		keepOpen?: boolean;
 		/** Makes the item open a second menu beside it, of these. */
@@ -36,7 +40,7 @@
 </script>
 
 <script lang="ts">
-	import { getContext, type Snippet } from 'svelte';
+	import { getContext, untrack, type Snippet } from 'svelte';
 	import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '@ui-sdk/svelte/menu';
 	import { ToolbarButton } from '@ui-sdk/svelte/toolbar';
 	import { closeOnOutsideTap } from '$lib/outside-tap';
@@ -74,13 +78,18 @@
 		/** Which way the menu opens; `top` for a button near the bottom of the page. */
 		side?: 'top' | 'bottom';
 		class?: string;
+		/** Called each time the menu opens, such as to look again for what it lists. */
+		onopen?: () => void;
 		/** Replaces the label's text inside the button. */
 		children?: Snippet;
 	}
 
-	let { label, icon, iconOnly = false, chevron = true, items, onaction, scope, onscope, toggle, toggles, ontoggle, current, pressed = false, disabled = false, align = 'start', side = 'bottom', class: className = '', children }: Props = $props();
+	let { label, icon, iconOnly = false, chevron = true, items, onaction, scope, onscope, toggle, toggles, ontoggle, current, pressed = false, disabled = false, align = 'start', side = 'bottom', class: className = '', children, onopen }: Props = $props();
 
 	let open = $state(false);
+	$effect(() => {
+		if (open) untrack(() => onopen?.());
+	});
 	// A tap outside closes it even on a surface that cancels touches, where no click follows.
 	$effect(() => {
 		if (open) return closeOnOutsideTap('.action-menu, .action-menu-trigger', () => (open = false));
@@ -115,6 +124,7 @@
 	{#if hasIcons}<MenuItemIcon class="action-menu-icon">{#if item.icon}<Icon name={item.icon} size={16} />{/if}</MenuItemIcon>{/if}
 	<span class="action-menu-label">{item.label}</span>
 	{#if item.detail}<span class="action-menu-detail">{item.detail}</span>{/if}
+	{#if item.outlink}<span class="action-menu-out" aria-label="opens in a new tab"><Icon name="external" size={14} /></span>{/if}
 {/snippet}
 
 {#snippet row(item: ActionItem)}
@@ -122,6 +132,7 @@
 		<MenuSub>
 			<MenuSubTrigger class="choice-menu-item" disabled={item.disabled}>
 				{@render face(item)}
+				{#if item.checked}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
 				<span class="action-menu-more" aria-hidden="true"><Icon name="chevron" size={14} /></span>
 			</MenuSubTrigger>
 			<MenuSubContent class="choice-menu action-menu" sideOffset={4} collisionPadding={8}>
@@ -131,13 +142,13 @@
 	{:else if current !== undefined}
 		<MenuRadioItem class="choice-menu-item" value={item.value} label={item.label} disabled={item.disabled} closeOnSelect={!item.keepOpen} onclick={() => again(item.value)}>
 			{@render face(item)}
-			{#if item.value === current}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
+			{#if item.value === current || item.checked}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
 			{#if item.shortcut}<kbd class="action-menu-key" aria-hidden="true">{item.shortcut}</kbd>{/if}
 		</MenuRadioItem>
 	{:else}
 		<MenuItem class="choice-menu-item" value={item.value} label={item.label} disabled={item.disabled} closeOnSelect={!item.keepOpen}>
 			{@render face(item)}
-			{#if item.value === current}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
+			{#if item.value === current || item.checked}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
 			{#if item.shortcut}<kbd class="action-menu-key" aria-hidden="true">{item.shortcut}</kbd>{/if}
 		</MenuItem>
 	{/if}
@@ -246,6 +257,11 @@
 		white-space: nowrap;
 	}
 
+	.action-menu-out {
+		display: inline-flex;
+		flex: none;
+		color: var(--text-muted);
+	}
 	.action-menu-current {
 		display: flex;
 		flex: none;

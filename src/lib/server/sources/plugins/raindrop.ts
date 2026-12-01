@@ -124,9 +124,12 @@ export const raindrop: SourcePlugin = {
 		const documents: SourceRecord[] = fresh.map((item) => ({ document: raindropDocument(item, title, !!collection.private), raw: item, keepPlaces: true })).filter(({ document }) => inScope({ ...scope, places: undefined }, document));
 		const ids = [...cursor.ids, ...documents.map((record) => record.document.id)];
 		const progress = { label: title, part: 0, parts: 1, done: cursor.at, total: chosen.length };
-		// Newest first: between whole passes, a page reaching back before the last pass is the last one needed.
+		// Newest first: between whole passes, a page reaching back before the last pass is the last one needed;
+		// and once a page reaches back past the chosen start, the rest of the collection is older still.
 		const older = cursor.after ? own.some((item) => Date.parse(item.created ?? '') < cursor!.after!) : false;
-		if (items.length === PAGE && !older) return { documents, cursor: { ...cursor, page: cursor.page + 1, ids }, done: false, progress };
+		const oldest = items.at(-1)?.created;
+		const pastFrom = !!scope.from && !!oldest && Date.parse(oldest) < Date.parse(scope.from);
+		if (items.length === PAGE && !older && !pastFrom) return { documents, cursor: { ...cursor, page: cursor.page + 1, ids }, done: false, progress };
 		// Which bookmarks a collection holds is known only from reading all of it; a new one is still put in its collection (`raindropDocument`).
 		const places = cursor.after ? [] : [{ place: title, ids }];
 		return cursor.at + 1 < chosen.length

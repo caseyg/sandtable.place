@@ -4,7 +4,9 @@
  *
  * Rules, which `tests/sources-privacy.test.ts` holds to:
  * - `sourceBackend(env, viewer.id)` is called with the signed-in person's own id, never an id
- *   taken from a request, a table or another person.
+ *   taken from a request, a table or another person. The one exception is a webhook delivery
+ *   (`/api/sources/readwise/hook/[token]`), whose secret address is looked up to its owner's id in
+ *   D1 (`hooks.ts`); the copy checks the address again, and a delivery can only add what Readwise sent.
  * - Nothing here is served to a browser except by `/api/sources`, which answers only the person
  *   whose copy it is.
  * - What a table shows of a copied document is copied into the table (`sourceBlock`): the title,
@@ -22,7 +24,8 @@ import type { LinkGiven, SourceId, SourceLinkView } from '../../source-links';
 import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
 import type { AiChoice } from '../../ai-features';
-import type { SendDestination, SendResult } from './send';
+import type { LiveProgress } from '../../live-progress';
+import type { NewChannel, SendDestination, SendResult, WhereKept } from './send';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
 export interface SourceBackend {
@@ -45,6 +48,8 @@ export interface SourceBackend {
 	link?(owner: string, given: LinkGiven): Promise<SourceOverview>;
 	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
 	survey?(source: SourceId): Promise<SourceSurvey | null>;
+	/** Keeps what to include from a source about to be signed in to, for the link its sign-in makes. */
+	choose?(owner: string, source: SourceId, scope: unknown): Promise<void>;
 	start?(owner: string): Promise<SourceOverview>;
 	pause?(owner: string): Promise<SourceOverview>;
 	exportPage?(after: number, options?: { source?: string; numbers?: boolean }): Promise<{ next: number | null; documents: StoredRecord[] }> | { next: number | null; documents: StoredRecord[] };
@@ -55,15 +60,26 @@ export interface SourceBackend {
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
 	/** Where the person can send things from a table (`send.ts`). */
-	destinations?(): Promise<SendDestination[]>;
+	destinations?(options?: { fresh?: boolean }): Promise<SendDestination[]>;
+	/** Makes an Are.na channel to send to. */
+	newChannel?(owner: string, title: unknown): Promise<NewChannel>;
 	/** Sends things from a table to one of the person's places, with their own sign-in. */
 	send?(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult>;
 	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
+	/** Gives Readwise a webhook address (a token made by `hooks.ts`), or takes it away (null). */
+	setHook?(owner: string, token: string | null): Promise<SourceOverview>;
+	/** Keeps the secret Readwise shows for its webhook, or forgets it (null). */
+	setHookSecret?(owner: string, secret: string | null): Promise<SourceOverview>;
+	/** A delivery from Readwise's webhook: answers the HTTP status to send back. */
+	hooked?(token: string, payload: unknown): Promise<{ status: number; added?: number }>;
+	whereIs?(url: string): Promise<WhereKept[]> | WhereKept[];
 	/** Which of the pages on a table one page links to, and which link to it (`linked.ts`). */
 	linkedPages?(url: string, others: string[]): Promise<{ to: string[]; from: string[] }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
+	/** Where each of these documents stands, with its block as it reads now (`$lib/live-progress`), for the owner alone. */
+	progress?(keys: string[]): Promise<LiveProgress[]>;
 }
 
 export interface SourceOverview { indexing: boolean; links: SourceLinkView[]; estimate: SourceEstimate; surveys: Partial<Record<SourceId, SourceSurvey>> }

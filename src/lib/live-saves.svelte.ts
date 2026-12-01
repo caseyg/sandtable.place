@@ -8,7 +8,7 @@
  * itself is not, so a table never starts watching by itself.
  */
 import type { FeedItem } from './table-feed';
-import { askLive, lookForFresh, LIVE_ASK_AFTER, LIVE_GRACE, LIVE_LOOK_AFTER } from './live-saves';
+import { askLive, lookForFresh, LIVE_ASK_EVERY, LIVE_GRACE, LIVE_LOOK_EVERY } from './live-saves';
 import { LIVE_IDLE_MS } from './auto-stop';
 
 const ADD_KEY = 'tables-live-add';
@@ -81,6 +81,7 @@ export class LiveSaves {
 		this.since = new Date();
 		this.found = 0;
 		this.looked = undefined;
+		this.#asked = 0;
 		this.#seen.clear();
 		void this.#seed(run);
 	}
@@ -116,12 +117,19 @@ export class LiveSaves {
 		await this.#cycle(run);
 	}
 
+	/** When a sync was last asked for. */
+	#asked = 0;
+
+	/** Asks for a sync when one is due, then looks a moment later: asks every few seconds, looks every second. */
 	async #cycle(run: number) {
 		if (run === this.#run && this.#idle()) return void (this.set(false), (this.paused = new Date()));
 		if (run !== this.#run) return;
-		await askLive(this.#deps.csrf(), this.#deps.fetcher);
+		if (Date.now() - this.#asked >= LIVE_ASK_EVERY - 100) {
+			this.#asked = Date.now();
+			await askLive(this.#deps.csrf(), this.#deps.fetcher);
+		}
 		if (run !== this.#run) return;
-		this.#timer = setTimeout(() => void this.#look(run), LIVE_LOOK_AFTER);
+		this.#timer = setTimeout(() => void this.#look(run), LIVE_LOOK_EVERY);
 	}
 
 	async #look(run: number) {
@@ -135,6 +143,6 @@ export class LiveSaves {
 			this.version++;
 			this.#deps.onfresh(fresh);
 		}
-		this.#timer = setTimeout(() => void this.#cycle(run), LIVE_ASK_AFTER);
+		void this.#cycle(run);
 	}
 }
