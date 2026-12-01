@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { AREA_LAYOUTS, type AreaLayout } from '$lib/table-stack';
-	import { LINE_DASHES, LINE_HEADS, PDF_PAGE_CHOICES, selectionMore, type LineChange, type LineDash, type LineHeads, type LineStyle, type SelectionAction, type SelectionArrange } from '$lib/table-menus';
+	import { LINE_DASHES, LINE_HEADS, PDF_PAGE_CHOICES, selectionMore, type TableMenuItem, type LineChange, type LineDash, type LineHeads, type LineStyle, type SelectionAction, type SelectionArrange } from '$lib/table-menus';
 	import type { PdfPages } from '$lib/table-render';
 	import ActionMenu from '../ui/ActionMenu.svelte';
 	import Button from '../ui/Button.svelte';
@@ -40,13 +40,19 @@
 		onaction?: (action: SelectionAction) => void;
 		/** Which grouping the ⋯ menu offers. */
 		arrange?: SelectionArrange;
+		/** With `onsend`, the bar has Send to: the person's own places (`$lib/table-send`), each opening onto where in it. */
+		send?: TableMenuItem[];
+		onsend?: (value: string) => void;
+		/** Something is being sent. */
+		sending?: boolean;
 		/** Icons alone, as on a phone, where the bar shares a row. */
 		compact?: boolean;
 	}
 
-	let { onadd, adding = false, details, ondetails, clipping, onclipping, crop, oncrop, area, onarea, line, online, onscreenshot, pdf = false, shooting = false, onaction, arrange, compact = false }: Props = $props();
+	let { send, onsend, sending = false, onadd, adding = false, details, ondetails, clipping, onclipping, crop, oncrop, area, onarea, line, online, onscreenshot, pdf = false, shooting = false, onaction, arrange, compact = false }: Props = $props();
 
-	const own = $derived(!!((details && ondetails) || (clipping && onclipping) || (crop && oncrop) || onscreenshot));
+	const sends = $derived(!!onsend && !!send?.length);
+	const own = $derived(!!((details && ondetails) || (clipping && onclipping) || (crop && oncrop) || onscreenshot || sends));
 	const adds = $derived(!!onadd && !line);
 </script>
 
@@ -93,6 +99,9 @@
 			<ActionMenu label="PDF pages" icon="camera" iconOnly={compact} items={PDF_PAGE_CHOICES} side="top" disabled={shooting} onaction={(value) => onscreenshot(value as PdfPages)} />
 		{:else if onscreenshot}
 			{@render act('camera', 'Screenshot', () => onscreenshot(), { disabled: shooting, busy: shooting })}
+		{/if}
+		{#if sends && send && onsend}
+			<ActionMenu label="Send to" icon="send" iconOnly={compact} items={send} side="top" disabled={sending} onaction={onsend} />
 		{/if}
 		{#if onaction}
 			{#if own || (area && onarea) || (line && online) || adds}<span class="floating-bar-divider" aria-hidden="true"></span>{/if}

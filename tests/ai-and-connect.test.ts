@@ -72,6 +72,8 @@ describe('linking a source by signing in', () => {
 		expect(url.origin + url.pathname).toBe('https://www.are.na/oauth/authorize');
 		expect(url.searchParams.get('redirect_uri')).toBe(`${origin}/api/sources/connect/arena/callback`);
 		expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+		// Read, and add blocks when the person sends something from a table.
+		expect(url.searchParams.get('scope')).toBe('read write');
 		const state = url.searchParams.get('state')!;
 		const seen: { url: string; body?: string; auth?: string }[] = [];
 		const connected = await finishConnect(env(db), origin, 'u1', 'arena', new URLSearchParams({ code: 'c', state }), arena(seen));

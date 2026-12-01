@@ -25,6 +25,7 @@ import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-feature
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
+import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
 
 export interface SourceStoreEnv extends EmbedEnv {
@@ -78,6 +79,10 @@ const INDEXING = 'indexing';
 const SURVEYS = 'surveys';
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
+/** Addresses the person sent somewhere from a table, so they count as kept before the next sync brings them in. */
+const SENT = 'sent';
+/** As many sent addresses as are remembered; the sync has them long before this many more are sent. */
+const SENT_MAX = 2000;
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
 
@@ -221,6 +226,55 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		this.index.setState(MANUAL, false);
 		await this.ctx.storage.deleteAlarm();
 		return this.overview();
+	}
+
+	/** Where the person can send things from a table: what they linked, with the places last surveyed. */
+	async destinations(): Promise<SendDestination[]> {
+		const links = this.links();
+		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+		// A source never surveyed is looked at once, so its places can be offered.
+		for (const source of ['arena', 'raindrop'] as const) if (links[source]?.auth?.token && !surveys[source]) await this.survey(source).catch(() => null);
+		return destinations(links, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
+	}
+
+	/** Sends things from a table to one of the person's places, with their own sign-in. */
+	async send(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult> {
+		this.claim(owner);
+		const source = given.source;
+		const empty: SendResult = { sent: 0, skipped: 0, failed: 0, urls: [] };
+		if (!isSendSource(source) || typeof given.place !== 'string') return { ...empty, error: 'No such place.' };
+		const link = this.links()[source];
+		if (!link || (source === 'readwise' ? !link.token : !link.auth?.token)) return { ...empty, error: 'Link it from your account page first.' };
+		const items = cleanItems(given.items);
+		if (!items.length) return { ...empty, error: 'Nothing selected can be sent.' };
+		const context = this.context(source);
+		const result = await sendItems({ env: this.raw as never, link, fetcher: context.fetcher, now: () => Date.now(), saveAuth: context.saveAuth }, source, given.place, items);
+		if (result.urls.length) {
+			const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+			for (const url of result.urls) {
+				const key = sameAddress(url);
+				sent[key] = [...new Set([...(sent[key] ?? []), source])];
+			}
+			const keys = Object.keys(sent);
+			for (const key of keys.slice(0, Math.max(0, keys.length - SENT_MAX))) delete sent[key];
+			this.index.setState(SENT, sent);
+		}
+		return result;
+	}
+
+	/** Which of these addresses are kept in any of the person's places, or were sent to one: each with the sources it is in. */
+	whereAre(urls: string[]): Record<string, string[]> {
+		const asked = urls.filter((url) => typeof url === 'string' && url.length <= 2000).slice(0, 500);
+		const formsOf = new Map(asked.map((url) => [url, addressForms(url)]));
+		const found = new Map<string, Set<string>>();
+		for (const row of this.index.whereAre([...formsOf.values()].flat())) found.set(row.address, (found.get(row.address) ?? new Set()).add(row.source));
+		const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+		const out: Record<string, string[]> = {};
+		for (const [url, forms] of formsOf) {
+			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? [])]);
+			if (sources.size) out[url] = [...sources];
+		}
+		return out;
 	}
 
 	/** A page of everything kept, for the person's download. */
