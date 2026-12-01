@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mount, unmount } from 'svelte';
 import { atom, BaseBoxShapeUtil, HTMLContainer, ImageShapeUtil, Vec, getCropBox, useEditor, useIsEditing, useValue, type Editor, type TLCropInfo, type TLImageShape, type TLShapeId, type RecordProps, type TLShape } from 'tldraw';
 import TableBlock from '../TableBlock.svelte';
-import { blockState } from './blockState.svelte';
+import TranscriptCard from '../TranscriptCard.svelte';
+import { blockState, liveProps } from './blockState.svelte';
+import { parseTranscript, readTranscriptState } from '$lib/transcript';
 import { cleanCrop, containedPicture, cropPlacement, croppedHeight, cropsAsPicture, uncropped, type PictureCrop } from '$lib/table-crop';
 import { BLOCK_SHAPE, blockHref, isBlockKind, type Block } from '$lib/tables';
 import { siteBlockMigrations, siteBlockProps } from '$lib/table-shape-schema';
@@ -387,6 +389,32 @@ function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 	);
 }
 
+/** A transcript (`$lib/transcript`): drawn by `TranscriptCard`, told of each new word rather than drawn again, since words arrive many times a second. */
+function TranscriptView({ shape }: { shape: SiteBlockShape }) {
+	const target = useRef<HTMLDivElement>(null);
+	const live = useRef<Record<string, unknown> | null>(null);
+	const selecting = useIsEditing(shape.id);
+	const { title, meta, icon, excerpt, hideMeta } = shape.props;
+	const state = shape.meta.transcript;
+	const props = () => ({ title, meta, icon, lines: parseTranscript(excerpt), standing: readTranscriptState(shape.meta), details: !hideMeta });
+	useEffect(() => {
+		if (!target.current) return;
+		const made = liveProps(props());
+		live.current = made;
+		const component = mount(TranscriptCard, { target: target.current, props: made as never });
+		return () => {
+			live.current = null;
+			void unmount(component);
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+	useEffect(() => {
+		if (live.current) Object.assign(live.current, props());
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [title, meta, icon, excerpt, hideMeta, JSON.stringify(state ?? null)]);
+	return <div ref={target} className={selecting ? 'site-block site-block--selecting' : 'site-block'} />;
+}
+
 export class SiteBlockShapeUtil extends BaseBoxShapeUtil<SiteBlockShape> {
 	static override type = BLOCK_SHAPE;
 	static override migrations = siteBlockMigrations;
@@ -418,7 +446,7 @@ export class SiteBlockShapeUtil extends BaseBoxShapeUtil<SiteBlockShape> {
 
 	/** A quote's words can be chosen from, to clip some of them, and a clipping's chosen again; nothing about a block is typed into. */
 	override canEdit(shape: SiteBlockShape) {
-		return canClip(blockOf(shape.props));
+		return canClip(blockOf(shape.props)) || shape.props.kind === 'transcript';
 	}
 
 	/** A clipping is a picture of its page: it keeps the page's proportions. */
@@ -432,6 +460,8 @@ export class SiteBlockShapeUtil extends BaseBoxShapeUtil<SiteBlockShape> {
 	 */
 	override onDoubleClick(shape: SiteBlockShape) {
 		if (this.canEdit(shape) && !this.editor.getIsReadonly()) return;
+		// A transcript is opened on the table (its panel), not in another tab; read-only, there is nothing to open it for.
+		if (shape.props.kind === 'transcript') return { id: shape.id, type: shape.type };
 		openBlock(shape);
 		return { id: shape.id, type: shape.type };
 	}
@@ -458,7 +488,7 @@ export class SiteBlockShapeUtil extends BaseBoxShapeUtil<SiteBlockShape> {
 	override component(shape: SiteBlockShape) {
 		return (
 			<HTMLContainer style={{ width: shape.props.w, height: shape.props.h }}>
-				<BlockCardView shape={shape} />
+				{shape.props.kind === 'transcript' ? <TranscriptView shape={shape} /> : <BlockCardView shape={shape} />}
 			</HTMLContainer>
 		);
 	}

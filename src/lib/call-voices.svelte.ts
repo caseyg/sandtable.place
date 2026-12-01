@@ -11,7 +11,8 @@
 import { untrack } from 'svelte';
 import type { Call, CallPerson } from './call.svelte';
 import type { VoiceLogEntry, VoiceRefineAnswer, VoiceRefineRequest } from './voice-notes';
-import { VoiceNotes } from './voice-session.svelte';
+import { VoiceNotes, type TranscriptSink } from './voice-session.svelte';
+import type { VoiceShape } from './voice-notes';
 import { streamSource, type VoiceSource } from './voice-source';
 import type { VoiceCanvas } from './components/tables/canvas/textBlocks';
 
@@ -36,6 +37,8 @@ export interface CallVoicesOptions {
 	/** How a person on the call is listened to; their sound through the Worker's speech model unless a story says otherwise. */
 	source?: (person: () => CallPerson | undefined) => VoiceSource;
 	storage?: Pick<Storage, 'getItem' | 'setItem'>;
+	/** The call's transcript, when the owner's voice note writes one: everyone's words go into the same block, each by name. */
+	transcript?: () => TranscriptSink | undefined;
 }
 
 const KEY = 'tables-voice-guests';
@@ -70,12 +73,12 @@ export class CallVoices {
 		const { call, voice } = this.#options;
 		const on = voice.listening && voice.via !== 'browser' && call.joined && call.role === 'owner';
 		const people = on ? call.people.filter((person) => person.audio && person.stream) : [];
-		const how = { correct: voice.correct, arrange: voice.arrange, commands: voice.commands && this.#guestCommands, words: voice.words };
+		const how = { correct: voice.correct, arrange: voice.arrange, commands: voice.commands && this.#guestCommands, words: voice.words, shape: voice.shape };
 		// Only the call and the owner's voice note are watched: what the guests' own voice notes do meanwhile is theirs.
 		untrack(() => this.#match(people, how));
 	}
 
-	#match(people: CallPerson[], how: { correct: boolean; arrange: boolean; commands: boolean; words: string[] }) {
+	#match(people: CallPerson[], how: { correct: boolean; arrange: boolean; commands: boolean; words: string[]; shape: VoiceShape }) {
 		const { call, voice } = this.#options;
 		clearTimeout(this.#again);
 		this.#again = undefined;
@@ -101,12 +104,15 @@ export class CallVoices {
 					},
 					speaker: { name: person.name },
 					account: (add) => voice.account(add),
-					turn: this.#options.turn
+					turn: this.#options.turn,
+					transcript: this.#options.transcript
 				});
 				this.#sessions.set(id, (held = { name: person.name, notes, tried: 0 }));
 			}
 			// A command changes the table, which a viewer's invitation doesn't allow.
 			Object.assign(held.notes, { correct: how.correct, arrange: how.arrange, commands: how.commands && person.role === 'guest' });
+			// Written as one transcript, everyone's words go into the call's block, as the owner's do.
+			if (held.notes.shape !== how.shape) held.notes.shape = how.shape;
 			if (held.notes.words.join('\n') !== how.words.join('\n')) held.notes.words = how.words;
 			if (!held.notes.listening) {
 				const wait = held.tried + RETRY_MS - Date.now();

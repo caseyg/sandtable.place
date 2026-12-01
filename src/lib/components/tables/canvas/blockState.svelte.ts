@@ -10,3 +10,9 @@ export function blockState(initial: { block: Block; details: boolean; crop: Pict
 	const state = $state(initial);
 	return state;
 }
+
+/** Any card's props kept as state the same way, for a card that changes as it is written into (a transcript). */
+export function liveProps<T extends Record<string, unknown>>(initial: T): T {
+	const state = $state(initial);
+	return state;
+}

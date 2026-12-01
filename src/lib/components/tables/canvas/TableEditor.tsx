@@ -54,6 +54,8 @@ import { quoteSize } from '$lib/table-pieces';
 import { clipSource, installClipSelection, type ClipChoice } from './clipSelection';
 import { SiteBlockShapeUtil, TableImageShapeUtil, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
 import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
+import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
+import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
 import { homeArrows, installArrowHomes } from './arrowHomes';
@@ -111,6 +113,8 @@ export interface TableState {
 	taggable: TaggableBlock[];
 	/** Whose view the canvas is following (`./follow`), by their connection to the page's room. */
 	following?: string;
+	/** A transcript double-clicked open, to be read, searched and taken apart (`./transcriptBlocks`). */
+	transcript?: string;
 }
 
 /** A block with tags somewhere: one of the site's posts, a Raindrop bookmark, something in Readwise. */
@@ -139,6 +143,16 @@ export interface TableApi {
 	perform(op: Exclude<TableOp, { op: 'add_from_search' | 'add_links' | 'add_pieces' | 'add_pdf_pages' | 'relink' | 'rename' | 'tag' }>): Promise<unknown>;
 	/** What a voice note writes with: blocks whose words arrive as they are heard (`$lib/voice-session.svelte`). */
 	voice: VoiceCanvas;
+	/** What a voice note or a call writes one transcript block with (`./transcriptBlocks`). */
+	transcript: TranscriptCanvas;
+	/** Tells `listener` how a transcript reads, now and as it changes; undefined once it is gone. Returns how to stop. */
+	watchTranscript(id: string, listener: (view: TranscriptView | undefined) => void): () => void;
+	/** Passages of a transcript set down beside it as quotes, each joined to it by a line. Answers their ids. */
+	pullQuotes(id: string, lines: TranscriptLine[]): string[];
+	/** A summary (Markdown) of a transcript set down beside it as an outline, joined to it by an arrow. Answers the ids made. */
+	addSummary(id: string, markdown: string): Promise<string[]>;
+	/** Closes a transcript opened by double-click. */
+	closeTranscript(): void;
 	/** Keeps the table in step with everyone else changing it, until the function returned is called (`./tableSync`). */
 	sync(options: TableSyncOptions): () => void;
 	/** Says who else is on the table and what each sees (`./follow`), so their views can be followed. */
@@ -452,6 +466,26 @@ function apiFor(editor: Editor): TableApi {
 		watchView: (listener) => watchView(editor, listener),
 		tablePoint: (x, y) => tablePoint(editor, x, y),
 		voice: voiceCanvas(editor, { openSpot, pushAside, perform: (op, quiet) => (quiet ? quietly(() => api.perform(op)) : api.perform(op)) }),
+		transcript: transcriptCanvas(editor, { openSpot }),
+		watchTranscript: (id, listener) => watchTranscript(editor, id, listener),
+		pullQuotes(id, lines) {
+			const view = readTranscript(editor, id);
+			if (!view || !lines.length) return [];
+			const blocks = quoteBlocks({ title: view.title, url: `${view.url}#item=${encodeURIComponent(view.id)}` }, lines);
+			return api.addBlocks(blocks, undefined, { columns: 1, near: undefined, linkFrom: [view.id], linkAs: 'piece', select: false }).map(short);
+		},
+		async addSummary(id, markdown) {
+			const box = editor.getShapePageBounds(`shape:${id.replace(/^shape:/, '')}` as TLShapeId);
+			if (!box || !markdown.trim()) return [];
+			// Set down clear of what already stands beside it (quotes pulled out of it), level with its top.
+			const right = editor.getCurrentPageShapes().map((shape) => editor.getShapePageBounds(shape)).filter((other) => !!other && other.minX >= box.minX && other.maxY > box.minY && other.minY < box.maxY).reduce((most, other) => Math.max(most, other!.maxX), box.maxX);
+			const made = await api.addMarkdown(markdown, { x: right + GAP * 4, y: box.minY });
+			if (made[0]) await api.perform({ op: 'connect', links: [{ from: id.replace(/^shape:/, ''), to: made[0] }] });
+			return made;
+		},
+		closeTranscript() {
+			if (isTranscript(editor, editor.getEditingShapeId())) editor.setEditingShape(null);
+		},
 		setTool(tool, geo) {
 			if (tool === 'geo' && geo) editor.setStyleForNextShapes(GeoShapeGeoStyle, geo as TLGeoShapeGeoStyle);
 			editor.setCurrentTool(tool);
@@ -707,7 +741,8 @@ function apiFor(editor: Editor): TableApi {
 					arrange: { group: editor.getSelectedShapeIds().length > 1, ungroup: editor.getSelectedShapes().some((shape) => shape.type === 'group') },
 					selection: editor.getSelectedShapes().map((shape) => selectionItem(editor, shape)),
 					taggable: taggable.get(),
-					following: followingOf(editor)
+					following: followingOf(editor),
+					...(isTranscript(editor, editor.getEditingShapeId()) ? { transcript: short(editor.getEditingShapeId()!) } : {})
 				});
 			});
 		}

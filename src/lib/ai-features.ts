@@ -80,12 +80,12 @@ const WORKERS_AI = 'Cloudflare Workers AI';
 export const AI_FEATURES: readonly AiFeatureInfo[] = [
 	{
 		id: 'voice', name: 'Voice notes', icon: '🎙️',
-		enables: 'Talk to a table and see your words written down as notes, tidied up and placed beside what you were talking about. You can also say things like “show similar items” or “group these”.',
+		enables: 'Talk to a table and see your words written down as notes, tidied up and placed beside what you were talking about. You can also say things like “show similar items” or “group these”, or keep a voice note or a call as one transcript to search, quote from and summarize.',
 		sends: 'Your microphone’s sound while a voice note is on, and the words it heard. On a call, everyone else’s voice too, which is why everyone on the table has to have this on.',
 		without: 'Typing notes works the same. The microphone button is hidden.',
 		models: [
 			{ role: 'Hears what you say', name: 'Flux', maker: 'Deepgram', provider: WORKERS_AI, id: '@cf/deepgram/flux', price: 'About three quarters of a cent a minute of talking', withoutCooperative: 'No cooperative model on renewable power hears speech as you talk yet, so this stays on Workers AI.' },
-			{ role: 'Tidies the words and follows spoken commands', ...LLAMA, cooperative: GLM }
+			{ role: 'Tidies the words, follows spoken commands and summarizes transcripts', ...LLAMA, cooperative: GLM }
 		]
 	},
 	{
