@@ -36,6 +36,8 @@ export interface ArrangeRequest {
 	direction?: Direction;
 	/** The item a tree, mind map or radial layout starts from. */
 	root?: string;
+	/** A mind map's branches stay on the side of the root they are on now; only the arrangement within each side changes. For a map growing as it is spoken, so nothing already there flips over. */
+	keepSides?: boolean;
 	/** Row, column, grid and columns in the order the boxes are given, not the order they read in now. */
 	ordered?: boolean;
 	/** For `cluster`: the groups, in order. Items in none go last, together. */
@@ -242,7 +244,7 @@ const extent = (spots: Map<string, Point>, sizes: Map<string, Size>) => {
 };
 
 /** A mind map: the root in the middle, its branches shared between right and left, each side a tree growing outward. */
-function mindmapLayout(tree: Tree, sizes: Map<string, Size>, now: Map<string, Point>, gap: number, rankGap: number): Map<string, Point> {
+function mindmapLayout(tree: Tree, sizes: Map<string, Size>, now: Map<string, Point>, gap: number, rankGap: number, keepSides = false): Map<string, Point> {
 	const spots = new Map<string, Point>();
 	let top = 0;
 	for (const root of tree.roots) {
@@ -253,7 +255,7 @@ function mindmapLayout(tree: Tree, sizes: Map<string, Size>, now: Map<string, Po
 		const total = branches.reduce((sum, id) => sum + weight(id), 0);
 		const right: string[] = [], left: string[] = [];
 		let taken = 0;
-		for (const id of branches) { (taken < total / 2 ? right : left).push(id); taken += weight(id); }
+		for (const id of branches) { (keepSides ? now.get(id)!.x >= now.get(root)!.x : taken < total / 2) ? right.push(id) : left.push(id); taken += weight(id); }
 		const byHeight = (a: string, b: string) => now.get(a)!.y - now.get(b)!.y;
 		const sides = [
 			{ spots: forestLayout({ roots: right.sort(byHeight), kids: tree.kids }, sizes, 'right', gap, rankGap, gap), x: size.w + rankGap },
@@ -441,7 +443,7 @@ export function arrange(request: ArrangeRequest): ArrangeResult {
 			if (mode === 'outline') return outlineLayout(spanning(set, within, order('y'), { root: request.root, directed: true }), sizes, gap);
 			if (mode === 'tree') return forestLayout(spanning(set, within, order(sideways ? 'y' : 'x'), { root: request.root, directed: true }), sizes, direction, gap, rankGap);
 			const tree = spanning(set, within, order('y'), { root: request.root, directed: false });
-			return mode === 'mindmap' ? mindmapLayout(tree, sizes, now, gap, rankGap) : radialLayout(tree, sizes, gap * 2, rankGap);
+			return mode === 'mindmap' ? mindmapLayout(tree, sizes, now, gap, rankGap, request.keepSides) : radialLayout(tree, sizes, gap * 2, rankGap);
 		});
 	}
 	// A title joined to nothing heads the drawing; whatever else is loose goes in a grid underneath.

@@ -1013,7 +1013,7 @@ function arrangement(editor: Editor, shapes: TLShape[], op: Extract<TableOp, { o
 		? op.groups.map((group) => ({ ...group, ids: group.ids.flatMap((id) => within(id) ?? []) }))
 		: op.layout === 'cluster' ? clustersBy(shapes.map((shape) => ({ id: short(shape.id), kind: itemOf(editor, shape).type, color: (shape.props as { color?: string }).color })), op.by ?? 'kind', edges) : undefined;
 	const gap = Math.max(0, Math.min(200, op.gap ?? GAP));
-	const result = arrange({ mode: op.layout, boxes, edges, at, gap, ordered: op.ordered, columns: op.columns, direction: op.direction, root: op.root ? within(op.root) : undefined, groups: named, clusterGap: op.frame === false ? 120 : 200, headings: shapes.filter((shape) => shape.type === 'text').map((shape) => short(shape.id)) });
+	const result = arrange({ mode: op.layout, boxes, edges, at, gap, ordered: op.ordered, columns: op.columns, direction: op.direction, root: op.root ? within(op.root) : undefined, keepSides: op.keepSides, groups: named, clusterGap: op.frame === false ? 120 : 200, headings: shapes.filter((shape) => shape.type === 'text').map((shape) => short(shape.id)) });
 	const placements = unroomed(editor, result.placements);
 	// Arrows bent to suit where things were are straightened for a tree or flow (or squared off into
 	// elbows), then curved only as far as it takes to clear a card in the way: a flow's long way back, say.

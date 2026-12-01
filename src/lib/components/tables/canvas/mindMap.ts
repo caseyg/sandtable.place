@@ -70,20 +70,33 @@ export function mindNeighbour(editor: Editor, id: string, direction: MindDirecti
 }
 
 /**
- * Where a new node hung from this one would first stand, on the page: right of it when nothing
- * hangs from it yet, otherwise under the last of what does. A voice note writes its words there
+ * Where a new node hung from this one would first stand, on the page: beside it on the side the
+ * mind map layout will put it (the way its branch runs; off a root, the right side until it holds
+ * half the height), under the last of what already hangs on that side. A voice note writes its words there
  * while they arrive, and shows the place before they do.
  */
 export function childSlot(editor: Editor, id: string, size: { w: number; h: number }): { x: number; y: number } | undefined {
 	const shape = editor.getShape(long(id));
 	const bounds = isNode(shape) ? editor.getShapePageBounds(shape) : undefined;
 	if (!shape || !bounds) return undefined;
-	const children = read(editor, shape.parentId).children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []);
-	// Children set out to the left of their parent (a mind map's other side) keep the new one on that side too.
-	const left = children.length > 0 && children.every((child) => child.maxX <= bounds.minX);
-	if (!children.length) return { x: bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 };
-	const x = left ? Math.max(...children.map((child) => child.maxX)) - size.w : Math.min(...children.map((child) => child.minX));
-	return { x, y: Math.max(...children.map((child) => child.maxY)) + GRID };
+	const graph = read(editor, shape.parentId);
+	const children = graph.children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []);
+	const lefts = children.filter((child) => child.midX < bounds.midX), rights = children.filter((child) => child.midX >= bounds.midX);
+	const parent = graph.parents(short(shape.id))[0];
+	let left: boolean;
+	if (parent !== undefined) {
+		// Off a branch, children go the way the branch already runs: away from what it hangs from.
+		left = graph.middle(parent).x > bounds.midX;
+	} else {
+		// Off a root, as the mind map layout will set them: the right side filled until it holds half
+		// the height, the rest to the left. So the note lands where the layout will leave it.
+		const height = (boxes: typeof children) => boxes.reduce((sum, child) => sum + child.h, 0);
+		left = height(rights) >= (height(rights) + height(lefts) + size.h) / 2 && rights.length > 0;
+	}
+	const side = left ? lefts : rights;
+	if (!side.length) return { x: left ? bounds.minX - GRID * 4 - size.w : bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 };
+	const x = left ? Math.max(...side.map((child) => child.maxX)) - size.w : Math.min(...side.map((child) => child.minX));
+	return { x, y: Math.max(...side.map((child) => child.maxY)) + GRID };
 }
 
 /** An arrow's end tied to another block instead. */
