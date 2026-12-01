@@ -8,7 +8,7 @@
 	import { Button, ConfirmDialog, Notice, Page, PageHeader, ProgressBar, TextField } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
 	import { addPasskey, passkeyError, passkeysSupported, removePasskey, signOut, type PasskeySummary } from '$lib/account-client';
-	import { SOURCES, type SourceId, type SourceLinkView } from '$lib/source-links';
+	import { SOURCES, type SourceId, type SourceLinkView, type SourceScope } from '$lib/source-links';
 	import { formatDollars, formatDuration, type SourceEstimate } from '$lib/source-estimate';
 	import type { SourceStatus } from '$lib/source-status';
 
@@ -115,11 +115,11 @@
 	let unlinking = $state<SourceId | null>(null);
 
 	/* Linking by signing in: the service's own page, then back here. */
-	async function connect(source: SourceId, input: string) {
+	async function connect(source: SourceId, input: string, scope: SourceScope) {
 		problem = '';
 		busy = source;
 		try {
-			const { url } = await call<{ url: string }>(`/api/sources/connect/${source}`, { input });
+			const { url } = await call<{ url: string }>(`/api/sources/connect/${source}`, { input, scope });
 			location.assign(url);
 		} catch (cause) {
 			problem = (cause as Error).message;
@@ -248,7 +248,7 @@
 						status={statuses.get(info.id)}
 						busy={busy !== null}
 						connectReady={data.connect[info.id] ?? false}
-						onconnect={(input: string) => connect(info.id, input)}
+						onconnect={(input: string, scope: SourceScope) => connect(info.id, input, scope)}
 						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
 						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
 						onunlink={() => (unlinking = info.id)}

@@ -97,7 +97,10 @@ export const raindrop: SourcePlugin = {
 		const documents: SourceRecord[] = own.map((item) => ({ document: raindropDocument(item, title), raw: item, keepPlaces: true })).filter(({ document }) => inScope({ ...scope, places: undefined }, document));
 		const ids = [...cursor.ids, ...documents.map((record) => record.document.id)];
 		const progress = { label: title, part: 0, parts: 1, done: cursor.at, total: chosen.length };
-		if (items.length === PAGE) return { documents, cursor: { ...cursor, page: cursor.page + 1, ids }, done: false, progress };
+		// Newest first: once a page reaches back past the chosen start, the rest of the collection is older still.
+		const oldest = items.at(-1)?.created;
+		const pastFrom = !!scope.from && !!oldest && Date.parse(oldest) < Date.parse(scope.from);
+		if (items.length === PAGE && !pastFrom) return { documents, cursor: { ...cursor, page: cursor.page + 1, ids }, done: false, progress };
 		const places = [{ place: title, ids }];
 		return cursor.at + 1 < chosen.length
 			? { documents, places, cursor: { ...cursor, at: cursor.at + 1, page: 0, ids: [] }, done: false, progress: { ...progress, done: cursor.at + 1 } }

@@ -15,7 +15,8 @@
 
 <script lang="ts">
 	import { Button, Checkbox, Chip, Disclosure, Notice, Switch, TextField } from '$lib/components/ui';
-	import type { SourceInfo, SourceLinkView, SourceScope } from '$lib/source-links';
+	import SegmentedPill from '$lib/components/ui/SegmentedPill.svelte';
+	import { DEFAULT_SPAN, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
 	import { untrack } from 'svelte';
 
@@ -27,7 +28,8 @@
 		busy?: boolean;
 		/** Sources linked by signing in: whether that is set up here, and how to begin it. */
 		connectReady?: boolean;
-		onconnect?: (input: string) => unknown;
+		/** Begins signing in, with what to include once it is linked (how far back). */
+		onconnect?: (input: string, scope: SourceScope) => unknown;
 		onlink: (given: LinkGiven) => unknown;
 		onunlink: () => unknown;
 		onsurvey: () => unknown;
@@ -45,7 +47,7 @@
 	/** Offered as they type: what they signed in with before, and for Mastodon some large servers. */
 	const known = $derived([...new Set([knownAs(link?.account), ...(info.id === 'mastodon' ? MASTODON_SERVERS : [])].filter(Boolean))]);
 	function begin() {
-		void onconnect?.(input.trim());
+		void onconnect?.(input.trim(), scope());
 	}
 
 	const linked = $derived(!!link);
@@ -57,24 +59,42 @@
 	let from = $state('');
 	let to = $state('');
 	let pictures = $state(true);
+	const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+	/** How far back, and the start it set: it holds while the start is left as it set it. */
+	let span = $state<SourceSpan>(DEFAULT_SPAN);
+	let spanStart = $state('');
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
 		account = link?.account ?? '';
 		urls = (link?.urls ?? []).join('\n');
 		places = link?.scope.places ?? [];
 		tags = (link?.scope.tags ?? []).join(', ');
-		from = link?.scope.from?.slice(0, 10) ?? '';
+		// A new source starts at the default span; one linked before this was asked, with no dates, has everything.
+		const start = link ? link.scope.from?.slice(0, 10) ?? '' : spanFrom(DEFAULT_SPAN) ?? '';
+		from = spanStart = start;
 		to = link?.scope.to?.slice(0, 10) ?? '';
 		pictures = link?.scope.pictures !== false;
+		span = link ? link.scope.span ?? 'all' : DEFAULT_SPAN;
 	});
+	/** The span still in force, or none once dates are picked by hand. */
+	const shownSpan = $derived<SourceSpan | ''>(from === spanStart && !to && (span === 'all' ? !from : !!from) ? span : '');
+	function pickSpan(next: string) {
+		span = next as SourceSpan;
+		from = spanStart = spanFrom(span) ?? '';
+		to = '';
+	}
+	const spanHint = $derived(
+		shownSpan === 'all' ? 'Everything you’ve saved there, and whatever you save from now on.'
+		: shownSpan ? `What you saved since ${day(from)}, and whatever you save from now on.${linked ? '' : ' You can reach further back later.'}`
+		: 'The dates picked below.'
+	);
 	const everyPlace = $derived(!places.length);
-	const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 	/** What is chosen, in a few words: everything, or how it is narrowed. */
 	const chosen = $derived.by(() => {
 		const parts = [
 			!everyPlace && survey?.places?.length ? `${places.length} of ${survey.places.length} ${(info.placesLabel ?? 'places').toLowerCase()}` : '',
 			tags.trim() ? `tagged ${tags.split(',').map((tag) => tag.trim()).filter(Boolean).join(', ')}` : '',
-			from && to ? `${day(from)} to ${day(to)}` : from ? `since ${day(from)}` : to ? `until ${day(to)}` : '',
+			shownSpan && shownSpan !== 'all' ? `${SPANS.find((one) => one.id === shownSpan)?.label.toLowerCase()} (since ${day(from)})` : from && to ? `${day(from)} to ${day(to)}` : from ? `since ${day(from)}` : to ? `until ${day(to)}` : '',
 			pictures ? '' : 'no picture reading'
 		].filter(Boolean);
 		return parts.length ? parts.join(', ') : 'everything';
@@ -87,6 +107,7 @@
 		if (tagList.length) chosen.tags = tagList;
 		if (from) chosen.from = from;
 		if (to) chosen.to = to;
+		if (shownSpan) chosen.span = shownSpan;
 		if (!pictures) chosen.pictures = false;
 		return chosen;
 	}
@@ -115,6 +136,14 @@
 	const paused = $derived(linked && (status?.configured === false || (connects && !link?.connected) || (info.ask.kind === 'token' && !link?.hasToken)));
 	const copied = $derived(status?.documents ? `${count(status.documents)} copied${paused ? ', nothing new until it’s set up again' : status.syncing ? ', copying now' : status.synced ? `, last checked ${when(status.synced)}` : ''}.` : '');
 </script>
+
+{#snippet howFar()}
+	<div class="how-far" role="group" aria-labelledby="{info.id}-how-far">
+		<p class="label" id="{info.id}-how-far">How far back to copy</p>
+		<SegmentedPill segments={SPANS.map((one) => ({ label: one.short, ariaLabel: one.label, value: one.id }))} size="md" tone="quiet" label="How far back to copy" value={shownSpan} onValueChange={pickSpan} />
+		<p class="muted small">{spanHint}</p>
+	</div>
+{/snippet}
 
 <article class="source" class:private={info.private}>
 	<header>
@@ -151,6 +180,7 @@
 		{:else if !connectReady}
 			<p class="muted">Signing in to {info.name} isn’t set up here yet.</p>
 		{/if}
+		{#if connectReady && !linked}{@render howFar()}{/if}
 		{#if connectReady && (!link?.connected || again)}
 			<form class="sign-in" onsubmit={(event) => (event.preventDefault(), begin())}>
 				{#if info.ask.input}
@@ -190,6 +220,7 @@
 			<Disclosure>
 				{#snippet summary()}What to include: {chosen}{/snippet}
 				<div class="include">
+					{@render howFar()}
 					{#if info.placesLabel && survey.places?.length}
 						<div role="group" aria-label={info.placesLabel}>
 							<p class="label">{info.placesLabel}: {everyPlace ? 'all' : `${places.length} of ${survey.places.length}`}</p>
@@ -215,6 +246,8 @@
 				</div>
 			</Disclosure>
 		{/if}
+
+		{#if !linked && !connects}{@render howFar()}{/if}
 
 		<div class="actions">
 			{#if linked || !connects}<Button type="submit" variant={linked ? 'secondary' : 'primary'} disabled={busy}>{linked ? 'Save' : `Link ${info.name}`}</Button>{/if}
@@ -343,6 +376,25 @@
 	.label {
 		margin: 0 0 var(--space-1);
 		font-weight: 500;
+	}
+
+	.how-far {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+
+	.how-far p {
+		margin: 0;
+	}
+
+	.how-far .label {
+		font-size: var(--fs-sm);
+	}
+
+	.how-far :global(.segmented-pill) {
+		max-width: 100%;
 	}
 
 	.dates {
