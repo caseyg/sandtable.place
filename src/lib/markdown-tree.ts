@@ -192,3 +192,115 @@ export function markdownTree(markdown: string, max = MARKDOWN_TREE_MAX): Markdow
 	const tree = read(tokens, false);
 	return tree.nodes.length > max ? read(tokens, true) : tree;
 }
+
+/* Plain outlines: what a notes app, MindNode, Workflowy or an email puts on the clipboard. */
+
+/** A line's own bullet: Markdown's, a number, or the dots and dashes word processors draw. */
+const BULLET = /^(?:[-*+•◦▪▫‣⁃●○■□–—]|\d{1,9}[.)])[ \t]+/;
+/** Lines longer than this are prose, not an outline's. */
+const OUTLINE_LINE_MAX = 400;
+
+/**
+ * A plain-text outline written as a Markdown list, so it is set down as a tree as Markdown is:
+ * lines indented under one another (by tabs or spaces, as MindNode and most notes apps copy them),
+ * or lines drawn with bullets Markdown doesn't read (`•`, `◦`, `–`). A line before bulleted lines,
+ * at their indent, is what introduces them. Null when the text isn't an outline.
+ */
+export function plainOutline(text: string): string | null {
+	if (!text.trim() || text.length > MARKDOWN_TEXT_MAX) return null;
+	const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((line) => line.trim());
+	if (lines.length < 2 || lines.some((line) => line.length > OUTLINE_LINE_MAX)) return null;
+	const read = lines.map((line) => {
+		const lead = /^[ \t]*/.exec(line)![0];
+		const rest = line.slice(lead.length);
+		const bullet = BULLET.exec(rest);
+		return { width: [...lead].reduce((sum, char) => sum + (char === '\t' ? 4 : 1), 0), bullet: !!bullet, words: (bullet ? rest.slice(bullet[0].length) : rest).trim() };
+	});
+	const bullets = read.filter((line) => line.bullet).length;
+	const least = Math.min(...read.map((line) => line.width));
+	// Indented lines make an outline only when the first line is at the left edge: text pasted from
+	// the middle of an indented block is not one.
+	const indented = read.some((line) => line.width > least) && read[0].width === least;
+	if (bullets < 2 && !indented) return null;
+	// Each indent is a level, the narrowest first; a line never sits more than a level below the one before it.
+	const widths = [...new Set(read.map((line) => line.width))].sort((a, b) => a - b);
+	const out: string[] = [];
+	let previous = -1, wasItem = false;
+	for (const line of read) {
+		const level = Math.min(widths.indexOf(line.width), previous + 1);
+		previous = level;
+		// With bullets about, an unbulleted line at the left edge is words that introduce a list.
+		if (bullets && !line.bullet && level === 0) {
+			if (out.length) out.push('');
+			out.push(line.words);
+			wasItem = false;
+			previous = -1;
+			continue;
+		}
+		if (!wasItem && out.length) out.push('');
+		out.push(`${'  '.repeat(level)}- ${line.words}`);
+		wasItem = true;
+	}
+	return out.join('\n');
+}
+
+/* Back to Markdown: what a table's blocks say, written out. */
+
+const wrap = (text: string, mark: Mark): string => {
+	switch (mark.type) {
+		case 'bold': return `**${text}**`;
+		case 'italic': return `*${text}*`;
+		case 'strike': return `~~${text}~~`;
+		case 'code': return `\`${text}\``;
+		case 'link': {
+			const href = String(mark.attrs?.href ?? '');
+			return href ? `[${text}](${href})` : text;
+		}
+		default: return text;
+	}
+};
+
+/** Runs of text with their marks, as Markdown. Spaces at a run's ends stay outside its marks. */
+export function inlineMarkdown(nodes: RichNode[] | undefined): string {
+	return (nodes ?? []).map((node) => {
+		if (node.type === 'hardBreak') return '\n';
+		if (node.type !== 'text') return inlineMarkdown(node.content);
+		const text = node.text ?? '';
+		const marks = ((node.marks as Mark[] | undefined) ?? []).slice().sort((a, b) => (a.type === 'code' ? -1 : b.type === 'code' ? 1 : a.type === 'link' ? 1 : b.type === 'link' ? -1 : 0));
+		if (!marks.length || !text.trim()) return text;
+		const [, before, core, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)!;
+		return before + marks.reduce(wrap, core) + after;
+	}).join('');
+}
+
+/**
+ * A block's words as Markdown lines: headings with their `#`s, paragraphs, lists as lists, and
+ * bold, italics, code, struck words and links as written. The way back from `markdownTree`.
+ */
+export function richMarkdownLines(doc: { content?: RichNode[] } | undefined): string[] {
+	const lines: string[] = [];
+	const list = (node: RichNode, depth: number) => {
+		let number = Number(node.attrs?.start) || 1;
+		for (const item of node.content ?? []) {
+			const bullet = node.type === 'orderedList' ? `${number++}. ` : '- ';
+			let first = true;
+			for (const part of item.content ?? []) {
+				if (part.type === 'bulletList' || part.type === 'orderedList') { list(part, depth + 1); continue; }
+				const words = inlineMarkdown(part.content).split('\n');
+				for (const word of words) {
+					lines.push(`${'  '.repeat(depth)}${first ? bullet : ' '.repeat(bullet.length)}${word}`);
+					first = false;
+				}
+			}
+			if (first) lines.push(`${'  '.repeat(depth)}${bullet.trim()}`);
+		}
+	};
+	for (const node of doc?.content ?? []) {
+		if (node.type === 'heading') lines.push(`${'#'.repeat(Math.min(6, Math.max(1, Number(node.attrs?.level) || 1)))} ${inlineMarkdown(node.content)}`);
+		else if (node.type === 'bulletList' || node.type === 'orderedList') list(node, 0);
+		else lines.push(...inlineMarkdown(node.content).split('\n'));
+	}
+	while (lines.length && !lines[0].trim()) lines.shift();
+	while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+	return lines;
+}
