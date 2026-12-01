@@ -5,6 +5,7 @@ import { shapeCommand } from '../src/lib/voice-notes';
 import { VoiceNotes, type TranscriptSink } from '../src/lib/voice-session.svelte';
 import type { VoiceListener } from '../src/lib/voice-source';
 import { canClip } from '../src/lib/table-clipping';
+import { outlineMarkdown } from '../src/lib/table-outline';
 
 const LINES: TranscriptLine[] = [
 	{ at: 12_000, by: 'Casey', text: 'Let’s talk about the sand table launch.' },
@@ -53,6 +54,14 @@ describe('transcript lines', () => {
 
 	test('copied out as a Markdown list', () => {
 		expect(transcriptMarkdown('Call', LINES.slice(0, 1))).toBe('## Call\n\n- **Casey** (0:12): Let’s talk about the sand table launch.');
+	});
+
+	test('copied from the table whole, alone or with other things', () => {
+		// As the canvas copies a transcript block (`canvas/copyOutline.ts`): its title, then a line per passage.
+		const lines = transcriptMarkdown('Call', LINES.slice(0, 2)).split('\n').filter(Boolean);
+		const passages = '- **Casey** (0:12): Let’s talk about the sand table launch.\n- **Sam** (1:15): I think invites go out on Friday: people asked for it.';
+		expect(outlineMarkdown([{ id: 't', lines, x: 0, y: 0 }], [])).toBe(`## Call\n\n${passages}`);
+		expect(outlineMarkdown([{ id: 'n', lines: ['Launch'], x: 0, y: 0 }, { id: 't', lines, x: 0, y: 300 }], [{ from: 'n', to: 't' }])).toBe(`- Launch\n  - **Call**\n${passages.replace(/^/gm, '    ')}`);
 	});
 });
 

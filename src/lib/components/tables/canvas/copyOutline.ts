@@ -11,6 +11,7 @@ import { BLOCK_SHAPE } from '$lib/tables';
 import { outlineMarkdown, type OutlineNode } from '$lib/table-outline';
 import { richMarkdownLines } from '$lib/markdown-tree';
 import type { RichNode } from '$lib/voice-notes';
+import { parseTranscript, transcriptMarkdown } from '$lib/transcript';
 
 const short = (id: string) => id.replace(/^shape:/, '');
 
@@ -18,7 +19,9 @@ const short = (id: string) => id.replace(/^shape:/, '');
 function linesOf(editor: Editor, shape: TLShape, assets: TLContent['assets']): string[] {
 	if (shape.type === 'frame') return [(shape as TLFrameShape).props.name?.trim() || 'Area'];
 	if (shape.type === BLOCK_SHAPE) {
-		const props = shape.props as { title?: string; url?: string; excerpt?: string; quote?: string };
+		const props = shape.props as { kind?: string; title?: string; url?: string; excerpt?: string; quote?: string };
+		// A transcript is copied whole: every passage, with who said it and when.
+		if (props.kind === 'transcript') return transcriptMarkdown((props.title ?? '').replace(/\s+/g, ' ').trim() || 'Transcript', parseTranscript(props.excerpt ?? '')).split('\n').filter(Boolean);
 		const title = (props.title ?? '').replace(/\s+/g, ' ').trim() || props.url || '';
 		const url = props.url ? (props.url.startsWith('/') ? new URL(props.url, location.origin).href : props.url) : '';
 		const said = (props.quote || '').replace(/\s+/g, ' ').trim();

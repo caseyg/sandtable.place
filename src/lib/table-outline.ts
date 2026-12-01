@@ -55,7 +55,11 @@ export function outlineMarkdown(nodes: OutlineNode[], links: { from: string; to:
 	for (const list of children.values()) list.sort(reading);
 
 	const roots = children.get(undefined) ?? [];
-	if (known.size === 1) return roots[0].lines.join('\n').trim();
+	if (known.size === 1) {
+		// A heading alone on its line, as Markdown has it, before what follows.
+		const [first, ...rest] = roots[0].lines;
+		return (HEADING.test(first ?? '') && rest[0]?.trim() ? [first, '', ...rest] : roots[0].lines).join('\n').trim();
+	}
 
 	const out: string[] = [];
 	/** A paragraph break is needed before the next line: after a heading, or between a list and what follows it. */
