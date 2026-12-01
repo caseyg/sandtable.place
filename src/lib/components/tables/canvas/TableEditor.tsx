@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { attend, attending, bring, bringLast, cameraOf, setCamera } from './camera';
 import type { TableCamera } from '$lib/table-camera';
 import {
+	AssetRecordType,
 	defaultHandleExternalTextContent,
 	ArrowShapeArrowheadEndStyle,
 	ArrowShapeArrowheadStartStyle,
@@ -29,10 +30,12 @@ import {
 	type TLShapePartial,
 	type TLEventInfo,
 	type TLGeoShapeGeoStyle,
-	type TLShapeId
+	type TLImageShape,
+	type TLShapeId,
+	type TldrawOptions
 } from 'tldraw';
 import 'tldraw/tldraw.css';
-import { BLOCK_SHAPE, LINK_MARK, blockKey, linksOut, nextPlaced, placedKeys, placedTest, type Block, type LinkAs } from '$lib/tables';
+import { BLOCK_SHAPE, LINK_MARK, blockKey, linkBlock, linksOut, nextPlaced, placedKeys, placedTest, type Block, type LinkAs } from '$lib/tables';
 import { linkedBlock, richerBlock } from '$lib/table-sources';
 /** A selected thing as the page describes it: its id, kind, and title or first words. */
 export interface SelectionItem { id: string; type: string; title?: string }
@@ -51,6 +54,8 @@ import { quoteSize } from '$lib/table-pieces';
 import { clipSource, installClipSelection, type ClipChoice } from './clipSelection';
 import { SiteBlockShapeUtil, TableImageShapeUtil, unplacedAddresses, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
 import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
+import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
+import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
 import { homeArrows, installArrowHomes } from './arrowHomes';
@@ -63,7 +68,9 @@ import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAsset
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
 import type { AreaLayout } from '$lib/table-stack';
 import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
-import { isMarkdownFile, looksLikeMarkdown } from '$lib/markdown-tree';
+import { isMarkdownFile, looksLikeMarkdown, plainOutline } from '$lib/markdown-tree';
+import { cardBlock, linkCard, pastedLinks, pictureLink } from '$lib/link-cards';
+import { copyOutline, writeCopy } from './copyOutline';
 import { markdownRich, richMarkdown, type RichDoc } from '$lib/voice-notes';
 
 /** The tools the table's toolbar offers, by tldraw tool id. */
@@ -106,6 +113,8 @@ export interface TableState {
 	taggable: TaggableBlock[];
 	/** Whose view the canvas is following (`./follow`), by their connection to the page's room. */
 	following?: string;
+	/** A transcript double-clicked open, to be read, searched and taken apart (`./transcriptBlocks`). */
+	transcript?: string;
 }
 
 /** A block with tags somewhere: one of the site's posts, a Raindrop bookmark, something in Readwise. */
@@ -134,6 +143,16 @@ export interface TableApi {
 	perform(op: Exclude<TableOp, { op: 'add_from_search' | 'add_links' | 'add_pieces' | 'add_pdf_pages' | 'relink' | 'rename' | 'tag' }>): Promise<unknown>;
 	/** What a voice note writes with: blocks whose words arrive as they are heard (`$lib/voice-session.svelte`). */
 	voice: VoiceCanvas;
+	/** What a voice note or a call writes one transcript block with (`./transcriptBlocks`). */
+	transcript: TranscriptCanvas;
+	/** Tells `listener` how a transcript reads, now and as it changes; undefined once it is gone. Returns how to stop. */
+	watchTranscript(id: string, listener: (view: TranscriptView | undefined) => void): () => void;
+	/** Passages of a transcript set down beside it as quotes, each joined to it by a line. Answers their ids. */
+	pullQuotes(id: string, lines: TranscriptLine[]): string[];
+	/** A summary (Markdown) of a transcript set down beside it as an outline, joined to it by an arrow. Answers the ids made. */
+	addSummary(id: string, markdown: string): Promise<string[]>;
+	/** Closes a transcript opened by double-click. */
+	closeTranscript(): void;
 	/** Keeps the table in step with everyone else changing it, until the function returned is called (`./tableSync`). */
 	sync(options: TableSyncOptions): () => void;
 	/** Says who else is on the table and what each sees (`./follow`), so their views can be followed. */
@@ -178,7 +197,8 @@ export interface TableApi {
 	setLine(change: LineChange): void;
 	/**
 	 * Does one of the things that can be done to any selection: a copy beside it (selected in its
-	 * place), removing it, putting it in front of or behind the rest, grouping or ungrouping it.
+	 * place), removing it, putting it in front of or behind the rest, grouping or ungrouping it, or
+	 * copying it as an outline in Markdown (`./copyOutline`).
 	 */
 	selectionAction(action: SelectionAction): void;
 	/**
@@ -450,6 +470,26 @@ function apiFor(editor: Editor): TableApi {
 		watchView: (listener) => watchView(editor, listener),
 		tablePoint: (x, y) => tablePoint(editor, x, y),
 		voice: voiceCanvas(editor, { openSpot, pushAside, perform: (op, quiet) => (quiet ? quietly(() => api.perform(op)) : api.perform(op)) }),
+		transcript: transcriptCanvas(editor, { openSpot }),
+		watchTranscript: (id, listener) => watchTranscript(editor, id, listener),
+		pullQuotes(id, lines) {
+			const view = readTranscript(editor, id);
+			if (!view || !lines.length) return [];
+			const blocks = quoteBlocks({ title: view.title, url: `${view.url}#item=${encodeURIComponent(view.id)}` }, lines);
+			return api.addBlocks(blocks, undefined, { columns: 1, near: undefined, linkFrom: [view.id], linkAs: 'piece', select: false }).map(short);
+		},
+		async addSummary(id, markdown) {
+			const box = editor.getShapePageBounds(`shape:${id.replace(/^shape:/, '')}` as TLShapeId);
+			if (!box || !markdown.trim()) return [];
+			// Set down clear of what already stands beside it (quotes pulled out of it), level with its top.
+			const right = editor.getCurrentPageShapes().map((shape) => editor.getShapePageBounds(shape)).filter((other) => !!other && other.minX >= box.minX && other.maxY > box.minY && other.minY < box.maxY).reduce((most, other) => Math.max(most, other!.maxX), box.maxX);
+			const made = await api.addMarkdown(markdown, { x: right + GAP * 4, y: box.minY });
+			if (made[0]) await api.perform({ op: 'connect', links: [{ from: id.replace(/^shape:/, ''), to: made[0] }] });
+			return made;
+		},
+		closeTranscript() {
+			if (isTranscript(editor, editor.getEditingShapeId())) editor.setEditingShape(null);
+		},
 		setTool(tool, geo) {
 			if (tool === 'geo' && geo) editor.setStyleForNextShapes(GeoShapeGeoStyle, geo as TLGeoShapeGeoStyle);
 			editor.setCurrentTool(tool);
@@ -523,6 +563,7 @@ function apiFor(editor: Editor): TableApi {
 		selectionAction(action) {
 			const ids = editor.getSelectedShapeIds();
 			if (!ids.length) return;
+			if (action === 'markdown') return void copyOutline(editor).catch((error) => console.error('Outline not copied:', error));
 			// Each is tldraw's own, as its menus and keys do them; a crop in progress is ended first.
 			if (editor.isIn('select.crop')) api.setCrop(false);
 			editor.markHistoryStoppingPoint(`${action} selection`);
@@ -706,7 +747,8 @@ function apiFor(editor: Editor): TableApi {
 					arrange: { group: editor.getSelectedShapeIds().length > 1, ungroup: editor.getSelectedShapes().some((shape) => shape.type === 'group') },
 					selection: editor.getSelectedShapes().map((shape) => selectionItem(editor, shape)),
 					taggable: taggable.get(),
-					following: followingOf(editor)
+					following: followingOf(editor),
+					...(isTranscript(editor, editor.getEditingShapeId()) ? { transcript: short(editor.getEditingShapeId()!) } : {})
 				});
 			});
 		}
@@ -1660,6 +1702,108 @@ export async function upgradeLinkBlocks(editor: Editor, richer: typeof richerBlo
 }
 
 
+/**
+ * Links pasted or dropped on the table. A link straight to a picture is set down as the picture;
+ * the rest are link blocks, side by side (four to a row), which then take the title, the line about
+ * it and the site name their page gives (`/api/unfurl`) in place of their address. That last part
+ * is kept out of undo, as `upgradeLinkBlocks` is: undoing the paste takes the block away whole.
+ */
+async function pasteLinks(editor: Editor, urls: string[], point?: { x: number; y: number }): Promise<void> {
+	const api = apiFor(editor);
+	const pictures = urls.filter(pictureLink);
+	const blocks = (await Promise.all(urls.filter((url) => !pictureLink(url)).map((url) => linkedBlock(url, [], location.origin)))).filter((block): block is Block => !!block);
+	const ids = (blocks.length ? api.addBlocks(blocks, point ? editor.pageToScreen(point) : undefined, { columns: Math.min(blocks.length, 4) }) : []) as TLShapeId[];
+	for (const url of pictures) if (!(await pastePicture(editor, url, point))) {
+		const block = linkBlockOf(url);
+		if (block) ids.push(...(api.addBlocks([block], undefined, { near: blocks[0] }) as TLShapeId[]));
+	}
+	await Promise.all(ids.map(async (id) => {
+		const shape = editor.getShape<SiteBlockShape>(id);
+		if (!shape || shape.props.kind !== 'link' || !/^https?:/.test(shape.props.url)) return;
+		const block = cardBlock(blockOf(shape.props), (await linkCard(shape.props.url)) ?? { url: shape.props.url });
+		const now = editor.getShape<SiteBlockShape>(id);
+		// Changed meanwhile, by hand or by someone else: theirs stands.
+		if (!block || !now || now.props.url !== shape.props.url || now.props.title !== shape.props.title || now.props.excerpt !== shape.props.excerpt) return;
+		editor.run(() => editor.updateShape<SiteBlockShape>({ id, type: BLOCK_SHAPE, props: { title: block.title, meta: block.meta ?? '', excerpt: block.excerpt ?? '' }, meta: { ...now.meta, fit: true } }), { history: 'ignore' });
+	}));
+}
+
+const linkBlockOf = (url: string) => linkBlock(url, location.origin);
+
+/**
+ * A picture's address set down as the picture: fetched and kept on the site as a file dropped
+ * from this device is, or, where its host won't let it be fetched from here, shown from where it
+ * is. Answers false when it isn't a picture after all.
+ */
+async function pastePicture(editor: Editor, url: string, point?: { x: number; y: number }): Promise<boolean> {
+	try {
+		const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+		const blob = response.ok ? await response.blob() : null;
+		if (blob && blob.type.startsWith('image/')) {
+			const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'picture');
+			await editor.putExternalContent({ type: 'files', files: [new File([blob], name, { type: blob.type })], point });
+			return true;
+		}
+	} catch {
+		// Its host doesn't share it with other sites: it is shown from where it is.
+	}
+	const size = await new Promise<{ w: number; h: number } | null>((resolve) => {
+		const image = new Image();
+		image.onload = () => resolve(image.naturalWidth && image.naturalHeight ? { w: image.naturalWidth, h: image.naturalHeight } : null);
+		image.onerror = () => resolve(null);
+		image.src = url;
+	});
+	if (!size) return false;
+	const assetId = AssetRecordType.createId();
+	const id = createShapeId();
+	const beside = !point ? editor.getOnlySelectedShape() : undefined;
+	editor.markHistoryStoppingPoint('paste picture');
+	editor.run(() => {
+		editor.createAssets([{ id: assetId, typeName: 'asset', type: 'image', meta: {}, props: { name: decodeURIComponent(new URL(url).pathname.split('/').pop() || 'picture'), src: url, w: size.w, h: size.h, mimeType: null, isAnimated: /\.gif$/i.test(new URL(url).pathname) } }]);
+		const at = point ?? editor.getViewportPageBounds().center;
+		editor.createShape<TLImageShape>({ id, type: 'image', x: at.x - size.w / 2, y: at.y - size.h / 2, props: { assetId, w: size.w, h: size.h } });
+	});
+	settlePictures(editor, [id], { pasted: !point, beside: beside?.type === 'image' ? undefined : beside?.id });
+	return true;
+}
+
+/** Pictures set down wider than this are drawn this wide: a screenshot comes at the screen's size, or twice it from a sharp screen. */
+export const PICTURE_WIDTH = 560;
+
+/**
+ * Pictures just set down on the table: drawn no wider than `PICTURE_WIDTH`, and, when pasted
+ * rather than dropped at a place, moved to open space instead of over what is in view. With one
+ * thing selected as they were pasted, they go beside it, and a note or text block is joined to
+ * them by a line (in mind map mode, the tree is set out again with them in it). They are selected.
+ */
+function settlePictures(editor: Editor, ids: TLShapeId[], { pasted, beside }: { pasted: boolean; beside?: TLShapeId }) {
+	const anchor = beside && editor.getShape(beside);
+	const joins = !!anchor && (anchor.type === 'note' || anchor.type === 'text');
+	editor.run(() => {
+		for (const id of ids) {
+			const shape = editor.getShape<TLImageShape>(id);
+			if (!shape || shape.props.w <= PICTURE_WIDTH) continue;
+			const w = PICTURE_WIDTH, h = Math.round((shape.props.h * PICTURE_WIDTH) / shape.props.w);
+			// Smaller about its middle, where it was set down.
+			editor.updateShape<TLImageShape>({ id, type: 'image', x: shape.x + (shape.props.w - w) / 2, y: shape.y + (shape.props.h - h) / 2, props: { w, h } });
+		}
+		if (!pasted) return;
+		const bounds = editor.getShapesPageBounds(ids);
+		if (!bounds) return;
+		const spot = openSpot(editor, { w: bounds.w, h: bounds.h }, anchor ? anchor.id : undefined, ids);
+		const by = { x: spot.x - bounds.x, y: spot.y - bounds.y };
+		editor.updateShapes(ids.map((id) => {
+			const shape = editor.getShape(id)!;
+			return { id, type: shape.type, x: shape.x + by.x, y: shape.y + by.y };
+		}));
+		if (joins) connect(editor, ids.map((id) => ({ from: short(anchor!.id), to: short(id) })));
+	});
+	if (joins) dropLinks.layOut?.(editor, anchor!.id);
+	editor.select(...ids.filter((id) => editor.getShape(id)));
+	const placed = editor.getShapesPageBounds(ids);
+	if (placed && !editor.getViewportPageBounds().contains(placed)) editor.centerOnPoint(placed.center, { animation: { duration: 220 } });
+}
+
 /** ⌘D copies what is selected, as the Duplicate button does (tldraw's own keys go with its hidden menus). */
 function installDuplicateKey(editor: Editor, api: TableApi): () => void {
 	const container = editor.getContainer();
@@ -1731,7 +1875,19 @@ function keepLaidOut(editor: Editor, api: TableApi) {
 }
 
 /** tldraw stops adding things at 4,000 a page unless told otherwise. */
-const OPTIONS = { maxShapesPerPage: 20_000 };
+const OPTIONS: Partial<TldrawOptions> = {
+	maxShapesPerPage: 20_000,
+	// A copy's plain text is the selection as an outline in Markdown (`./copyOutline`); its shapes are copied as tldraw copies them.
+	async onBeforeCopyToClipboard({ editor, content, operation }) {
+		if (!(await writeCopy(editor, content))) return;
+		if (operation === 'cut' && !editor.getIsReadonly()) {
+			editor.markHistoryStoppingPoint('cut');
+			editor.deleteShapes(editor.getSelectedShapeIds());
+		}
+		// Written: tldraw's own copy would write over it.
+		return false;
+	}
+};
 
 /** A table's canvas: tldraw without its own interface, drawn in the site's colours. */
 export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu }: TableEditorProps) {
@@ -1773,11 +1929,20 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			};
 			editor.on('event', offEvent);
 
-			// A pasted or dropped URL becomes a link block, or a site link for this site's pages.
-			// One of the site's posts or Casey's Are.na channels comes in drawn as itself.
+			// A pasted or dropped URL becomes a link block, or a site link for this site's pages
+			// (`pasteLinks`). Several pasted at once arrive one at a time, and are set down together.
+			let pasting: { url: string; point?: { x: number; y: number } }[] = [];
+			let gathering = false;
 			editor.registerExternalContentHandler('url', async ({ url, point }) => {
-				const block = await linkedBlock(url, [], location.origin);
-				if (block) apiFor(editor).addBlocks([block], point ? editor.pageToScreen(point) : undefined);
+				// Links a blank line apart reach here as one (an address drops line breaks): they are taken apart again.
+				for (const one of pastedLinks(url) ?? [url]) pasting.push({ url: one, point });
+				if (gathering) return;
+				gathering = true;
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				const links = pasting;
+				pasting = [];
+				gathering = false;
+				await pasteLinks(editor, links.map((link) => link.url), links[0].point);
 			});
 
 			// While an old version is shown, the canvas isn't the table: whatever tidies it then is not a change to save.
@@ -1794,7 +1959,12 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			// (tldraw keeps its handlers on the editor but leaves them out of its types.)
 			const theirs = (editor as unknown as { externalContentHandlers: { files?: ((content: { type: 'files'; files: File[]; point?: { x: number; y: number } }) => unknown) | null } }).externalContentHandlers.files;
 			editor.registerExternalContentHandler('text', async (content) => {
-				if (looksLikeMarkdown(content.text)) await api.addMarkdown(content.text, content.point);
+				// Links alone, a blank line or more apart (which tldraw reads as words), are links all the same.
+				const links = pastedLinks(content.text);
+				if (links) return void (await pasteLinks(editor, links, content.point));
+				// A plain outline (indented lines, or bullets Markdown doesn't read) is a tree as Markdown is.
+				const outline = looksLikeMarkdown(content.text) ? content.text : plainOutline(content.text);
+				if (outline) await api.addMarkdown(outline, content.point);
 				else await defaultHandleExternalTextContent(editor, content);
 			});
 			editor.registerExternalContentHandler('files', async (content) => {
@@ -1809,10 +1979,14 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				if (!rest.length) return;
 				// Pictures let go over a block make an area of it (or join a sticky, in mind map mode) once they are on the table.
 				const onto = editable && content.point ? dropTarget(editor, content.point, [], dropLinks)?.id : undefined;
+				// A picture pasted while one thing is selected goes beside it (a screenshot taken while writing a note).
+				const beside = !content.point ? editor.getOnlySelectedShape() : undefined;
 				const before = new Set(editor.getCurrentPageShapeIds());
 				await theirs?.({ ...content, files: rest });
-				const made = onto ? [...editor.getCurrentPageShapeIds()].filter((id) => !before.has(id) && editor.getShape(id)?.type === 'image') : [];
-				if (onto && made.length) dropOnto(editor, made, onto, dropLinks);
+				const made = [...editor.getCurrentPageShapeIds()].filter((id) => !before.has(id) && editor.getShape(id)?.type === 'image');
+				if (!made.length) return;
+				settlePictures(editor, made, { pasted: !content.point, beside: beside?.type === 'image' ? undefined : beside?.id });
+				if (onto) dropOnto(editor, made, onto, dropLinks);
 			});
 			const stopLayout = editable ? keepLaidOut(editor, api) : () => {};
 			if (editable) clipChoices.set(editor, installClipSelection(editor));

@@ -9,6 +9,10 @@
 	import type { TableApi, TableState, TableTool } from './canvas/TableEditor';
 	import { VoiceNotes } from '$lib/voice-session.svelte';
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
+	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
+	import type { TranscriptView } from './canvas/transcriptBlocks';
+	import TranscriptPanel from './TranscriptPanel.svelte';
+	import { untrack } from 'svelte';
 	import { COMMANDS, CONVERT, DRAWER, MINDMAP, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
@@ -78,6 +82,36 @@
 		ready.markUnplaced(missing);
 		ready.goTo(ids[0]);
 		ready.zoomToFit();
+	}
+	// A call kept as one block: everyone's words in it by name, as the owner's page writes it.
+	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
+	const transcribing = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['so the workshop is in march', 'we need a room for thirty people', 'let us decide by friday'], 110)], refine: scriptedRefine, turn, transcript: () => transcripts.sink(), name: () => 'Casey' });
+	transcribing.shape = 'transcript';
+	const transcribedGuests = new CallVoices({
+		call: { joined: true, role: 'owner', people: [{ id: 'robin', name: 'Robin', role: 'guest', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] },
+		voice: transcribing,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(['i can ask the library about their big room', 'and i will bring the projector'], 140),
+		transcript: () => transcripts.sink()
+	});
+	let transcriptReady = $state(false);
+	$effect(() => transcribedGuests.sync());
+	$effect(() => {
+		if (!transcriptReady) return;
+		const writing = transcribing.listening && transcribing.shape === 'transcript';
+		untrack(() => transcripts.sync({ call: true, people: ['Casey', 'Robin'], writing }));
+	});
+	let opened = $state<TranscriptView | undefined>();
+	$effect(() => {
+		const id = view.transcript;
+		if (!api || !id) return;
+		return api.watchTranscript(id, (next) => (opened = next));
+	});
+	function ontranscriptready(ready: TableApi) {
+		onvoiceready(ready);
+		transcriptReady = true;
 	}
 	function onvoiceready(ready: TableApi) {
 		api = ready;
@@ -371,7 +405,7 @@ Each morning starts with a short demo, then people work on their own sites.
 
 <!--
 	Mind map mode: the toolbar's Mind map switch hands the keyboard to the tree. Arrow keys walk it,
-	Tab adds a child, ⌘Enter a sibling, ⇧Tab a parent, ⌥ with an arrow moves a node, Backspace removes
+	Tab adds a child, Enter a sibling, ⌘Enter edits, ⇧Tab a parent, ⌥ with an arrow moves a node, Backspace removes
 	one, and ? lists every key. Each change sets the tree out again as an outline.
 	A sticky note made from another's edge (in any mode) is joined to it by an arrow.
 -->
@@ -479,6 +513,27 @@ Each morning starts with a short demo, then people work on their own sites.
 			voice={{ status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, commands: voice.commands, did: voice.did, thinking: voice.thinking > 0 }}
 			onvoice={voice.toggle} onvoicecorrect={(on) => (voice.correct = on)} onvoicearrange={(on) => (voice.arrange = on)} onvoicecommands={(on) => (voice.commands = on)}
 		/>
+	</div>
+</Story>
+
+<!--
+	A call on the table: its own block from the start, live, with everyone's words in it by name as
+	they are said (the microphone writes one transcript). Double-click it to search it, pull quotes
+	out beside it, or copy it as Markdown.
+-->
+<Story asChild name="Call transcript">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={ontranscriptready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: transcribing.status, level: transcribing.level, notice: transcribing.notice, correct: transcribing.correct, arrange: transcribing.arrange, commands: transcribing.commands, did: transcribing.did, thinking: transcribing.thinking > 0, shape: transcribing.shape }}
+			onvoice={transcribing.toggle} onvoicecorrect={(on) => (transcribing.correct = on)} onvoiceshape={(shape) => (transcribing.shape = shape)}
+		/>
+		{#if view.transcript && opened}
+			{@const shown = opened}
+			<TranscriptPanel title={shown.title} lines={shown.lines} standing={shown.state} onquotes={(lines) => api?.pullQuotes(shown.id, lines)} summarize={async () => ({ markdown: '# The workshop\n- It is in March\n- A room for thirty people\n  - Robin asks the library about its big room\n- Decide by Friday', quotes: shown.lines.slice(-1).map((line) => line.text) })} onsummary={(markdown) => void api?.addSummary(shown.id, markdown)} onclose={() => api?.closeTranscript()} />
+		{/if}
 	</div>
 </Story>
 

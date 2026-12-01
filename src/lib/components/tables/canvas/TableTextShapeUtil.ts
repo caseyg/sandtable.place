@@ -5,11 +5,18 @@
  *
  * The right edge sets where the lines wrap (tldraw's own edge resize, drawn here as a handle so it
  * can be found), and double-clicking it takes the wrap away, so the block is as wide as its text.
+ *
+ * A block being written starts as wide as its words, as tldraw's do, but once a line of it reaches
+ * `TYPED_WRAP` it wraps there, as it is typed, so a note never runs off in one long line.
  */
 import { SelectionForegroundOverlayUtil, TextShapeUtil, getDisplayValues, renderHtmlFromRichTextForMeasurement, type TLClickEventInfo, type TLSelectionForegroundOverlay, type TLShapePartial, type TLTextShape } from 'tldraw';
 import { fittedWidth } from '$lib/table-document';
 
 type Size = { width: number; height: number };
+
+/** Where a block being typed starts to wrap: a note's width, or a mind map node's (`./mindMap`). */
+export const TYPED_WRAP = 360;
+export const MIND_WRAP = 280;
 
 export class TableTextShapeUtil extends TextShapeUtil {
 	private sizes?: { get(id: TLTextShape['id']): Size | undefined };
@@ -20,12 +27,25 @@ export class TableTextShapeUtil extends TextShapeUtil {
 		return this.sizes.get(shape.id) ?? this.measure(shape);
 	}
 
-	/** A wrapped block's size: its words set at the wrap width, and no wider than they come to. */
-	private measure(shape: TLTextShape): Size {
+	/**
+	 * While a block is typed in, one that is as wide as its words wraps once they reach
+	 * `TYPED_WRAP`. Only the block this person is writing: a change arriving from someone else, or
+	 * made by the table, never sets a wrap.
+	 */
+	override onBeforeUpdate(prev: TLTextShape, next: TLTextShape): TLTextShape | undefined {
+		const updated = super.onBeforeUpdate(prev, next) ?? next;
+		if (!updated.props.autoSize || this.editor.getEditingShapeId() !== next.id || prev.props.richText === next.props.richText) return updated;
+		const wrap = next.meta.mind ? MIND_WRAP : TYPED_WRAP;
+		if (this.measure(updated, null).width <= wrap) return updated;
+		return { ...updated, props: { ...updated.props, autoSize: false, w: wrap } };
+	}
+
+	/** A wrapped block's size: its words set at the wrap width (`null`: on one line), and no wider than they come to. */
+	private measure(shape: TLTextShape, at: number | null = shape.props.w): Size {
 		// Measured again when the face it is set in has loaded.
 		this.editor.fonts.trackFontsForShape(shape);
 		const values = getDisplayValues(this, shape);
-		const wrap = Math.max(16, Math.floor(shape.props.w));
+		const wrap = at === null ? null : Math.max(16, Math.floor(at));
 		const measured = this.editor.textMeasure.measureHtml(renderHtmlFromRichTextForMeasurement(this.editor, shape.props.richText), {
 			lineHeight: values.lineHeight,
 			fontWeight: values.fontWeight,
@@ -35,7 +55,7 @@ export class TableTextShapeUtil extends TextShapeUtil {
 			padding: '0px',
 			maxWidth: wrap
 		});
-		return { width: fittedWidth(measured.w, wrap), height: Math.max(values.fontSize, measured.h) };
+		return { width: wrap === null ? Math.max(16, measured.w + 1) : fittedWidth(measured.w, wrap), height: Math.max(values.fontSize, measured.h) };
 	}
 
 	/** Double-clicking a side takes the wrap away: the block is as wide as its text. */

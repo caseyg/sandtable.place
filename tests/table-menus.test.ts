@@ -117,7 +117,7 @@ describe('the right-click menu', () => {
 	test('anything selected can be duplicated, put in order, grouped and deleted', () => {
 		expect(values({ ...full, arrange: {} }).filter((value) => value.startsWith('select:'))).toEqual([]);
 		const one = contextItems({ ...full, selection: [{ id: 'a' }], details: 'shown', arrange: {} });
-		expect(one.filter((item) => item.value.startsWith('select:')).map((item) => item.value)).toEqual(['select:duplicate', 'select:front', 'select:back', 'select:delete']);
+		expect(one.filter((item) => item.value.startsWith('select:')).map((item) => item.value)).toEqual(['select:duplicate', 'select:front', 'select:back', 'select:markdown', 'select:delete']);
 		expect(one.find((item) => item.value === 'select:delete')).toMatchObject({ destructive: true, icon: 'trash' });
 		// They follow what the kind of thing offers, ahead of the table's own rows.
 		expect(one.findIndex((item) => item.value === 'select:duplicate')).toBeGreaterThan(one.findIndex((item) => item.value === 'details'));
@@ -130,10 +130,10 @@ describe('the right-click menu', () => {
 		expect(values({ ...base, selection: [{ id: 'a' }] }).some((value) => value.startsWith('select:'))).toBe(false);
 	});
 
-	test('the selection bar’s ⋯ menu holds tags, order and grouping, each when it applies', () => {
-		expect(selectionMore({ tags: true }).map((item) => item.value)).toEqual(['tags', 'front', 'back']);
-		expect(selectionMore().map((item) => item.value)).toEqual(['front', 'back']);
-		expect(selectionMore({ group: true, ungroup: true }).map((item) => item.value)).toEqual(['front', 'back', 'group', 'ungroup']);
+	test('the selection bar’s ⋯ menu holds tags, order, grouping and copying as Markdown, each when it applies', () => {
+		expect(selectionMore({ tags: true }).map((item) => item.value)).toEqual(['tags', 'front', 'back', 'markdown']);
+		expect(selectionMore().map((item) => item.value)).toEqual(['front', 'back', 'markdown']);
+		expect(selectionMore({ group: true, ungroup: true }).map((item) => item.value)).toEqual(['front', 'back', 'group', 'ungroup', 'markdown']);
 		for (const item of selectionMore({ group: true, ungroup: true })) expect(item.icon).toBeTruthy();
 	});
 

@@ -34,6 +34,10 @@
 	import { here, yields } from '$lib/here.svelte';
 	import { browserSource, streamSource, voiceLogger, voiceRefiner, voiceWords, workerSource } from '$lib/voice-source';
 	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
+	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
+	import { SUMMARY_PATH, transcriptSummarizer } from '$lib/transcript';
+	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
+	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 	import { addressesToCheck, loadDestinations, notInPlaces, sendChoice, sendItems, sendMenu, sendSummary, sendTo, type SendDestination } from '$lib/table-send';
 
@@ -316,10 +320,43 @@
 	// Known words come from the site, so they are the same on every device.
 	$effect(() => { if (session?.user) void voice.syncWords(); });
 	const logVoice = voiceLogger(() => session?.csrf ?? '');
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage });
+	/**
+	 * Transcripts (`$lib/transcript`): a call lives on the table as a block of its own while the owner
+	 * is on it, and a voice note written as one transcript goes into that block, or one of its own.
+	 * Only the owner's page writes them.
+	 */
+	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
+	const ownName = () => session?.user?.name || 'Me';
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), name: ownName });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink() });
 	$effect(() => callVoices.sync());
+	// The call's block, and a voice note's, kept in step with the call and the microphone.
+	$effect(() => {
+		if (!api || !editable || limited || history) return;
+		const onCall = call.joined && call.role === 'owner';
+		const people = onCall ? [ownName(), ...call.people.map((person) => person.name)] : [ownName()];
+		const writing = voice.listening && voice.shape === 'transcript';
+		untrack(() => transcripts.sync({ call: onCall, people, writing }));
+	});
+
+	/** The transcript double-clicked open, as it reads now. */
+	let openTranscript = $state<string | null>(null);
+	let transcriptView = $state<TranscriptView | undefined>();
+	$effect(() => { if (view.transcript) openTranscript = view.transcript; });
+	$effect(() => {
+		const opened = openTranscript;
+		if (!api || !opened) return void (transcriptView = undefined);
+		return api.watchTranscript(opened, (next) => {
+			transcriptView = next;
+			if (!next) openTranscript = null;
+		});
+	});
+	const summarizeTranscript = transcriptSummarizer(() => session?.csrf ?? '', `${SUMMARY_PATH}?table=${encodeURIComponent(id)}`);
+	function closeTranscript() {
+		openTranscript = null;
+		api?.closeTranscript();
+	}
 	$effect(() => {
 		const on = voice.listening;
 		if (call.joined && call.role === 'owner') untrack(() => call.send({ type: 'listening', on }));
@@ -464,6 +501,8 @@
 	name = data.table?.name ?? '';
 	published = data.table?.published !== false;
 	document = data.table?.document ?? null;
+	/** A table never saved yet: it starts in mind map mode once its owner's canvas is ready. */
+	let fresh = !!data.table && !data.table.document && !seed;
 
 	onMount(() => watchKeyboardGhost());
 
@@ -507,6 +546,7 @@
 			window.removeEventListener('pagehide', leaving);
 			voice.stop();
 			callVoices.stop();
+			transcripts.stop();
 			phone.removeEventListener('change', fit);
 			// Leaving for another page (or another table): save what's waiting now.
 			leaving();
@@ -527,6 +567,11 @@
 	function onready(ready: TableApi) {
 		api = ready;
 		ready.subscribe((state) => (view = state));
+		// A new table, opened by its owner, starts in mind map mode: notes are typed straight in as a tree.
+		if (fresh && session?.mode === 'owner' && editable) {
+			fresh = false;
+			if (view.empty) ready.setMindMap(true);
+		}
 		ready.subscribeSelectionBox((box) => (selectionBox = box));
 		// The demo's sample table is set out the first time it opens.
 		if (seed?.length && view.empty) {
@@ -1114,6 +1159,18 @@
 					onclose={() => showAdding(false)}
 				/>
 			</div>
+		{/if}
+		{#if openTranscript && transcriptView}
+			{@const opened = transcriptView}
+			<TranscriptPanel
+				title={opened.title}
+				lines={opened.lines}
+				standing={opened.state}
+				onquotes={working ? (lines) => api?.pullQuotes(opened.id, lines) : undefined}
+				summarize={working && session?.user && data.ai?.voice ? () => summarizeTranscript({ title: opened.title, lines: opened.lines }) : undefined}
+				onsummary={(markdown) => void api?.addSummary(opened.id, markdown)}
+				onclose={closeTranscript}
+			/>
 		{/if}
 		{#if data.pass?.callNeedsSignIn}
 			<div class="dock dock--call call-sign-in">
