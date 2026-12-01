@@ -340,7 +340,7 @@ Each morning starts with a short demo, then people work on their own sites.
 
 <!--
 	Mind map mode: the toolbar's Mind map switch hands the keyboard to the tree. Arrow keys walk it,
-	Tab adds a child, ⌘Enter a sibling, ⇧Tab a parent, ⌥ with an arrow moves a node, Backspace removes
+	Tab adds a child, Enter a sibling, ⌘Enter edits, ⇧Tab a parent, ⌥ with an arrow moves a node, Backspace removes
 	one, and ? lists every key. Each change sets the tree out again as an outline.
 	A sticky note made from another's edge (in any mode) is joined to it by an arrow.
 -->
