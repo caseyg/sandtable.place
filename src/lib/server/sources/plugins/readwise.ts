@@ -148,10 +148,12 @@ export const readwise: SourcePlugin = {
 			const progress = { label: LABELS[cursor.pass], part: cursor.pass, parts: PASSES.length, done: seen, ...(typeof total === 'number' ? { total: Math.max(total, seen) } : {}) };
 			return page ? { cursor: { pass: cursor.pass, page, seen }, done: false, progress } : following >= 0 ? { cursor: { pass: following }, done: false, progress: { ...progress, total: seen } } : { done: true };
 		};
+		// Nothing saved before the chosen start fits, and nothing saved since it can have been changed before it: so ask for no more.
+		const after = [state.since, scope.from].filter((one): one is string => !!one).sort().at(-1);
 
 		if (pass === 'export') {
 			const params = new URLSearchParams();
-			if (state.since) params.set('updatedAfter', state.since);
+			if (after) params.set('updatedAfter', after);
 			if (cursor.page) params.set('pageCursor', cursor.page);
 			const data = await getJson<{ count?: number | null; results?: ExportBook[]; nextPageCursor?: string | number | null }>(context, 'Readwise', `${API}/v2/export/?${params}`, headers);
 			// Whatever was highlighted in Reader is already here as a Reader document with its highlights.
@@ -176,7 +178,7 @@ export const readwise: SourcePlugin = {
 		const params = new URLSearchParams({ limit: String(!state.cautious ? PAGE : (state.tries ?? 1) > 1 ? 1 : CAUTIOUS_PAGE) });
 		if (pass === 'highlights') params.set('category', 'highlight');
 		else { params.set('location', pass.slice('shelf:'.length)); params.set('withHtmlContent', 'true'); }
-		if (state.since) params.set('updatedAfter', state.since);
+		if (after) params.set('updatedAfter', after);
 		if (cursor.page) params.set('pageCursor', cursor.page);
 		const data = await getJson<{ count?: number | null; results?: ReaderRecord[]; nextPageCursor?: string | null }>(context, 'Readwise', `${API}/v3/list/?${params}`, headers);
 		const records = data.results ?? [];

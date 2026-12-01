@@ -45,6 +45,8 @@ export interface SourceBackend {
 	link?(owner: string, given: LinkGiven): Promise<SourceOverview>;
 	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
 	survey?(source: SourceId): Promise<SourceSurvey | null>;
+	/** Keeps what to include from a source about to be signed in to, for the link its sign-in makes. */
+	choose?(owner: string, source: SourceId, scope: unknown): Promise<void>;
 	start?(owner: string): Promise<SourceOverview>;
 	pause?(owner: string): Promise<SourceOverview>;
 	exportPage?(after: number, options?: { source?: string; numbers?: boolean }): Promise<{ next: number | null; documents: StoredRecord[] }> | { next: number | null; documents: StoredRecord[] };

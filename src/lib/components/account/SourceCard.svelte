@@ -15,7 +15,9 @@
 
 <script lang="ts">
 	import { Button, Checkbox, Chip, Disclosure, Notice, Switch, TextField } from '$lib/components/ui';
-	import type { SourceInfo, SourceLinkView, SourceScope } from '$lib/source-links';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import SegmentedPill from '$lib/components/ui/SegmentedPill.svelte';
+	import { DEFAULT_SPAN, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
 	import { untrack } from 'svelte';
 
@@ -27,15 +29,18 @@
 		busy?: boolean;
 		/** Sources linked by signing in: whether that is set up here, and how to begin it. */
 		connectReady?: boolean;
-		onconnect?: (input: string) => unknown;
+		/** Begins signing in, with what to include once it is linked (how far back). */
+		onconnect?: (input: string, scope: SourceScope) => unknown;
 		onlink: (given: LinkGiven) => unknown;
 		onunlink: () => unknown;
 		onsurvey: () => unknown;
+		/** Whether the card is opened past its one-line summary. Supports bind:open. */
+		open?: boolean;
 	}
 
 	const MASTODON_SERVERS = ['mastodon.social', 'social.coop', 'hachyderm.io', 'mastodon.online', 'fosstodon.org', 'mas.to', 'infosec.exchange', 'mstdn.social'];
 
-	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey }: Props = $props();
+	let { info, link, survey, status, busy = false, connectReady = false, onconnect, onlink, onunlink, onsurvey, open = $bindable(false) }: Props = $props();
 	const connects = $derived(info.ask.kind === 'connect');
 	/** Signing in again while still signed in: the box and button open on asking. */
 	let again = $state(false);
@@ -45,7 +50,7 @@
 	/** Offered as they type: what they signed in with before, and for Mastodon some large servers. */
 	const known = $derived([...new Set([knownAs(link?.account), ...(info.id === 'mastodon' ? MASTODON_SERVERS : [])].filter(Boolean))]);
 	function begin() {
-		void onconnect?.(input.trim());
+		void onconnect?.(input.trim(), scope());
 	}
 
 	const linked = $derived(!!link);
@@ -57,6 +62,10 @@
 	let from = $state('');
 	let to = $state('');
 	let pictures = $state(true);
+	const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+	/** How far back, and the start it set: it holds while the start is left as it set it. */
+	let span = $state<SourceSpan>(DEFAULT_SPAN);
+	let spanStart = $state('');
 	let withPrivate = $state(false);
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
@@ -64,19 +73,33 @@
 		urls = (link?.urls ?? []).join('\n');
 		places = link?.scope.places ?? [];
 		tags = (link?.scope.tags ?? []).join(', ');
-		from = link?.scope.from?.slice(0, 10) ?? '';
+		// A new source starts at the default span; one linked before this was asked, with no dates, has everything.
+		const start = link ? link.scope.from?.slice(0, 10) ?? '' : spanFrom(DEFAULT_SPAN) ?? '';
+		from = spanStart = start;
 		to = link?.scope.to?.slice(0, 10) ?? '';
 		pictures = link?.scope.pictures !== false;
+		span = link ? link.scope.span ?? 'all' : DEFAULT_SPAN;
 		withPrivate = link?.scope.private === true;
 	});
+	/** The span still in force, or none once dates are picked by hand. */
+	const shownSpan = $derived<SourceSpan | ''>(from === spanStart && !to && (span === 'all' ? !from : !!from) ? span : '');
+	function pickSpan(next: string) {
+		span = next as SourceSpan;
+		from = spanStart = spanFrom(span) ?? '';
+		to = '';
+	}
+	const spanHint = $derived(
+		shownSpan === 'all' ? 'Everything you’ve saved there, and whatever you save from now on.'
+		: shownSpan ? `What you saved since ${day(from)}, and whatever you save from now on.${linked ? '' : ' You can reach further back later.'}`
+		: 'The dates picked below.'
+	);
 	const everyPlace = $derived(!places.length);
-	const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 	/** What is chosen, in a few words: everything, or how it is narrowed. */
 	const chosen = $derived.by(() => {
 		const parts = [
 			!everyPlace && survey?.places?.length ? `${places.length} of ${survey.places.length} ${(info.placesLabel ?? 'places').toLowerCase()}` : '',
 			tags.trim() ? `tagged ${tags.split(',').map((tag) => tag.trim()).filter(Boolean).join(', ')}` : '',
-			from && to ? `${day(from)} to ${day(to)}` : from ? `since ${day(from)}` : to ? `until ${day(to)}` : '',
+			shownSpan && shownSpan !== 'all' ? `${SPANS.find((one) => one.id === shownSpan)?.label.toLowerCase()} (since ${day(from)})` : from && to ? `${day(from)} to ${day(to)}` : from ? `since ${day(from)}` : to ? `until ${day(to)}` : '',
 			pictures ? '' : 'no picture reading'
 		].filter(Boolean);
 		return parts.length ? parts.join(', ') : 'everything';
@@ -89,6 +112,7 @@
 		if (tagList.length) chosen.tags = tagList;
 		if (from) chosen.from = from;
 		if (to) chosen.to = to;
+		if (shownSpan) chosen.span = shownSpan;
 		if (!pictures) chosen.pictures = false;
 		if (withPrivate && info.id === 'raindrop') chosen.private = true;
 		return chosen;
@@ -116,15 +140,43 @@
 	const when = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 	/** Linked, but missing what copying needs (a sign-in, a token): the copy is kept and nothing new comes in. */
 	const paused = $derived(linked && (status?.configured === false || (connects && !link?.connected) || (info.ask.kind === 'token' && !link?.hasToken)));
+	/** The one line a closed card shows: where it stands, and the most useful number. */
+	const brief = $derived.by(() => {
+		if (!linked) return connects && !connectReady ? `Signing in to ${info.name} isn’t set up here yet.` : info.ask.kind === 'urls' ? 'Not added yet.' : 'Not linked yet.';
+		const who = link?.account && info.ask.kind !== 'urls' ? link.account : info.ask.kind === 'urls' && link?.urls?.length ? `${link.urls.length} ${link.urls.length === 1 ? 'address' : 'addresses'}` : '';
+		const state = paused
+			? info.ask.kind === 'token' && !link?.hasToken ? 'no token saved, nothing new coming in' : 'nothing new coming in until you sign in again'
+			: status?.documents ? `${count(status.documents)} copied${status.syncing ? ', copying now' : status.synced ? `, checked ${when(status.synced)}` : ''}`
+			: chosen;
+		return [who, state].filter(Boolean).join(' · ');
+	});
 	const copied = $derived(status?.documents ? `${count(status.documents)} copied${paused ? ', nothing new until it’s set up again' : status.syncing ? ', copying now' : status.synced ? `, last checked ${when(status.synced)}` : ''}.` : '');
 </script>
 
-<article class="source" class:private={info.private}>
-	<header>
-		<h3><span aria-hidden="true">{info.icon}</span> {info.name}</h3>
-		{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private, only you see it</Chip>{/if}
-		{#if paused}<Chip variant="soft">Needs signing in</Chip>{:else if linked}<Chip variant="soft">Linked</Chip>{/if}
-	</header>
+{#snippet howFar()}
+	<div class="how-far" role="group" aria-labelledby="{info.id}-how-far">
+		<p class="label" id="{info.id}-how-far">How far back to copy</p>
+		<SegmentedPill segments={SPANS.map((one) => ({ label: one.short, ariaLabel: one.label, value: one.id }))} size="md" tone="quiet" label="How far back to copy" value={shownSpan} onValueChange={pickSpan} />
+		<p class="muted small">{spanHint}</p>
+	</div>
+{/snippet}
+
+<article class="source" class:private={info.private} class:open>
+	<!-- Closed, a card is one row: the source, where it stands, a line of what it holds. Pressed, it opens. -->
+	<h3 class="head">
+		<button type="button" aria-expanded={open} aria-controls="{info.id}-source" onclick={() => (open = !open)}>
+			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
+			<span class="chips">
+				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
+				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
+			</span>
+			<span class="brief">{brief}</span>
+			<span class="mark" aria-hidden="true"><Icon name="chevron" size={14} /></span>
+		</button>
+	</h3>
+
+	{#if open}
+	<div class="body" id="{info.id}-source">
 
 	<!-- What is read, kept and never touched: one line until opened. -->
 	<Disclosure>
@@ -154,6 +206,7 @@
 		{:else if !connectReady}
 			<p class="muted">Signing in to {info.name} isn’t set up here yet.</p>
 		{/if}
+		{#if connectReady && !linked}{@render howFar()}{/if}
 		{#if connectReady && (!link?.connected || again)}
 			<form class="sign-in" onsubmit={(event) => (event.preventDefault(), begin())}>
 				{#if info.ask.input}
@@ -176,7 +229,8 @@
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} hint="One per line, up to 20." multiline bind:value={urls} spellcheck="false" />
 		{:else}
 			{#if linked && !link?.hasToken}<p class="warn">No token is saved, so nothing is being copied from {info.name}. Paste one below and press Save.</p>{/if}
-			<TextField label={info.ask.label} placeholder={link?.hasToken ? 'Saved. Paste a new one to replace it.' : info.ask.placeholder} hint="Copy it from readwise.io/access_token. It is never shown again, and removing Readwise deletes it." type="password" mono bind:value={token} autocomplete="off" />
+			<p class="muted small">Get it from <a href="https://readwise.io/access_token" target="_blank" rel="noopener noreferrer">readwise.io/access_token</a>: sign in to Readwise there and press Get Access Token, then copy it here.</p>
+			<TextField label={info.ask.label} placeholder={link?.hasToken ? 'Saved. Paste a new one to replace it.' : info.ask.placeholder} hint="It is never shown again, and removing Readwise deletes it." type="password" mono bind:value={token} autocomplete="off" />
 		{/if}
 
 		{#if linked && survey}
@@ -201,6 +255,7 @@
 			<Disclosure>
 				{#snippet summary()}What to include: {chosen}{/snippet}
 				<div class="include">
+					{@render howFar()}
 					{#if info.placesLabel && survey.places?.length}
 						<div role="group" aria-label={info.placesLabel}>
 							<p class="label">{info.placesLabel}: {everyPlace ? 'all' : `${places.length} of ${survey.places.length}`}</p>
@@ -227,6 +282,8 @@
 			</Disclosure>
 		{/if}
 
+		{#if !linked && !connects}{@render howFar()}{/if}
+
 		<div class="actions">
 			{#if linked || !connects}<Button type="submit" variant={linked ? 'secondary' : 'primary'} disabled={busy}>{linked ? 'Save' : `Link ${info.name}`}</Button>{/if}
 			{#if linked}
@@ -236,13 +293,14 @@
 		</div>
 	</form>
 	{/if}
+	</div>
+	{/if}
 </article>
 
 <style>
 	.source {
 		display: grid;
-		gap: var(--space-3);
-		padding: var(--space-4);
+		overflow: hidden;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md, 10px);
 	}
@@ -251,16 +309,93 @@
 		border-style: dashed;
 	}
 
-	header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-	}
-
-	h3 {
+	.head {
 		margin: 0;
 		font-size: 1.05rem;
+	}
+
+	/* The row that opens the card: name and chips on one line, the brief under them, the mark at the end. */
+	.head button {
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		grid-template-areas: 'name chips mark' 'brief brief mark';
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+		width: 100%;
+		padding: var(--space-3) var(--space-4);
+		border: 0;
+		border-radius: inherit;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+
+	.head button:hover {
+		background: var(--surface-1);
+	}
+
+	.head button:focus-visible {
+		outline: 2px solid currentColor;
+		outline-offset: -2px;
+	}
+
+	.name {
+		grid-area: name;
+		font-weight: 600;
+	}
+
+	.chips {
+		grid-area: chips;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		min-width: 0;
+		font-weight: 400;
+	}
+
+	/* Linked is green with a tick; needing attention is amber with a warning sign. Each says so in words too. */
+	.chips :global(.state-ok) {
+		background: #17663a;
+		color: white;
+	}
+
+	.chips :global(.state-warn) {
+		background: #f5c542;
+		color: #2a1f00;
+	}
+
+	.brief {
+		grid-area: brief;
+		min-width: 0;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+		font-weight: 400;
+		overflow-wrap: anywhere;
+	}
+
+	.mark {
+		grid-area: mark;
+		display: inline-flex;
+		color: var(--text-muted);
+		transform: rotate(-90deg);
+		transition: transform 0.15s ease;
+	}
+
+	.open .mark {
+		transform: none;
+	}
+
+	.body {
+		display: grid;
+		gap: var(--space-3);
+		min-width: 0;
+		padding: var(--space-1) var(--space-4) var(--space-4);
+	}
+
+	.small a {
+		color: inherit;
 	}
 
 	.facts {
@@ -363,6 +498,25 @@
 	.label {
 		margin: 0 0 var(--space-1);
 		font-weight: 500;
+	}
+
+	.how-far {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+
+	.how-far p {
+		margin: 0;
+	}
+
+	.how-far .label {
+		font-size: var(--fs-sm);
+	}
+
+	.how-far :global(.segmented-pill) {
+		max-width: 100%;
 	}
 
 	.dates {

@@ -21,6 +21,11 @@ export interface SourceScope {
 	/** Only items saved on or after, or before, these ISO dates. */
 	from?: string;
 	to?: string;
+	/**
+	 * How far back it was chosen to go, which set `from` when it was chosen: the past week, month or
+	 * year, or all time. Absent where dates were picked by hand, or on links from before it was asked.
+	 */
+	span?: SourceSpan;
 	/** Read pictures for their words and likeness, not only their captions. On unless turned off. */
 	pictures?: boolean;
 	/** Raindrop only: also read Unsorted and private collections, which the person turns on. Off unless turned on. */
@@ -142,8 +147,40 @@ export const isSourceId = (value: unknown): value is SourceId => typeof value ==
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 
-/** A scope as sent from a browser, made safe to keep. */
-export function cleanScope(value: unknown): SourceScope {
+/** How far back a newly linked source is copied, chosen before it is linked. */
+export type SourceSpan = 'week' | 'month' | 'year' | 'all';
+export const SPANS: readonly { id: SourceSpan; label: string; short: string; days?: number }[] = [
+	{ id: 'week', label: 'Past week', short: 'Week', days: 7 },
+	{ id: 'month', label: 'Past month', short: 'Month', days: 30 },
+	{ id: 'year', label: 'Past year', short: 'Year', days: 365 },
+	{ id: 'all', label: 'All time', short: 'All time' }
+];
+/** What a source is copied back to unless the person chooses otherwise. */
+export const DEFAULT_SPAN: SourceSpan = 'week';
+export const isSpan = (value: unknown): value is SourceSpan => SPANS.some((span) => span.id === value);
+
+/** The start of a span, as a date (`YYYY-MM-DD`) in the time where it is asked; none for all time. */
+export function spanFrom(span: SourceSpan, now = new Date()): string | undefined {
+	const days = SPANS.find((one) => one.id === span)?.days;
+	if (!days) return undefined;
+	const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
+	return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+}
+
+/** Whether a new choice reaches further than the old one did, so what it adds has to be fetched afresh. */
+export function widens(before: SourceScope, after: SourceScope): boolean {
+	const earlier = !!before.from && (!after.from || Date.parse(after.from) < Date.parse(before.from));
+	const later = !!before.to && (!after.to || Date.parse(after.to) > Date.parse(before.to));
+	const more = (was?: string[], now?: string[]) => !!was?.length && (!now?.length || now.some((one) => !was.includes(one)));
+	return earlier || later || more(before.tags, after.tags) || more(before.places, after.places);
+}
+
+/**
+ * A scope as sent from a browser, made safe to keep. A span (`week`, `month`, `year`) with no `from`
+ * starts at that far back from `now`; `all` takes away any start. A source being linked for the first
+ * time (`fresh`) with neither a span nor a start goes back the default span.
+ */
+export function cleanScope(value: unknown, { now = new Date(), fresh = false }: { now?: Date; fresh?: boolean } = {}): SourceScope {
 	const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 	const list = (items: unknown, max: number) => (Array.isArray(items) ? [...new Set(items.filter((item): item is string => typeof item === 'string' && item.length > 0 && item.length <= 200))].slice(0, max) : undefined);
 	const date = (item: unknown) => (typeof item === 'string' && ISO_DATE.test(item) && Number.isFinite(Date.parse(item)) ? new Date(item).toISOString() : undefined);
@@ -152,10 +189,12 @@ export function cleanScope(value: unknown): SourceScope {
 	const tags = list(raw.tags, 200);
 	if (places?.length) scope.places = places;
 	if (tags?.length) scope.tags = tags;
-	const from = date(raw.from);
+	const span = isSpan(raw.span) ? raw.span : fresh && !raw.from ? DEFAULT_SPAN : undefined;
+	const from = span === 'all' ? undefined : date(raw.from) ?? (span ? date(spanFrom(span, now)) : undefined);
 	const to = date(raw.to);
 	if (from) scope.from = from;
 	if (to) scope.to = to;
+	if (span) scope.span = span;
 	if (raw.pictures === false) scope.pictures = false;
 	if (raw.private === true) scope.private = true;
 	return scope;

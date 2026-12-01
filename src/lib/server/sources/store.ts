@@ -19,7 +19,7 @@ import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
-import { cleanScope, inScope, isSourceId, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
+import { cleanScope, inScope, isSourceId, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
 import { estimateFor, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
@@ -78,6 +78,8 @@ const OWNER = 'owner';
 const INDEXING = 'indexing';
 /** The last survey of each source, for the estimate. */
 const SURVEYS = 'surveys';
+/** What was chosen to include from a source while signing in to it, kept until the sign-in comes back. */
+const CHOSEN = (source: SourceId) => `chosen:${source}`;
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
 /** Addresses the person sent somewhere from a table, so they count as kept before the next sync brings them in. */
@@ -157,8 +159,10 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (sourceInfo(given.source)?.ask.kind === 'connect') {
 			if (given.auth ? !given.account : given.account !== undefined || !had?.auth) throw new Error(NOT_CONNECTED);
 		}
+		// A sign-in coming back brings no choice of its own: it takes what was chosen before leaving for it, or the default.
+		const chosen = given.scope === undefined && !had ? this.index.state<unknown>(CHOSEN(given.source)) : undefined;
 		const link: SourceLink = {
-			source: given.source, scope: given.scope === undefined && had ? had.scope : cleanScope(given.scope), linked: had?.linked ?? new Date().toISOString(),
+			source: given.source, scope: given.scope === undefined && had ? had.scope : cleanScope(given.scope ?? chosen, { fresh: !had }), linked: had?.linked ?? new Date().toISOString(),
 			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
 			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
 			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {}),
@@ -168,13 +172,24 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
 		links[given.source] = link;
 		this.index.setState(LINKS, links);
+		if (chosen != null) this.index.setState(CHOSEN(given.source), null);
 		this.rescope(link, had);
 		await this.survey(given.source).catch(() => null);
 		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
 		return this.overview();
 	}
 
-	/** Takes out of the copy what no longer fits a link's choice. */
+	/**
+	 * Keeps what to include from a source the person is about to sign in to (how far back, mostly),
+	 * so the link made when the sign-in comes back starts from it.
+	 */
+	async choose(owner: string, source: SourceId, scope: unknown): Promise<void> {
+		this.claim(owner);
+		if (!isSourceId(source)) throw new Error('No such source.');
+		this.index.setState(CHOSEN(source), cleanScope(scope, { fresh: true }));
+	}
+
+	/** Takes out of the copy what no longer fits a link's choice, and has what it now reaches further for fetched. */
 	private rescope(link: SourceLink, had?: SourceLink): void {
 		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
 		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
@@ -184,6 +199,9 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		// Choosing fewer places, or allowing private bookmarks: a whole pass is needed to know what is in the rest, so the next one lists everything.
 		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
 		if (kept && (link.scope.places?.length || (link.scope.private && !had?.scope.private))) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+		// Going further back (a week to a year, say): the next pass lists everything again, not only what changed since the last.
+		const now = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
+		if (now && had && widens(had.scope, link.scope)) this.index.setState(`sync:${link.source}`, { ...now, full: undefined, cursor: undefined, since: undefined, finished: undefined });
 	}
 
 	/** Unlinks a source: its link, token and everything copied from it go now. */
