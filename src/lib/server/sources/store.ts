@@ -19,8 +19,8 @@ import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
-import { cleanScope, inScope, isSourceId, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
-import { estimateFor, type SourceEstimate } from '../../source-estimate';
+import { cleanScope, inScope, isSourceId, settleScope, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView, type SourceCount, type SourceScope } from '../../source-links';
+import { estimateFor, surveyCount, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
@@ -175,13 +175,20 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		}
 		// A sign-in coming back brings no choice of its own: it takes what was chosen before leaving for it, or the default.
 		const chosen = given.scope === undefined && !had ? this.index.state<unknown>(CHOSEN(given.source)) : undefined;
+		const keep = given.scope === undefined && had;
+		const requested = keep ? had.scope : cleanScope(given.scope ?? chosen, { fresh: !had });
+		// Reaching back further than a week waits for a yes, given after seeing how much it holds: until then the
+		// link keeps what it had, or the past week. Narrowing, or staying within the week, needs nothing.
+		const settled = keep ? { scope: requested } : settleScope(had?.scope, requested, { confirm: given.confirm });
 		const link: SourceLink = {
-			source: given.source, scope: given.scope === undefined && had ? had.scope : cleanScope(given.scope ?? chosen, { fresh: !had }), linked: had?.linked ?? new Date().toISOString(),
+			source: given.source, scope: settled.scope, linked: had?.linked ?? new Date().toISOString(),
 			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
 			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
 			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {}),
 			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {}),
-			...(had?.hook ? { hook: had.hook } : {})
+			...(had?.hook ? { hook: had.hook } : {}),
+			...(settled.pending ? { pending: { scope: settled.pending } } : keep && had.pending ? { pending: had.pending } : {}),
+			...(keep && had.count ? { count: had.count } : {})
 		};
 		// A different account, or different addresses, is a different source: what was copied from the old one goes.
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
@@ -191,6 +198,48 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		this.rescope(link, had);
 		await this.survey(given.source).catch(() => null);
 		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
+		return this.overview();
+	}
+
+	/** How much a scope holds: asked of the service where it can say, else the survey's count as an upper bound. */
+	private async countOf(source: SourceId, scope: SourceScope): Promise<SourceCount | undefined> {
+		const plugin = sourcePlugin(source);
+		const context = this.context(source);
+		if (!plugin || !plugin.configured(context.link)) return undefined;
+		const asked = await plugin.count?.(context, scope).catch(() => null);
+		if (asked) return asked;
+		const survey = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS)?.[source];
+		return survey && !survey.problem ? surveyCount(scope, survey) : undefined;
+	}
+
+	/** Counts a link's scope, and what it is waiting to reach, for the estimate and the question. */
+	private async recount(source: SourceId): Promise<void> {
+		const link = this.links()[source];
+		if (!link) return;
+		const count = await this.countOf(source, link.scope);
+		const waiting = link.pending ? await this.countOf(source, link.pending.scope) : undefined;
+		const links = this.links();
+		if (!links[source]) return;
+		links[source] = { ...links[source]!, ...(count ? { count } : {}), ...(links[source]!.pending ? { pending: { ...links[source]!.pending!, ...(waiting ? { count: waiting } : {}) } } : {}) };
+		this.index.setState(LINKS, links);
+	}
+
+	/**
+	 * Answers a choice that waits (`pending`): yes copies what it reaches, no keeps what is copied now.
+	 */
+	async confirm(owner: string, source: SourceId, accept: boolean): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		const had = links[source];
+		if (!had?.pending) return this.overview();
+		const { pending, ...rest } = had;
+		const link: SourceLink = accept ? { ...rest, scope: pending.scope, ...(pending.count ? { count: pending.count } : {}) } : rest;
+		links[source] = link;
+		this.index.setState(LINKS, links);
+		if (accept) {
+			this.rescope(link, had);
+			if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
+		}
 		return this.overview();
 	}
 
@@ -307,6 +356,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const surveys = this.index.state<Record<string, SourceSurvey>>(SURVEYS) ?? {};
 		surveys[source] = found;
 		this.index.setState(SURVEYS, surveys);
+		await this.recount(source).catch(() => undefined);
 		return found;
 	}
 

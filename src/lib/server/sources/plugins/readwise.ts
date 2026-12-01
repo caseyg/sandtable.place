@@ -9,7 +9,7 @@
  * each, so after the first pass a sync is a handful of requests. Reader does not say what was
  * deleted, so a document deleted there stays here.
  */
-import { inScope, type SourceScope } from '../../../source-links';
+import { inScope, type SourceCount, type SourceScope } from '../../../source-links';
 import { flat, getJson, host, iso, linksIn, plainText, webUrl } from './http';
 import type { LooseHighlight, SourceDocument, SourcePlugin, SourceRecord, SourceSurvey, SyncStep } from '../types';
 
@@ -110,6 +110,17 @@ export const readwise: SourcePlugin = {
 		} catch (error) {
 			return { items: 0, pictures: 0, problem: String(error).includes('401') ? 'Readwise didn’t accept that token.' : 'Readwise couldn’t be reached.' };
 		}
+	},
+	async count(context, scope): Promise<SourceCount | null> {
+		if (!scope.from) return null;
+		const headers = { authorization: `Token ${context.link?.token ?? ''}` };
+		const wanted = (place: string) => !scope.places?.length || scope.places.includes(place);
+		// Changed since the start: everything saved since, and a little that was only changed since, so an upper bound.
+		const shelves = await Promise.all(SHELVES.filter(([location]) => wanted(location)).map(async ([location]) =>
+			(await getJson<{ count?: number }>(context, 'Readwise', `${API}/v3/list/?location=${location}&limit=1&updatedAfter=${encodeURIComponent(scope.from!)}`, headers)).count ?? 0));
+		const books = wanted('highlights') ? (await getJson<{ count?: number }>(context, 'Readwise', `${API}/v2/books/?page_size=1&updated__gt=${encodeURIComponent(scope.from)}`, headers)).count ?? 0 : 0;
+		const items = shelves.reduce((sum, one) => sum + one, 0) + books;
+		return { items, pictures: Math.round(items * 0.6), approximate: true };
 	},
 	async sync(context, state): Promise<SyncStep> {
 		const headers = { authorization: `Token ${context.link?.token ?? ''}` };

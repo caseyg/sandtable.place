@@ -1,4 +1,4 @@
-import type { SourceAuth, SourceLink } from '../../source-links';
+import type { SourceAuth, SourceCount, SourceLink, SourceScope } from '../../source-links';
 /**
  * The shared shape of everything Casey keeps in other services, and what a source has to do to be
  * part of the site's own copy of it (`index.ts`, `sync.ts`). A source is a plugin: one file in
@@ -152,6 +152,11 @@ export interface SourcePlugin {
 	 * is asked for again with the same state.
 	 */
 	sync(context: SyncContext, state: SyncState): Promise<SyncStep>;
+	/**
+	 * How many items a scope (a date span, mostly) holds, asked of the service without copying them.
+	 * Null where it can't say; the survey's whole count stands in, as an upper bound.
+	 */
+	count?(context: SyncContext, scope: SourceScope): Promise<SourceCount | null>;
 	/**
 	 * Seconds between passes while a table is watching for new saves (live mode); 3 when absent. Longer for a
 	 * source whose service asks for fewer requests, or that is someone else's site.

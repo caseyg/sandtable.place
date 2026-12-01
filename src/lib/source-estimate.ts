@@ -6,7 +6,7 @@
  * (`server/commons.ts`) can make a real run cheaper and quicker, but an estimate that knew about it
  * would tell people what others had already indexed.
  */
-import type { SourceId, SourceLink } from './source-links';
+import type { SourceCount, SourceId, SourceLink, SourceScope } from './source-links';
 
 /** Workers AI prices, dollars per million tokens (embeddinggemma; moondream reading pictures). */
 export const PRICES = { embed: 0.0017, readInput: 0.3, readOutput: 1 };
@@ -44,8 +44,8 @@ export interface SourceEstimate {
 interface Survey { items: number; pictures: number; approximate?: boolean; places?: { id: string; count?: number }[] }
 
 /** A survey narrowed to the places chosen, where it says how many each holds. */
-function chosen(link: SourceLink, survey: Survey): { items: number; pictures: number; approximate: boolean } {
-	const places = link.scope.places;
+export function surveyCount(scope: SourceScope, survey: Survey): { items: number; pictures: number; approximate: boolean } {
+	const places = scope.places;
 	let items = survey.items, pictures = survey.pictures;
 	if (places?.length && survey.places?.some((place) => typeof place.count === 'number')) {
 		const share = survey.places.filter((place) => places.includes(place.id)).reduce((sum, place) => sum + (place.count ?? 0), 0);
@@ -53,8 +53,8 @@ function chosen(link: SourceLink, survey: Survey): { items: number; pictures: nu
 		items = share;
 	}
 	// A date span or tags narrow it by an amount the survey can't know: still counted whole, and said to be at most.
-	const narrowed = !!(link.scope.from || link.scope.to || link.scope.tags?.length);
-	if (link.scope.pictures === false) pictures = 0;
+	const narrowed = !!(scope.from || scope.to || scope.tags?.length);
+	if (scope.pictures === false) pictures = 0;
 	return { items, pictures, approximate: !!survey.approximate || narrowed };
 }
 
@@ -64,7 +64,8 @@ export function estimateFor(links: Partial<Record<SourceId, SourceLink>>, survey
 		if (!link) continue;
 		const survey = surveys[link.source];
 		if (!survey) continue;
-		const { items, pictures, approximate } = chosen(link, survey);
+		const counted = link.count ? { items: link.count.items, pictures: link.scope.pictures === false ? 0 : link.count.pictures, approximate: !!link.count.approximate } : null;
+		const { items, pictures, approximate } = counted ?? surveyCount(link.scope, survey);
 		const dollars =
 			(items * USUAL.textTokens * PRICES.embed) / 1e6 +
 			(pictures * USUAL.imageTokens * PRICES.embed) / 1e6 +
@@ -82,6 +83,11 @@ export function estimateFor(links: Partial<Record<SourceId, SourceLink>>, survey
 		seconds: Math.max(0, ...parts.map((part) => part.seconds)) + pictures / RATE.keep / Math.max(parts.length, 1),
 		approximate: parts.some((part) => part.approximate)
 	};
+}
+
+/** What copying and indexing this much from one source should cost and take, on its own. */
+export function costOf(source: SourceId, count: SourceCount): { dollars: number; seconds: number } {
+	return estimateFor({ [source]: { source, scope: {}, linked: '', count } }, { [source]: { items: count.items, pictures: count.pictures } });
 }
 
 /** Money, as a person reads it: under a cent says so. */

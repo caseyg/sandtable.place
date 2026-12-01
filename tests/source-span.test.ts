@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { cleanScope, DEFAULT_SPAN, spanFrom, widens } from '../src/lib/source-links';
+import { beyondWeek, cleanScope, DEFAULT_SPAN, reachOf, settleScope, spanFrom, widens } from '../src/lib/source-links';
+import { costOf, estimateFor } from '../src/lib/source-estimate';
 import { raindrop } from '../src/lib/server/sources/plugins/raindrop';
 import { readwise } from '../src/lib/server/sources/plugins/readwise';
 import type { SyncContext } from '../src/lib/server/sources/types';
@@ -82,5 +83,77 @@ describe('copying only as far back as chosen', () => {
 		// All time: the first pass asks for everything.
 		await readwise.sync(context({ ...link, scope: cleanScope({ span: 'all' }, { now }) }, service), {});
 		expect(asked[2].searchParams.get('updatedAfter')).toBeNull();
+	});
+});
+
+describe('more than a week waits for a yes', () => {
+	const week = cleanScope({ span: 'week' }, { now });
+	const year = cleanScope({ span: 'year' }, { now });
+
+	test('reaching back further than a week is beyond it; the week itself is not', () => {
+		expect(beyondWeek(week, now)).toBe(false);
+		expect(beyondWeek(year, now)).toBe(true);
+		expect(beyondWeek({}, now)).toBe(true);
+		expect(beyondWeek(cleanScope({ from: '2026-11-28' }, { now }), now)).toBe(false);
+	});
+
+	test('a new link asking for a year copies the past week and waits on the year', () => {
+		const settled = settleScope(undefined, { ...year, places: ['5'] }, { now });
+		expect(settled.pending).toEqual({ ...year, places: ['5'] });
+		expect(settled.scope).toMatchObject({ span: 'week', places: ['5'] });
+		expect(beyondWeek(settled.scope, now)).toBe(false);
+	});
+
+	test('a week, or anything no wider than before, goes ahead; a yes lets the year through', () => {
+		expect(settleScope(undefined, week, { now })).toEqual({ scope: week });
+		expect(settleScope(year, { ...year, places: ['5'] }, { now })).toEqual({ scope: { ...year, places: ['5'] } });
+		expect(settleScope(undefined, year, { now, confirm: true })).toEqual({ scope: year });
+	});
+
+	test('widening an existing link past the week, or ticking more places in a wide one, keeps what it had and waits', () => {
+		expect(settleScope(week, year, { now })).toEqual({ scope: week, pending: year });
+		const narrow = { ...year, places: ['5'] };
+		expect(settleScope(narrow, year, { now })).toEqual({ scope: narrow, pending: year });
+		// More places within the week is small: no question.
+		expect(settleScope({ ...week, places: ['5'] }, week, { now })).toEqual({ scope: week });
+	});
+
+	test('what it would bring says how far, how many and what it costs', () => {
+		expect(reachOf(year)).toBe('the past year');
+		expect(reachOf(cleanScope({ span: 'all' }, { now }))).toBe('everything');
+		expect(reachOf({ from: '2025-01-01T00:00:00.000Z', to: '2025-03-01T00:00:00.000Z' })).toBe('Jan 1, 2025 to Mar 1, 2025');
+		const cost = costOf('raindrop', { items: 4000, pictures: 3200 });
+		expect(cost.dollars).toBeGreaterThan(0);
+		expect(cost.seconds).toBeGreaterThan(0);
+		expect(costOf('raindrop', { items: 8000, pictures: 6400 }).dollars).toBeCloseTo(cost.dollars * 2, 5);
+	});
+
+	test('the estimate counts only the chosen span where it was counted', () => {
+		const link: SourceLink = { source: 'raindrop', scope: week, linked: '', count: { items: 12, pictures: 10 } };
+		const estimate = estimateFor({ raindrop: link }, { raindrop: { items: 61_000, pictures: 48_000 } });
+		expect(estimate.items).toBe(12);
+		expect(estimateFor({ raindrop: { ...link, count: undefined } }, { raindrop: { items: 61_000, pictures: 48_000 } }).items).toBe(61_000);
+	});
+
+	test('Raindrop counts a span by searching each chosen collection by date', async () => {
+		const asked: URL[] = [];
+		const service = (url: URL) => {
+			asked.push(url);
+			if (url.pathname.endsWith('/collections')) return Response.json({ items: [{ _id: 5, title: 'Reading', public: true, count: 500 }, { _id: 6, title: 'Kitchens', public: true, count: 90 }] });
+			if (url.pathname.endsWith('/collections/childrens')) return Response.json({ items: [] });
+			return Response.json({ count: url.pathname.endsWith('/5') ? 40 : 3, items: [] });
+		};
+		const link: SourceLink = { source: 'raindrop', account: 'me', auth: { token: 't', expires: now.getTime() + 30 * 86_400_000 }, scope: week, linked: now.toISOString() };
+		expect(await raindrop.count!(context(link, service), year)).toEqual({ items: 43, pictures: 34, approximate: false });
+		expect(asked.find((url) => url.pathname.endsWith('/raindrops/5'))?.searchParams.get('search')).toBe('created:>2025-11-30');
+		expect(await raindrop.count!(context(link, service), {})).toBeNull();
+	});
+
+	test('Readwise counts what changed since the start on each shelf, and books with highlights', async () => {
+		const asked: URL[] = [];
+		const service = (url: URL) => (asked.push(url), Response.json({ count: url.pathname.includes('/v2/books/') ? 7 : 10 }));
+		const link: SourceLink = { source: 'readwise', token: 'token', scope: week, linked: now.toISOString() };
+		expect(await readwise.count!(context(link, service), year)).toEqual({ items: 47, pictures: 28, approximate: true });
+		expect(asked.every((url) => (url.searchParams.get('updatedAfter') ?? url.searchParams.get('updated__gt')) === year.from)).toBe(true);
 	});
 });
