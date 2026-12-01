@@ -39,6 +39,7 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
+	import { addressesToCheck, loadDestinations, notInPlaces, sendChoice, sendItems, sendMenu, sendSummary, sendTo, type SendDestination } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
 	// The layout gives each table its own page; saves keep to the table this page opened,
@@ -851,6 +852,87 @@
 
 	const selectionArrange = $derived(view.arrange ? { ...view.arrange, tags: false } : undefined);
 
+	/** Where the signed-in person can send things: their linked Are.na, Raindrop and Readwise, and the places in each. */
+	let destinations = $state.raw<SendDestination[]>([]);
+	let sending = $state(false);
+	const signedIn = $derived(!!session?.user);
+	$effect(() => {
+		if (!working || !signedIn || limited) return;
+		void loadDestinations().then((found) => (destinations = found)).catch(() => {});
+	});
+	/** The Send to menu for what is selected: only the places that can keep some of it. */
+	const sendable = $derived.by(() => {
+		void selectionKey;
+		if (!view.selection.length || !destinations.length || !api) return [];
+		return sendMenu(destinations, sendItems(untrack(() => api!.selectedThings())));
+	});
+	let sentNote: ReturnType<typeof setTimeout> | undefined;
+	/** Sends what is selected to one place (`<source>:<place>`), and says how it went where the table's status goes. */
+	async function send(value: string) {
+		const choice = sendChoice(value);
+		const items = sendItems(api?.selectedThings() ?? []);
+		if (!choice || !items.length || !session?.csrf || sending) return;
+		const destination = destinations.find((one) => one.source === choice.source);
+		const place = destination?.places.find((one) => one.id === choice.place);
+		const where = place && destination ? (destination.source === 'readwise' ? place.name : `${place.name} on ${destination.name}`) : 'there';
+		sending = true;
+		clearTimeout(sentNote);
+		postError = `Sending to ${where}…`;
+		try {
+			const result = await sendTo(session.csrf, choice.source, choice.place, items);
+			postError = sendSummary(result, where);
+			if (unplaced && result.urls.length) {
+				const sent = new Set(result.urls);
+				unplaced = new Set([...unplaced].filter((url) => !sent.has(url)));
+				api?.markUnplaced(unplaced);
+			}
+		} catch {
+			postError = 'That didn’t go through. Try again in a moment.';
+		} finally {
+			sending = false;
+			sentNote = setTimeout(() => (postError = ''), 8000);
+		}
+	}
+
+	/** While on, what on the table isn't in any of the viewer's places is marked; the addresses missing, once asked. */
+	let marking = $state(false);
+	let unplaced = $state.raw<Set<string> | null>(null);
+	let asking = $state(false);
+	async function askUnplaced() {
+		if (!api) return;
+		const canvas = api;
+		asking = true;
+		try {
+			const missing = await notInPlaces(addressesToCheck(canvas.blocks())).catch(() => null);
+			if (!marking) return;
+			if (!missing) {
+				setMarking(false);
+				postError = 'Link your places from your account page to see what isn’t in them.';
+				return;
+			}
+			unplaced = missing;
+			canvas.markUnplaced(missing);
+		} finally {
+			asking = false;
+		}
+	}
+	function setMarking(on: boolean) {
+		marking = on;
+		if (!on) {
+			unplaced = null;
+			api?.markUnplaced(new Set());
+		}
+	}
+	// Asked again as things come and go from the table.
+	$effect(() => {
+		void view.placed;
+		if (marking && api) untrack(() => void askUnplaced());
+	});
+	$effect(() => () => {
+		clearTimeout(sentNote);
+		untrack(() => api)?.markUnplaced(new Set());
+	});
+
 	function layout(value: string, scope: LayoutScope) {
 		const op = layoutOp(value, scope, view.selection.map((item) => item.id));
 		if (op) void api?.perform(op);
@@ -942,6 +1024,8 @@
 					pdf: isPdf(view.selected),
 					origin: origin ?? undefined,
 					media: true,
+					send: limited ? undefined : sendable,
+					unplaced: signedIn ? marking : undefined,
 					voice: !limited && data.ai?.voice ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
 					history: !limited
@@ -968,6 +1052,8 @@
 				onvoicechoice={(choice, on) => (voice[choice] = on)}
 				onpublish={publish}
 				onhistory={() => void openHistory()}
+				onsend={(value) => void send(value)}
+				onunplaced={setMarking}
 			/>
 		{/if}
 		{#if history}
@@ -1024,6 +1110,11 @@
 			onstop={() => { if (drawing) drawing.stop = true; }}
 			onselection={selectionAction}
 			arrange={selectionArrange}
+			send={limited ? undefined : sendable}
+			onsend={(value) => void send(value)}
+			{sending}
+			unplaced={signedIn ? { on: marking, count: unplaced?.size, busy: asking } : undefined}
+			onunplaced={setMarking}
 			{selectionBox}
 			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
 			onvoice={voice.toggle}

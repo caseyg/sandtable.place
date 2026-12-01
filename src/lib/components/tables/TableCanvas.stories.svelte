@@ -18,6 +18,7 @@
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
 	import type { LikeThing } from '$lib/table-feed';
+	import { addressesToCheck, sendMenu, type SendDestination } from '$lib/table-send';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -64,6 +65,24 @@
 	// Shapes changed and steps taken back, aloud.
 	const converting = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(CONVERT)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	converting.arrange = true;
+	// Send to, and what isn't in your places: a few blocks, two of them already kept somewhere.
+	const places: SendDestination[] = [
+		{ source: 'arena', name: 'Are.na', places: [{ id: 'is-this-this-website', name: 'Is This This Website?' }, { id: 'tools-for-thought', name: 'Tools for thought' }] },
+		{ source: 'raindrop', name: 'Raindrop', places: [{ id: '-1', name: 'Unsorted' }, { id: '12', name: 'Reading' }] },
+		{ source: 'readwise', name: 'Readwise', places: [{ id: 'reader', name: 'Reader (Later)' }, { id: 'highlights', name: 'Readwise highlights' }] }
+	];
+	let marking = $state(true);
+	let missing = $state(new Set<string>());
+	function onplacesready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const ids = ready.addBlocks([blocks.link, blocks.socialPost, { ...blocks.raindrop, ref: 'raindrop:4' }, blocks.wiki, blocks.arenaLink], undefined, { columns: 3, select: false });
+		// Kept already: the Raindrop bookmark (it came from there) and the Are.na block.
+		missing = new Set(addressesToCheck([blocks.link, blocks.socialPost, blocks.wiki], 'https://sandtable.place'));
+		ready.markUnplaced(missing);
+		ready.goTo(ids[0]);
+		ready.zoomToFit();
+	}
 	// A call kept as one block: everyone's words in it by name, as the owner's page writes it.
 	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
 	const transcribing = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['so the workshop is in march', 'we need a room for thirty people', 'let us decide by friday'], 110)], refine: scriptedRefine, turn, transcript: () => transcripts.sink(), name: () => 'Casey' });
@@ -348,6 +367,18 @@ Each morning starts with a short demo, then people work on their own sites.
 	<div class="frame">
 		<TableCanvas document={null} editable {onready} />
 		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onmedia={(files) => void api?.addMedia(files)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Send to: what is selected goes to one of the person's places (an Are.na channel, a Raindrop
+	collection, Reader or Readwise highlights). The eye in the view bar outlines what on the table
+	isn't in any of their places yet.
+-->
+<Story asChild name="Send to, and what isn't in your places">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onplacesready} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }])} onsend={(value) => console.debug('send to', value)} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
 	</div>
 </Story>
 

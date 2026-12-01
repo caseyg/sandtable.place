@@ -34,6 +34,24 @@ Everything in the copy is private unless a plugin says otherwise (only Casey's o
 
 `/api/sources` also serves the tables Add menu, still for the owner only: `?since=<ISO time>` lists what was saved since then, newest first, as blocks with their times (the menu's Recent feed, `src/lib/table-feed.ts`), and `POST /api/sources/alike` with `{ seeds: [{ url?, words?, picture? }] }` answers what is like the things selected on a table by the stored vectors (`alike` in `embed.ts`). A block is asked about by its address, or by its words when the copy doesn't hold it; a picture by how it looks and by the words read in it; a sticky or text box by its words. Up to 12 things are asked about at once, and the answers are put together by rank (reciprocal rank fusion), so what is near several of them comes first.
 
+## Sending from a table, and what isn't in your places yet
+
+The one time Sandtable writes to a linked service is when a person picks a place from a table's
+**Send to** menu (selection bar or right-click). `server/sources/send.ts` runs inside their own
+`SourceStore`, with their own sign-in, reached by `/api/sources/send`:
+
+- Are.na: a block in the chosen channel (`POST /v3/blocks`), from the page's address or a note's
+  words. Are.na is connected with `scope=read write`; a token from before that is read-only, gets
+  403, and the person is asked to connect Are.na again. The Are.na app must allow the `write` scope.
+- Raindrop: a bookmark in Unsorted or one of the public collections the survey found.
+- Readwise: a page to Reader (Later), or quoted words as a Readwise highlight.
+
+The eye button in a table's view bar (or **Mark what isn't in your places** in the right-click
+menu) asks `/api/sources/where` which of the table's web addresses are in any of the viewer's
+places, matching `www.`, `http`, trailing slashes and Are.na's own block addresses, and outlines
+the ones that aren't. Addresses sent from a table count straight away, before the next sync.
+Only the viewer sees the marks.
+
 ## Where it syncs
 
 Production syncs by itself (`SOURCES_SYNC=true` in `wrangler.jsonc`). A branch preview has its own empty copy and syncs only when the owner presses **Sync now** under Saves on `/account`, so previews don't spend the services' rate limits.

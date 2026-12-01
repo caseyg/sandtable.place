@@ -96,7 +96,7 @@ export const SOURCES: readonly SourceInfo[] = [
 		ask: { label: 'Connect Are.na', placeholder: '', kind: 'connect' },
 		reads: 'You sign in to Are.na to show the account is yours. Then your open and closed channels and the blocks in them, as anyone visiting your Are.na profile sees them.',
 		keeps: 'Each block’s title, text, link and picture, and which channels it is in. The sign-in is kept so your copy can stay up to date.',
-		never: 'Private channels, even though signing in could reach them, or your followers. Sandtable never sees your Are.na password, and nothing is ever posted or changed on Are.na.'
+		never: 'Private channels, even though signing in could reach them, or your followers. Sandtable never sees your Are.na password. It asks to be allowed to add blocks, and adds one only when you send something to a channel from a table; nothing on Are.na is ever changed or removed.'
 	},
 	{
 		id: 'bluesky', name: 'Bluesky', icon: '🦋', private: false, tags: false,
@@ -117,7 +117,7 @@ export const SOURCES: readonly SourceInfo[] = [
 		ask: { label: 'Connect Raindrop', placeholder: '', kind: 'connect' },
 		reads: 'You sign in to Raindrop to show the account is yours. Then only the collections you have made public, and the bookmarks in them.',
 		keeps: 'Each bookmark’s title, link, excerpt, tags and picture; for thin bookmarks, the text of the page it links to. The sign-in is kept so your copy can stay up to date.',
-		never: 'Private collections, even though signing in could reach them, or your highlights. Sandtable never sees your Raindrop password, and nothing is ever saved or changed on Raindrop.'
+		never: 'Private collections, even though signing in could reach them, or your highlights. Sandtable never sees your Raindrop password. A bookmark is saved to Raindrop only when you send something to a collection from a table; nothing there is ever changed or removed.'
 	},
 	{
 		id: 'websites', name: 'Websites', icon: '🌐', private: false, tags: false, placesLabel: 'Sites',
@@ -131,7 +131,7 @@ export const SOURCES: readonly SourceInfo[] = [
 		ask: { label: 'Readwise access token', placeholder: 'From readwise.io/access_token', kind: 'token' },
 		reads: 'With the token you paste: your Reader documents and your Readwise highlights, limited to what you choose below. This is the one source that reads private data, because Readwise has no public side.',
 		keeps: 'Each document’s title, author, link, text, tags and highlights, and your notes on them.',
-		never: 'Anything outside what you choose. The token is stored only so your copy can stay up to date; it is never shown again, and removing Readwise deletes it.'
+		never: 'Anything outside what you choose. The token is stored only so your copy can stay up to date, and to save to Reader or Readwise what you send there from a table; it is never shown again, and removing Readwise deletes it.'
 	}
 ];
 
