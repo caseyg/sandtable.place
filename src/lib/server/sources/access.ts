@@ -22,7 +22,7 @@ import type { LinkGiven, SourceId, SourceLinkView } from '../../source-links';
 import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
 import type { AiChoice } from '../../ai-features';
-import type { SendDestination, SendResult } from './send';
+import type { NewChannel, SendDestination, SendResult, WhereKept } from './send';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
 export interface SourceBackend {
@@ -57,11 +57,14 @@ export interface SourceBackend {
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
 	/** Where the person can send things from a table (`send.ts`). */
-	destinations?(): Promise<SendDestination[]>;
+	destinations?(options?: { fresh?: boolean }): Promise<SendDestination[]>;
+	/** Makes an Are.na channel to send to. */
+	newChannel?(owner: string, title: unknown): Promise<NewChannel>;
 	/** Sends things from a table to one of the person's places, with their own sign-in. */
 	send?(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult>;
 	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
+	whereIs?(url: string): Promise<WhereKept[]> | WhereKept[];
 	/** Which of the pages on a table one page links to, and which link to it (`linked.ts`). */
 	linkedPages?(url: string, others: string[]): Promise<{ to: string[]; from: string[] }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
