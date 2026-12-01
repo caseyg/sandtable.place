@@ -361,16 +361,17 @@
 	 */
 	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
 	const ownName = () => session?.user?.name || 'Me';
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), name: ownName });
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink() });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink() });
 	$effect(() => callVoices.sync());
 	// The call's block, and a voice note's, kept in step with the call and the microphone.
 	$effect(() => {
 		if (!api || !editable || limited || history) return;
 		const onCall = call.joined && call.role === 'owner';
 		const people = onCall ? [ownName(), ...call.people.map((person) => person.name)] : [ownName()];
-		const writing = voice.listening && voice.shape === 'transcript';
+		// On a call everything said is kept in the call's block, whatever the notes are written as.
+		const writing = voice.listening && (onCall || voice.shape === 'transcript');
 		untrack(() => transcripts.sync({ call: onCall, people, writing }));
 	});
 

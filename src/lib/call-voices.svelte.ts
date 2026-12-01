@@ -39,6 +39,8 @@ export interface CallVoicesOptions {
 	storage?: Pick<Storage, 'getItem' | 'setItem'>;
 	/** The call's transcript, when the owner's voice note writes one: everyone's words go into the same block, each by name. */
 	transcript?: () => TranscriptSink | undefined;
+	/** The call's block, which keeps what everyone says whatever the notes are written as. */
+	record?: () => TranscriptSink | undefined;
 }
 
 const KEY = 'tables-voice-guests';
@@ -105,7 +107,8 @@ export class CallVoices {
 					speaker: { name: person.name },
 					account: (add) => voice.account(add),
 					turn: this.#options.turn,
-					transcript: this.#options.transcript
+					transcript: this.#options.transcript,
+					record: this.#options.record
 				});
 				this.#sessions.set(id, (held = { name: person.name, notes, tried: 0 }));
 			}

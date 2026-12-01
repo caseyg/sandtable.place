@@ -69,6 +69,11 @@ export interface VoiceOptions {
 	 * a call, or one of its own. Left out, or answering nothing, notes are blocks as before.
 	 */
 	transcript?: () => TranscriptSink | undefined;
+	/**
+	 * On a call, the call's own block, which keeps everything said whatever the notes are written as:
+	 * words show in it as they arrive, and each passage that became a note is added as it reads once tidied.
+	 */
+	record?: () => TranscriptSink | undefined;
 	/** The owner's name, for their passages in a transcript; a guest's is `speaker`. */
 	name?: () => string;
 }
@@ -120,7 +125,7 @@ export class VoiceNotes extends VoiceListening {
 	/** Finished blocks a model is still considering: corrected, or taken as a command. */
 	thinking = $state(0);
 	/** A head start: the question asked of a model when the speaker had probably finished, kept if they had. */
-	#early: { id: string; text: string; answer: Promise<VoiceRefineAnswer | null>; took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void> } } | undefined;
+	#early: { id: string; text: string; answer: Promise<VoiceRefineAnswer | null>; took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } } | undefined;
 	#clock: ReturnType<typeof setInterval> | undefined;
 	/** Which voice note this is, so one that has ended doesn't select its blocks during the next. */
 	#note = 0;
@@ -567,6 +572,9 @@ export class VoiceNotes extends VoiceListening {
 		const again = this.#commands && text ? historyCommand(text) : null;
 		// "Up", "go deeper", "new topic" move where notes go; they aren't written down either, so the draft doesn't jump about.
 		const steer = this.#commands && text && !this.#options.speaker ? steerCommand(text) : null;
+		const record = this.#options.record?.();
+		if (record && !done && text && !again && !steer) record.live(this.#by(), text);
+		if (record && done) record.live(this.#by(), '');
 		if (text && event.type !== 'break' && !((again || steer) && !this.#writing)) {
 			const fresh = !this.#writing;
 			if (fresh) this.#draftFrom = this.#under(canvas, undefined);
@@ -585,6 +593,8 @@ export class VoiceNotes extends VoiceListening {
 		}
 		if (!done) return;
 		const paused = Date.now();
+		/** When the passage began, for the call's record. */
+		const said = this.#spoke || paused;
 		if (again) {
 			if (this.#writing) canvas.remove(this.#writing);
 			else this.#passages++;
@@ -686,7 +696,7 @@ export class VoiceNotes extends VoiceListening {
 		const early = this.#early?.id === id && this.#early.text === text ? this.#early : undefined;
 		this.#early = undefined;
 		if (early) this.#tally.early++;
-		const took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void> } = early?.took ?? { ms: 0, failed: '' };
+		const took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } = early?.took ?? { ms: 0, failed: '' };
 		took.moves = this.#moves;
 		this.#place(canvas, id, drafted, how, took);
 		const answer = early?.answer ?? this.#ask(canvas, { id, text }, before, how, took);
@@ -697,6 +707,8 @@ export class VoiceNotes extends VoiceListening {
 		this.#settling = this.#settling
 			.then(() => (this.#options.turn ?? ((work) => work()))(() => this.#finish(canvas, { id, text }, before, how, answer, took)))
 			.then((made) => {
+				// The call's record keeps what became a note, as it reads now: a command isn't something said in the meeting.
+				if (took.words && String(made.was).startsWith('note')) this.#options.record?.()?.add(this.#by(), took.words, said);
 				if (String(made.was).includes('command')) this.#tally.commands++;
 				else this.#tally.notes += 1 + (typeof made.more === 'number' ? made.more : 0);
 				this.#log('passage', { ...passage, trace: `${this.#trace}.${passage.n}`, early: !!early, ask_ms: took.ms, ...(took.failed ? { ask_failed: took.failed } : {}), wait_ms: Date.now() - paused, ...made });
@@ -718,7 +730,7 @@ export class VoiceNotes extends VoiceListening {
 	 * but it stays where it was shown going. Going deeper, the voice note moves onto it at once, so
 	 * the next words are shown hanging from it even while this one is being thought about.
 	 */
-	#place(canvas: VoiceCanvas, id: string, from: string | undefined, how: { arrange: boolean }, took: { anchor?: string; picked?: boolean; fixed?: boolean; placing?: Promise<void> }) {
+	#place(canvas: VoiceCanvas, id: string, from: string | undefined, how: { arrange: boolean }, took: { anchor?: string; picked?: boolean; fixed?: boolean; placing?: Promise<void>; words?: string }) {
 		if (!how.arrange || !from || from === id || this.#blank) return;
 		// An empty sticky is waiting for words, not to have them hung from it: a model fills it.
 		if (!canvas.texts(500).some((item) => item.id === from)) return;
@@ -802,7 +814,7 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	/** Asks a model about a block: what it should read, what it follows, and whether part of it was a command. Never throws. */
-	async #ask(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void> } = { ms: 0, failed: '' }): Promise<VoiceRefineAnswer | null> {
+	async #ask(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } = { ms: 0, failed: '' }): Promise<VoiceRefineAnswer | null> {
 		const session = how.session.filter((id) => !this.#gone.has(id));
 		const others = how.arrange ? canvas.texts().filter((item) => item.id !== block.id) : [];
 		if (!this.#options.refine || !(how.correct || how.commands || others.length)) return null;
@@ -840,7 +852,7 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	/** A finished block, once a model has answered: corrected, any command in it carried out, then set in its place. */
-	async #finish(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, asked: Promise<VoiceRefineAnswer | null>, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void> } = { ms: 0, failed: '' }): Promise<VoiceLogEntry> {
+	async #finish(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, asked: Promise<VoiceRefineAnswer | null>, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } = { ms: 0, failed: '' }): Promise<VoiceLogEntry> {
 		const answer = await asked;
 		await took.placing;
 		// What this follows may have been made a sticky since the model was asked.
@@ -873,11 +885,13 @@ export class VoiceNotes extends VoiceListening {
 			// An empty sticky was waiting for these words.
 			made.was = 'note, into the empty sticky';
 			made.text = answer?.text || block.text;
+			took.words = [answer?.text || block.text, ...(answer?.more ?? [])].join(' ');
 		} else {
 			const rewritten = !!answer && (answer.text === block.text || ((how.correct || ops.length > 0) && canvas.rewrite(block.id, answer.text, block.text)));
 			if (rewritten && this.#last?.id === block.id) this.#last = { id: block.id, text: answer!.text };
 			made.was = ops.length ? 'note and command' : !answer ? 'note, as heard (no answer)' : rewritten ? 'note' : 'note, as heard (the block had changed)';
 			if (rewritten) made.text = answer!.text;
+			took.words = rewritten ? [answer!.text, ...(answer?.more ?? [])].filter(Boolean).join(' ') || block.text : block.text;
 			if (rewritten && answer?.more?.length) made.more = answer.more.length;
 			// With no opinion from a model, a block follows the one spoken before it.
 			// What is selected is the topic being spoken about; otherwise the model says, and failing that the block before.

@@ -99,6 +99,11 @@ export class TranscriptKeeper {
 		};
 	}
 
+	/** The call's block, while there is one: what is said on a call is kept there whatever the notes are written as. */
+	callSink(): TranscriptSink | undefined {
+		return this.current?.call ? this.sink() : undefined;
+	}
+
 	/** Ends whatever is live: the page is going. */
 	stop() {
 		const canvas = this.#options.canvas();
