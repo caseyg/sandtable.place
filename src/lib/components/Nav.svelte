@@ -21,7 +21,7 @@
 	// Who is signed in is asked once the page is up, so pages can be cached for everyone.
 	let who = $state<{ signedIn: boolean; admin: boolean; checked: boolean }>({ signedIn: false, admin: false, checked: false });
 	onMount(() => { void accountSession().then(({ user }) => (who = { signedIn: !!user, admin: !!user?.admin, checked: true })); });
-	const sections = $derived(visibleSections(who));
+	const sections = $derived(visibleSections(who).filter((section) => !section.notInNav));
 	// The account (or signing in) closes the row, an emoji alone. It is not a section.
 	const account = $derived(who.signedIn ? [{ href: '/account/', label: 'Account', icon: '👤', iconOnly: true, current: currentPage === 'account' }] : who.checked ? [{ href: '/signin/', label: 'Sign in', current: false }] : []);
 	const segments = $derived([...sections.map(({ id, href, label, icon, iconOnly }) => ({ href, label, icon, iconOnly, current: currentPage === id })), ...account]);
