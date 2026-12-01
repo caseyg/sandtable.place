@@ -329,13 +329,12 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		// when the owner asks for one, and then carries on until that pass is done: every copy of the
 		// site syncing on its own would spend the services' rate limits many times over.
 		if (options.force) { this.index.setState(MANUAL, true); this.index.setState(FORCED, true); }
-		else if (options.live && this.index.state<boolean>(INDEXING) === true) {
-			// Watching is asking: it syncs a preview too. A forced round already asked for stays forced.
-			this.index.setState(MANUAL, true);
-			if (this.index.state<boolean | 'live'>(FORCED) !== true) this.index.setState(FORCED, 'live');
+		else if (options.live && this.index.state<boolean>(INDEXING) === true && this.index.state<boolean | 'live'>(FORCED) !== true) {
+			// Watching is asking, on a preview too: one round, of syncing only. A forced round already asked for stays forced.
+			this.index.setState(FORCED, 'live');
 		}
 		if (this.index.state<boolean>(INDEXING) !== true) return [];
-		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) return [];
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && !options.live) return [];
 		const due = await this.ctx.storage.getAlarm();
 		// A round already coming within a few seconds does for a live one.
 		if (options.force || due === null || (options.live && due > Date.now() + 5000)) await this.ctx.storage.setAlarm(Date.now() + 100);
@@ -369,6 +368,13 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...report }));
 		}
 		const fetching = reports.some((report) => !report.done && !report.failed && !report.busy);
+		// A table watching for new saves asks about once a minute: its round only syncs, and sets off no
+		// rounds of its own after it (pages, likeness and pictures wait for the cron or a sync someone asked
+		// for). Only a pass that has more pages to fetch carries on, as any pass does.
+		if (force === 'live' && !this.index.state<boolean>(MANUAL)) {
+			if (fetching && this.env.SOURCES_SYNC === 'true') await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
+			return reports;
+		}
 		// Pages and likeness wait until every source has what it can fetch for now: the copy itself comes first, and
 		// the two kinds of work never share the Worker's memory in one round.
 		this.index.setState(DOING, 'pages');
@@ -478,14 +484,14 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	/** A round of syncing: each source a few steps, then a few thin links' pages, then a batch of embeddings. Alarms never overlap, so neither do rounds. */
 	async alarm(): Promise<void> {
 		if (this.index.state<boolean>(INDEXING) !== true) return;
-		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) {
+		const asked = this.index.state<boolean | 'live'>(FORCED);
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && asked !== 'live') {
 			// Where nothing syncs by itself (a preview), pictures asked for are still read, and nothing else is set off.
 			const more = await this.readRound().catch(() => false);
 			this.index.setState(DOING, '');
 			if (more) await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
 			return;
 		}
-		const asked = this.index.state<boolean | 'live'>(FORCED);
 		const force = asked === true ? true : asked === 'live' ? 'live' : false;
 		if (force) this.index.setState(FORCED, false);
 		const died = this.index.state<string>(DOING);
