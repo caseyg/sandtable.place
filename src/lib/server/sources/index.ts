@@ -340,6 +340,11 @@ export class SourceIndex {
 	}
 
 	/** What a source holds, in brief: for taking out what no longer fits a person's choice. */
+	/** The ids of a source's private documents. */
+	privateIds(source: string): string[] {
+		return this.sql.all<{ id: string }>('SELECT id FROM docs WHERE source = ? AND private = 1', source).map((row) => row.id);
+	}
+
 	briefs(source: string): { id: string; created?: string; tags: string[]; places: string[] }[] {
 		return this.sql.all<{ id: string; created: string | null; tags: string; places: string }>('SELECT id, created, tags, places FROM docs WHERE source = ?', source)
 			.map((row) => ({ id: row.id, ...(row.created ? { created: row.created } : {}), tags: json<string[]>(row.tags, []), places: json<string[]>(row.places, []) }));
@@ -851,15 +856,29 @@ export class SourceIndex {
 	 * Are.na block's): each address found, with the sources and places it is kept in. Addresses are
 	 * matched as given, so callers ask for the forms they want matched (`addressForms`).
 	 */
-	whereAre(addresses: string[]): { address: string; source: string; places: string[] }[] {
+	whereAre(addresses: string[]): { address: string; source: string; places: string[]; open?: string }[] {
 		if (!addresses.length) return [];
 		const wanted = JSON.stringify([...new Set(addresses)].slice(0, 5000));
 		return this.sql.all<{ url: string; open_url: string | null; source: string; places: string }>(
 			'SELECT url, open_url, source, places FROM docs WHERE url IN (SELECT value FROM json_each(?)) OR open_url IN (SELECT value FROM json_each(?))', wanted, wanted
 		).flatMap((row) => {
 			const asked = new Set(addresses);
-			return [row.url, row.open_url].filter((address): address is string => !!address && asked.has(address)).map((address) => ({ address, source: row.source, places: json<string[]>(row.places, []) }));
+			return [row.url, row.open_url].filter((address): address is string => !!address && asked.has(address)).map((address) => ({ address, source: row.source, places: json<string[]>(row.places, []), ...(row.open_url ? { open: row.open_url } : {}) }));
 		});
+	}
+
+	/**
+	 * The pages kept at these addresses (as the page's address or the service's own), with what each
+	 * links to, and whether it is a thin link whose page hasn't been read yet (`thin`). Addresses are
+	 * matched as given, as `whereAre` matches them.
+	 */
+	pagesAt(addresses: string[]): { key: string; url: string; openUrl?: string; links: string[]; unread: boolean; private: boolean }[] {
+		if (!addresses.length) return [];
+		const wanted = JSON.stringify([...new Set(addresses)].slice(0, 5000));
+		return this.sql.all<{ key: string; url: string; open_url: string | null; links: string; unread: number; private: number }>(
+			`SELECT key, url, open_url, links, private, (filled_at IS NULL AND words < ? AND kind NOT IN ('channel', 'image', 'text', 'book', 'highlight') AND url LIKE 'http%') AS unread
+			 FROM docs WHERE url IN (SELECT value FROM json_each(?)) OR open_url IN (SELECT value FROM json_each(?))`, THIN, wanted, wanted
+		).map((row) => ({ key: row.key, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}), links: json<string[]>(row.links, []), unread: !!row.unread, private: !!row.private }));
 	}
 
 	stats(): SourceStats[] {

@@ -4,7 +4,7 @@
 	import { blockOrigin } from '$lib/block-origin';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
-	import { BlockPicker, MindMapHelp, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
+	import { BlockPicker, MindMapHelp, NewChannelDialog, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -17,6 +17,7 @@
 	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
 	import { LiveSaves } from '$lib/live-saves.svelte';
 	import { LiveFill } from '$lib/live-fill';
+	import { askLinked, joinsFor } from '$lib/page-links';
 	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
@@ -30,6 +31,7 @@
 	const wikiHref = () => null;
 	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
+	import { canShareSound, SharedSound } from '$lib/shared-sound.svelte';
 	import { Call } from '$lib/call.svelte';
 	import { callIce, callInvite, callRoom } from '$lib/call-client';
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
@@ -42,7 +44,7 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
-	import { addressesToCheck, loadDestinations, notInPlaces, sendChoice, sendItems, sendMenu, sendSummary, sendTo, type SendDestination } from '$lib/table-send';
+	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
 	// The layout gives each table its own page; saves keep to the table this page opened,
@@ -99,6 +101,21 @@
 		liveLast = blocks[blocks.length - 1];
 		// Each is set down as soon as its source has it, then filled in as its picture, words and likeness come.
 		liveFill.follow(ids.map((id, at) => ({ id, key: placing[at]?.key, block: blocks[at] })));
+		void joinLinked(ids);
+	}
+	/**
+	 * Joins each page live mode set down to the pages on the table it links to, or that link to it, by
+	 * the links kept with their text: one ask each, one after another, so each sees the one before.
+	 */
+	async function joinLinked(ids: string[]) {
+		for (const id of ids) {
+			const pages = api?.pagesOnTable() ?? [];
+			const page = pages.find((one) => one.id === id.replace(/^shape:/, ''));
+			const others = pages.filter((one) => one !== page);
+			if (!page || !others.length) continue;
+			const found = await askLinked(page.url, others.map((one) => one.url));
+			if (working) api?.joinLinked(page.id, joinsFor(found, others));
+		}
 	}
 	/** Follows what live mode set down until it is filled in (`$lib/live-fill`), showing how far each has got. */
 	const liveFill = new LiveFill({ canvas: () => api });
@@ -385,8 +402,23 @@
 	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
 	const ownName = () => session?.user?.name || 'Me';
 	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
+	// Sound from this computer (a lecture or another call in a tab), written down as one more speaker on the call.
+	const sound = new SharedSound();
+	const soundShareable = typeof window !== 'undefined' && canShareSound();
+	async function shareSound() {
+		if (!soundShareable) {
+			sound.notice = 'Safari and Firefox can’t share a tab’s or the computer’s sound. Open this table in Chrome or Edge to write down a lecture or another call.';
+			return;
+		}
+		// Sharing sound is asking for it to be written down: voice notes come on with it.
+		const shared = await sound.start();
+		if (shared && !voice.listening) await voice.start();
+	}
+	$effect(() => { if (!call.joined || callAs !== 'owner') untrack(() => sound.stop()); });
+	// A word on why sound wasn't shared goes after a while.
+	$effect(() => { if (!sound.notice) return; const gone = setTimeout(() => (sound.notice = ''), 12_000); return () => clearTimeout(gone); });
 	// Everyone else on the call is written down too, each by a voice note of their own.
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink() });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
 	$effect(() => callVoices.sync());
 	// The call's block, and a voice note's, kept in step with the call and the microphone.
 	$effect(() => {
@@ -604,6 +636,7 @@
 			window.removeEventListener('pagehide', leaving);
 			voice.stop();
 			callVoices.stop();
+			sound.stop();
 			transcripts.stop();
 			phone.removeEventListener('change', fit);
 			// Leaving for another page (or another table): save what's waiting now.
@@ -918,18 +951,58 @@
 		if (!working || !signedIn || limited) return;
 		void loadDestinations().then((found) => (destinations = found)).catch(() => {});
 	});
-	/** The Send to menu for what is selected: only the places that can keep some of it. */
+	/** Where the one selected page is kept already, as Send to last found: its sources, and the channels and collections it is in. */
+	let keptHere = $state.raw<{ url: string; here: WhereKept[] } | null>(null);
+	/** The address Send to asks about: one selected thing that is a page on the web. */
+	function oneAddress(): string | undefined {
+		const items = sendItems(api?.selectedThings() ?? []);
+		return items.length === 1 ? items[0].url : undefined;
+	}
+	/**
+	 * As Send to opens: Are.na's channels are looked at again, so one made a moment ago is offered, and for
+	 * one selected page, where it is kept already. The menu changes in place when they come.
+	 */
+	let looking = false;
+	function lookAgain() {
+		if (!working || !signedIn || limited || !destinations.length) return;
+		const url = oneAddress();
+		if (url) void whereIs(url).then((here) => { if (oneAddress() === url) keptHere = { url, here }; });
+		if (looking || !destinations.some((one) => one.source === 'arena')) return;
+		looking = true;
+		void loadDestinations(fetch, true).then((found) => { if (found.length) destinations = found; }).catch(() => {}).finally(() => (looking = false));
+	}
+	/** The Send to menu for what is selected: only the places that can keep some of it, and where one page is already. */
 	const sendable = $derived.by(() => {
 		void selectionKey;
 		if (!view.selection.length || !destinations.length || !api) return [];
-		return sendMenu(destinations, sendItems(untrack(() => api!.selectedThings())));
+		const items = sendItems(untrack(() => api!.selectedThings()));
+		const here = items.length === 1 && items[0].url && keptHere?.url === items[0].url ? keptHere.here : [];
+		return sendMenu(destinations, items, here);
 	});
+	/** Counts a send in where the one page is kept, so Send to shows it before the next sync brings it in. */
+	function keptAt(source: string, place: string | undefined, urls: string[]) {
+		if (!keptHere || !urls.includes(keptHere.url)) return;
+		const had = keptHere.here.find((one) => one.source === source) ?? { source, places: [] };
+		const places = place && !had.places.includes(place) ? [...had.places, place] : had.places;
+		keptHere = { url: keptHere.url, here: [...keptHere.here.filter((one) => one !== had), { ...had, places }] };
+	}
 	let sentNote: ReturnType<typeof setTimeout> | undefined;
 	/** Sends what is selected to one place (`<source>:<place>`), and says how it went where the table's status goes. */
-	async function send(value: string) {
+	async function send(value: string, given?: SendItem[]) {
+		// Already kept there: it opens where it is kept, in a new tab.
+		if (value.startsWith(OPEN)) {
+			const address = value.slice(OPEN.length);
+			if (/^https?:\/\//.test(address)) window.open(address, '_blank', 'noopener,noreferrer');
+			return;
+		}
 		const choice = sendChoice(value);
-		const items = sendItems(api?.selectedThings() ?? []);
+		const items = given ?? sendItems(api?.selectedThings() ?? []);
 		if (!choice || !items.length || !session?.csrf || sending) return;
+		// A new channel: its name is asked for first, and what is selected now is what goes to it.
+		if (choice.source === 'arena' && choice.place === NEW_CHANNEL) {
+			making = { items, name: '', error: '' };
+			return;
+		}
 		const destination = destinations.find((one) => one.source === choice.source);
 		const place = destination?.places.find((one) => one.id === choice.place);
 		const where = place && destination ? (destination.source === 'readwise' ? place.name : `${place.name} on ${destination.name}`) : 'there';
@@ -939,6 +1012,7 @@
 		try {
 			const result = await sendTo(session.csrf, choice.source, choice.place, items);
 			postError = sendSummary(result, where);
+			keptAt(choice.source, choice.source === 'readwise' ? undefined : place?.name, result.urls);
 			if (unplaced && result.urls.length) {
 				const sent = new Set(result.urls);
 				unplaced = new Set([...unplaced].filter((url) => !sent.has(url)));
@@ -950,6 +1024,22 @@
 			sending = false;
 			sentNote = setTimeout(() => (postError = ''), 8000);
 		}
+	}
+
+	/** A new Are.na channel being named, with what will be sent to it once it is made. */
+	let making = $state<{ items: SendItem[]; name: string; error: string } | null>(null);
+	async function makeChannel() {
+		if (!making || !session?.csrf) return;
+		const asked = making;
+		const made = await newChannel(session.csrf, asked.name).catch(() => ({ error: 'Are.na didn’t make the channel. Try again in a moment.' }) as { place?: undefined; error: string });
+		if (!made.place) {
+			asked.error = made.error ?? '';
+			return;
+		}
+		const place = made.place;
+		destinations = destinations.map((one) => (one.source === 'arena' ? { ...one, places: [place, ...one.places.filter((other) => other.id !== place.id)] } : one));
+		making = null;
+		await send(`arena:${place.id}`, asked.items);
 	}
 
 	/** While on, what on the table isn't in any of the viewer's places is marked; the addresses missing, once asked. */
@@ -1058,7 +1148,7 @@
 		<p class="missing">There’s no table at this address. <a href={listHref}>See all tables</a>.</p>
 	{:else if session}
 		{#key guest}
-			<TableCanvas {document} {editable} licenseKey={data.tldrawKey} following={following ? here.cursors[following]?.color : undefined} keeper={session?.mode === 'owner' ? session.csrf : undefined} {onchange} {onready} onmenu={(point) => { if (!history) void contextMenu?.openAt(point); }} />
+			<TableCanvas {document} {editable} licenseKey={data.tldrawKey} following={following ? here.cursors[following]?.color : undefined} keeper={session?.mode === 'owner' ? session.csrf : undefined} {onchange} {onready} onmenu={(point) => { if (history) return; lookAgain(); void contextMenu?.openAt(point); }} />
 		{/key}
 		{#if working}
 			<TableContextMenu
@@ -1170,6 +1260,7 @@
 			arrange={selectionArrange}
 			send={limited ? undefined : sendable}
 			onsend={(value) => void send(value)}
+			onsendopen={lookAgain}
 			{sending}
 			unplaced={signedIn ? { on: marking, count: unplaced?.size, busy: asking } : undefined}
 			onunplaced={setMarking}
@@ -1256,7 +1347,9 @@
 					name={call.name}
 					full={call.full}
 					listening={call.listening}
-					notice={call.notice}
+					notice={call.notice || sound.notice}
+					sound={callAs === 'owner' ? { shareable: soundShareable, sharing: sound.sharing, name: sound.name, writing: sound.sharing && voice.listening } : undefined}
+					onsound={(on) => (on ? void shareSound() : sound.stop())}
 					onjoin={(as) => void call.join({ name: callAs === 'owner' ? session?.user?.name || as : as })}
 					onleave={() => call.leave()}
 					onaudio={(on) => call.setAudio(on)}
@@ -1270,6 +1363,9 @@
 	{/if}
 </main>
 
+{#if making}
+	<NewChannelDialog bind:open={() => making !== null, (next) => { if (!next) making = null; }} bind:name={() => making?.name ?? '', (next) => { if (making) making.name = next; }} count={making.items.length} error={making.error} onmake={makeChannel} />
+{/if}
 {#if editable && !guest}<RenameTable {name} anchor={renameAnchor} bind:open={renaming} onrename={rename} />{/if}
 
 <style>

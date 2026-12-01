@@ -43,13 +43,15 @@
 		/** With `onsend`, the bar has Send to: the person's own places (`$lib/table-send`), each opening onto where in it. */
 		send?: TableMenuItem[];
 		onsend?: (value: string) => void;
+		/** Called as Send to opens, to look again at where things can go. */
+		onsendopen?: () => void;
 		/** Something is being sent. */
 		sending?: boolean;
 		/** Icons alone, as on a phone, where the bar shares a row. */
 		compact?: boolean;
 	}
 
-	let { send, onsend, sending = false, onadd, adding = false, details, ondetails, clipping, onclipping, crop, oncrop, area, onarea, line, online, onscreenshot, pdf = false, shooting = false, onaction, arrange, compact = false }: Props = $props();
+	let { send, onsend, onsendopen, sending = false, onadd, adding = false, details, ondetails, clipping, onclipping, crop, oncrop, area, onarea, line, online, onscreenshot, pdf = false, shooting = false, onaction, arrange, compact = false }: Props = $props();
 
 	const sends = $derived(!!onsend && !!send?.length);
 	const own = $derived(!!((details && ondetails) || (clipping && onclipping) || (crop && oncrop) || onscreenshot || sends));
@@ -101,7 +103,7 @@
 			{@render act('camera', 'Screenshot', () => onscreenshot(), { disabled: shooting, busy: shooting })}
 		{/if}
 		{#if sends && send && onsend}
-			<ActionMenu label="Send to" icon="send" iconOnly={compact} items={send} side="top" disabled={sending} onaction={onsend} />
+			<ActionMenu label="Send to" icon="send" iconOnly={compact} items={send} side="top" disabled={sending} onaction={onsend} onopen={onsendopen} />
 		{/if}
 		{#if onaction}
 			{#if own || (area && onarea) || (line && online) || adds}<span class="floating-bar-divider" aria-hidden="true"></span>{/if}

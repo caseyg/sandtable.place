@@ -19,7 +19,7 @@ import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
-import { cleanScope, inScope, isSourceId, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
+import { cleanScope, inScope, isSourceId, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
 import { estimateFor, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
@@ -27,8 +27,11 @@ import type { SourceSurvey } from './types';
 import { stageOf, type LiveProgress, type ProgressWork } from '../../live-progress';
 import { sourceBlock } from './access';
 import type { PictureFailures, PictureReading } from '../../source-status';
-import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
+import { addressForms, cleanItems, createArenaChannel, destinations, type NewChannel, isSendSource, RAINDROP_UNSORTED, sameAddress, sendItems, type SendDestination, type SendResult, type SendSource, type WhereKept } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
+import { fromHook, READWISE_EVENTS } from './plugins/readwise';
+import { sameSecret } from './hooks';
+import { linkedOnTable } from './linked';
 
 export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
@@ -90,12 +93,26 @@ const OWNER = 'owner';
 const INDEXING = 'indexing';
 /** The last survey of each source, for the estimate. */
 const SURVEYS = 'surveys';
+/** What was chosen to include from a source while signing in to it, kept until the sign-in comes back. */
+const CHOSEN = (source: SourceId) => `chosen:${source}`;
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
+/** When Are.na's channels were last looked at for the Send to menu, and how often they may be. */
+const ARENA_LOOKED = 'send:arena-looked';
+const FRESH_EVERY = 5_000;
 /** Addresses the person sent somewhere from a table, so they count as kept before the next sync brings them in. */
 const SENT = 'sent';
 /** As many sent addresses as are remembered; the sync has them long before this many more are sent. */
 const SENT_MAX = 2000;
+/** Between a source and a place it was sent to, in what `SENT` remembers (`arena#Reading`): a source alone has none. */
+const PLACE_MARK = '#';
+
+/** The name of the place something was sent to, as the person's places are named in what is kept. */
+function sentPlace(source: SendSource, place: string, surveys: Partial<Record<SourceId, SourceSurvey>>): string | undefined {
+	if (source === 'raindrop' && place === RAINDROP_UNSORTED) return 'Unsorted';
+	if (source === 'readwise') return undefined;
+	return surveys[source]?.places?.find((one) => one.id === place)?.name;
+}
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
 
@@ -169,31 +186,107 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (sourceInfo(given.source)?.ask.kind === 'connect') {
 			if (given.auth ? !given.account : given.account !== undefined || !had?.auth) throw new Error(NOT_CONNECTED);
 		}
+		// A sign-in coming back brings no choice of its own: it takes what was chosen before leaving for it, or the default.
+		const chosen = given.scope === undefined && !had ? this.index.state<unknown>(CHOSEN(given.source)) : undefined;
 		const link: SourceLink = {
-			source: given.source, scope: given.scope === undefined && had ? had.scope : cleanScope(given.scope), linked: had?.linked ?? new Date().toISOString(),
+			source: given.source, scope: given.scope === undefined && had ? had.scope : cleanScope(given.scope ?? chosen, { fresh: !had }), linked: had?.linked ?? new Date().toISOString(),
 			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
 			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
 			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {}),
-			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {})
+			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {}),
+			...(had?.hook ? { hook: had.hook } : {})
 		};
 		// A different account, or different addresses, is a different source: what was copied from the old one goes.
 		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
 		links[given.source] = link;
 		this.index.setState(LINKS, links);
-		this.rescope(link);
+		if (chosen != null) this.index.setState(CHOSEN(given.source), null);
+		this.rescope(link, had);
 		await this.survey(given.source).catch(() => null);
 		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
 		return this.overview();
 	}
 
-	/** Takes out of the copy what no longer fits a link's choice. */
-	private rescope(link: SourceLink): void {
+	/**
+	 * Keeps what to include from a source the person is about to sign in to (how far back, mostly),
+	 * so the link made when the sign-in comes back starts from it.
+	 */
+	async choose(owner: string, source: SourceId, scope: unknown): Promise<void> {
+		this.claim(owner);
+		if (!isSourceId(source)) throw new Error('No such source.');
+		this.index.setState(CHOSEN(source), cleanScope(scope, { fresh: true }));
+	}
+
+	/**
+	 * Gives Readwise a webhook address to push what is new to, or (`token` null) takes it away. The route that
+	 * calls this has made the token and kept its hash beside the person's id (`hooks.ts`); the token itself
+	 * is kept here, in the person's own copy, so their page can show the address again.
+	 */
+	async setHook(owner: string, token: string | null): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		const link = links.readwise;
+		if (!link) throw new Error('Link Readwise first.');
+		if (token) link.hook = { token, made: new Date().toISOString() };
+		else delete link.hook;
+		this.index.setState(LINKS, links);
+		return this.overview();
+	}
+
+	/** Keeps the secret Readwise shows once its webhook is made (every delivery must then carry it), or forgets it. */
+	async setHookSecret(owner: string, secret: string | null): Promise<ReturnType<SourceStore['overview']>> {
+		this.claim(owner);
+		const links = this.links();
+		const hook = links.readwise?.hook;
+		if (!hook) throw new Error('Make a webhook address first.');
+		if (secret) hook.secret = secret;
+		else delete hook.secret;
+		this.index.setState(LINKS, links);
+		return this.overview();
+	}
+
+	/**
+	 * A delivery from Readwise's webhook. The address alone found this copy; it is checked again here against the
+	 * address kept with the link, and against Readwise's secret when one was kept. A new Reader document goes
+	 * straight into the copy, so a table watching for new saves has it at once; then a sync round fills in its
+	 * whole text and fetches whatever the event only named (a highlight's book). Answers an HTTP status.
+	 */
+	async hooked(token: string, payload: unknown): Promise<{ status: number; added?: number }> {
+		const links = this.links();
+		const link = links.readwise;
+		const hook = link?.hook;
+		if (!link || !hook || !(await sameSecret(hook.token, token))) return { status: 404 };
+		const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+		if (hook.secret && !(typeof body.secret === 'string' && (await sameSecret(hook.secret, body.secret)))) return { status: 401 };
+		const event = typeof body.event_type === 'string' && body.event_type in READWISE_EVENTS ? body.event_type : undefined;
+		hook.last = { at: new Date().toISOString(), ...(event ? { event } : {}) };
+		hook.count = (hook.count ?? 0) + 1;
+		this.index.setState(LINKS, links);
+		// Only counts and the event's name: what was saved is the person's private reading.
+		console.log(JSON.stringify({ event: 'source_hook', source: 'readwise', type: event ?? 'test' }));
+		if (!event || !link.token || this.index.state<boolean>(INDEXING) !== true) return { status: 200 };
+		const brought = fromHook(body, link.scope, readableMarkdown);
+		// Something already copied keeps its whole text: the sync brings the change with it.
+		const fresh = brought.documents.filter(({ document }) => !this.index.stored(`readwise:${document.id}`));
+		const counts = fresh.length ? this.index.upsert(fresh.map(({ document }) => document)) : { added: 0 };
+		if (brought.highlights?.length) this.index.upsertHighlights(brought.highlights, 'readwise');
+		await this.tick({ live: true });
+		return { status: 200, added: counts.added };
+	}
+
+	/** Takes out of the copy what no longer fits a link's choice, and has what it now reaches further for fetched. */
+	private rescope(link: SourceLink, had?: SourceLink): void {
 		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
 		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
+		// Raindrop's private bookmarks are kept only while the person allows them.
+		if (link.source === 'raindrop' && !link.scope.private) out.push(...this.index.privateIds(link.source));
 		if (out.length) this.index.remove(link.source, out);
-		// Choosing fewer places: a whole pass is needed to know what is in the rest, so the next one lists everything.
+		// Choosing fewer places, or allowing private bookmarks: a whole pass is needed to know what is in the rest, so the next one lists everything.
 		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
-		if (kept && link.scope.places?.length) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+		if (kept && (link.scope.places?.length || (link.scope.private && !had?.scope.private))) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+		// Going further back (a week to a year, say): the next pass lists everything again, not only what changed since the last.
+		const now = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
+		if (now && had && widens(had.scope, link.scope)) this.index.setState(`sync:${link.source}`, { ...now, full: undefined, cursor: undefined, since: undefined, finished: undefined });
 	}
 
 	/** Unlinks a source: its link, token and everything copied from it go now. */
@@ -251,12 +344,33 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	}
 
 	/** Where the person can send things from a table: what they linked, with the places last surveyed. */
-	async destinations(): Promise<SendDestination[]> {
+	async destinations(options: { fresh?: boolean } = {}): Promise<SendDestination[]> {
 		const links = this.links();
 		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
 		// A source never surveyed is looked at once, so its places can be offered.
 		for (const source of ['arena', 'raindrop'] as const) if (links[source]?.auth?.token && !surveys[source]) await this.survey(source).catch(() => null);
+		// Asked as the Send to menu opens: Are.na's channels again, so one made a moment ago is there. Not more than every few seconds.
+		const lastLooked = this.index.state<number>(ARENA_LOOKED) ?? 0;
+		if (options.fresh && links.arena?.auth?.token && surveys.arena && Date.now() - lastLooked > FRESH_EVERY) {
+			this.index.setState(ARENA_LOOKED, Date.now());
+			await this.survey('arena').catch(() => null);
+		}
 		return destinations(links, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
+	}
+
+	/** Makes an Are.na channel to send to, with the person's own sign-in, and offers it from now on. */
+	async newChannel(owner: string, title: unknown): Promise<NewChannel> {
+		this.claim(owner);
+		const token = this.links().arena?.auth?.token;
+		if (!token) return { error: 'Connect Are.na from your account page first.' };
+		const made = await createArenaChannel(((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, token, title);
+		if (made.place) {
+			const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+			const arena = surveys.arena ?? { items: 0, pictures: 0, places: [] };
+			surveys.arena = { ...arena, places: [{ ...made.place, count: 0 }, ...(arena.places ?? []).filter((place) => place.id !== made.place!.id)] };
+			this.index.setState(SURVEYS, surveys);
+		}
+		return made;
 	}
 
 	/** Sends things from a table to one of the person's places, with their own sign-in. */
@@ -273,9 +387,10 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const result = await sendItems({ env: this.raw as never, link, fetcher: context.fetcher, now: () => Date.now(), saveAuth: context.saveAuth }, source, given.place, items);
 		if (result.urls.length) {
 			const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+			const where = sentPlace(source, given.place, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
 			for (const url of result.urls) {
 				const key = sameAddress(url);
-				sent[key] = [...new Set([...(sent[key] ?? []), source])];
+				sent[key] = [...new Set([...(sent[key] ?? []), source, ...(where ? [`${source}${PLACE_MARK}${where}`] : [])])];
 			}
 			const keys = Object.keys(sent);
 			for (const key of keys.slice(0, Math.max(0, keys.length - SENT_MAX))) delete sent[key];
@@ -293,10 +408,40 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
 		const out: Record<string, string[]> = {};
 		for (const [url, forms] of formsOf) {
-			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? [])]);
+			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? []).filter((one) => !one.includes(PLACE_MARK))]);
 			if (sources.size) out[url] = [...sources];
 		}
 		return out;
+	}
+
+	/**
+	 * Where one address is kept: each source it is in, the places (channels, collections) it is in
+	 * there, and where to open it there. Counts what was sent from a table before the next sync brings it in.
+	 */
+	whereIs(url: string): WhereKept[] {
+		if (typeof url !== 'string' || url.length > 2000) return [];
+		const kept = new Map<string, WhereKept>();
+		const at = (source: string) => kept.get(source) ?? kept.set(source, { source, places: [] }).get(source)!;
+		for (const row of this.index.whereAre(addressForms(url))) {
+			const here = at(row.source);
+			here.places = [...new Set([...here.places, ...row.places])];
+			if (!here.open && row.open) here.open = row.open;
+		}
+		for (const one of this.index.state<Record<string, string[]>>(SENT)?.[sameAddress(url)] ?? []) {
+			const mark = one.indexOf(PLACE_MARK);
+			const here = at(mark < 0 ? one : one.slice(0, mark));
+			if (mark >= 0 && !here.places.includes(one.slice(mark + 1))) here.places.push(one.slice(mark + 1));
+		}
+		return [...kept.values()];
+	}
+
+	/**
+	 * Which of the pages on a table (`others`) the page at `url` links to, and which link to it, from
+	 * the links kept with their text. Its page is read now if it is a thin link not read yet, while the copy is on.
+	 */
+	async linkedPages(url: string, others: string[]): Promise<{ to: string[]; from: string[] }> {
+		const reading = this.index.state<boolean>(INDEXING) === true;
+		return linkedOnTable(this.index, url, others, reading ? (address, isPublic) => this.pageText(address, isPublic) : undefined);
 	}
 
 	/** A page of everything kept, for the person's download: one source's, or all; with each likeness vector's numbers, or not. */

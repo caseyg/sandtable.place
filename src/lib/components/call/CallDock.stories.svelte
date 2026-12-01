@@ -1,0 +1,28 @@
+<script module lang="ts">
+	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import CallDock from './CallDock.svelte';
+
+	const { Story } = defineMeta({ title: 'Call/CallDock', tags: ['autodocs'] });
+	const robin = { id: 'robin', name: 'Robin', audio: true, video: false, state: 'connected' as const };
+</script>
+
+<!-- The owner on a call: the speaker button shares a tab's or the computer's sound to be written down. -->
+<Story name="Owner on a call" asChild>
+	<div style="display: flex; justify-content: flex-end; padding: 16px;">
+		<CallDock status="joined" role="owner" people={[robin]} self={{ name: 'You', audio: true, video: false }} listening sound={{ shareable: true, sharing: false, name: 'Shared sound', writing: false }} onsound={() => {}} oninvite={async () => ''} />
+	</div>
+</Story>
+
+<!-- A lecture in a tab being written down beside the call. -->
+<Story name="Sharing a tab's sound" asChild>
+	<div style="display: flex; justify-content: flex-end; padding: 16px;">
+		<CallDock status="joined" role="owner" people={[robin]} self={{ name: 'You', audio: true, video: false }} listening sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: true }} onsound={() => {}} oninvite={async () => ''} />
+	</div>
+</Story>
+
+<!-- Safari and Firefox can't share sound: pressing the button says so. -->
+<Story name="Sound can't be shared here" asChild>
+	<div style="display: flex; justify-content: flex-end; padding: 16px;">
+		<CallDock status="joined" role="owner" people={[robin]} self={{ name: 'You', audio: true, video: false }} notice="Safari and Firefox can’t share a tab’s or the computer’s sound. Open this table in Chrome or Edge to write down a lecture or another call." sound={{ shareable: false, sharing: false, name: 'Shared sound', writing: false }} onsound={() => {}} oninvite={async () => ''} />
+	</div>
+</Story>

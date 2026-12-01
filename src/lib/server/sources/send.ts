@@ -211,3 +211,28 @@ export function addressForms(value: string): string[] {
 	for (const scheme of ['https:', 'http:']) for (const host of [bare, `www.${bare}`]) for (const tail of [path, `${path}/`]) forms.add(`${scheme}//${host}${port}${tail}${url.search}`);
 	return [...forms];
 }
+
+/** Where one address is kept in a source: the places there it is in, and where to open it there. */
+export interface WhereKept { source: string; places: string[]; open?: string }
+
+/** What a new channel is: anyone can see it, only its owner adds to it, so it is one the copy keeps too. */
+export const NEW_CHANNEL_VISIBILITY = 'closed';
+
+export interface NewChannel { place?: { id: string; name: string }; reconnect?: boolean; error?: string }
+
+/** Makes an Are.na channel with the person's own sign-in, to send to. */
+export async function createArenaChannel(fetcher: Fetcher, token: string, given: unknown): Promise<NewChannel> {
+	const title = typeof given === 'string' ? given.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+	if (!title) return { error: 'Give the channel a name.' };
+	try {
+		const made = await post(fetcher, 'https://api.are.na/v3/channels', { authorization: `Bearer ${token}` }, { title, visibility: NEW_CHANNEL_VISIBILITY });
+		const slug = typeof made.slug === 'string' ? made.slug : made.id !== undefined ? String(made.id) : '';
+		if (!/^[\w-]{1,120}$/.test(slug)) return { error: 'Are.na made the channel but didn’t say where. Refresh and look for it.' };
+		return { place: { id: slug, name: typeof made.title === 'string' && made.title.trim() ? made.title.trim() : title } };
+	} catch (error) {
+		const status = error instanceof Refused ? error.status : 0;
+		if (status === 401 || status === 403) return { reconnect: true, error: 'Are.na didn’t allow it. Connect Are.na again from your account page to allow making channels.' };
+		console.error(JSON.stringify({ event: 'arena_channel_failed', status }));
+		return { error: status === 429 ? 'Are.na asked to slow down. Try again in a minute.' : 'Are.na didn’t make the channel. Try again in a moment.' };
+	}
+}

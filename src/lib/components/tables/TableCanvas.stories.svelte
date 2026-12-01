@@ -4,6 +4,7 @@
 	import { useClipContext, useClippingPictures } from '$lib/table-clipping';
 	import TableCanvas from './TableCanvas.svelte';
 	import TableControls from './TableControls.svelte';
+	import NewChannelDialog from './NewChannelDialog.svelte';
 	import MindMapHelp from './MindMapHelp.svelte';
 	import { layoutOp } from '$lib/table-menus';
 	import type { TableApi, TableState, TableTool } from './canvas/TableEditor';
@@ -12,6 +13,7 @@
 	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
 	import type { TranscriptView } from './canvas/transcriptBlocks';
 	import TranscriptPanel from './TranscriptPanel.svelte';
+	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
 	import { COMMANDS, CONVERT, DRAWER, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
@@ -21,6 +23,7 @@
 	import { addressesToCheck, sendMenu, type SendDestination } from '$lib/table-send';
 	import { LiveFill } from '$lib/live-fill';
 	import type { LiveProgress, LiveStage } from '$lib/live-progress';
+	import { joinsFor, linkedWith } from '$lib/page-links';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -65,6 +68,30 @@
 		onvoiceready(ready);
 		recording = true;
 	}
+	// A lecture playing in a browser tab, shared onto the call: written down as "Tab sound" beside Casey's own words.
+	const lectureRecord = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
+	let lecturing = $state(false);
+	const lectureHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['this part matters for the workshop', 'we could borrow the library room', 'ask them about thursdays'], 260)], refine: scriptedRefine, turn, record: () => lectureRecord.callSink(), name: () => 'Casey' });
+	const lecture = new CallVoices({
+		call: { joined: true, role: 'owner', people: [] },
+		voice: lectureHost,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(['today we look at how cities share their public rooms', 'libraries lend space as well as books', 'a room booked once a week builds a habit'], 120),
+		record: () => lectureRecord.callSink(),
+		extra: () => [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }]
+	});
+	$effect(() => lecture.sync());
+	$effect(() => {
+		if (!lecturing) return;
+		const writing = lectureHost.listening;
+		untrack(() => lectureRecord.sync({ call: true, people: ['Casey', 'Tab sound'], writing }));
+	});
+	function onlectureready(ready: TableApi) {
+		onvoiceready(ready);
+		lecturing = true;
+	}
 	// The same, with requests among the thoughts: an arrow, an edit, a shape and a colour, asked for aloud.
 	const commanding = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(COMMANDS)], refine: scriptedRefine });
 	// A ramble, as Todoist's Ramble takes one: several things at once, some taken back, ended by saying so.
@@ -89,7 +116,14 @@
 		{ source: 'raindrop', name: 'Raindrop', places: [{ id: '-1', name: 'Unsorted' }, { id: '12', name: 'Reading' }] },
 		{ source: 'readwise', name: 'Readwise', places: [{ id: 'reader', name: 'Reader (Later)' }, { id: 'highlights', name: 'Readwise highlights' }] }
 	];
+	// Where the one selected page is kept already: a channel on Are.na, two collections on Raindrop.
+	const kept = [
+		{ source: 'arena', places: ['Is This This Website?'], open: 'https://www.are.na/block/1' },
+		{ source: 'raindrop', places: ['Reading', 'Tools'], open: 'https://app.raindrop.io/my/12/item/1' }
+	];
 	let marking = $state(true);
+	let naming = $state(false);
+	let channelName = $state('');
 	let missing = $state(new Set<string>());
 	function onplacesready(ready: TableApi) {
 		api = ready;
@@ -241,6 +275,35 @@
 		ready.addBlocks([blocks.raindrop], { x: 420, y: 200 }, { page: true, select: false, linkFrom: [page.replace(/^shape:/, '')], linkAs: 'alike' });
 		const notes = (await ready.perform({ op: 'add_notes', notes: [{ text: 'Kettles' }, { text: 'Steam' }], at: { x: 0, y: 520 }, layout: 'row' })) as { added: string[] };
 		await ready.perform({ op: 'connect', links: [{ from: notes.added[0], to: notes.added[1] }] });
+		ready.zoomToFit();
+	}
+
+	// Live mode sets a page down beside what came in before it, and joins it to the pages on the table its text links to, or that link to it.
+	const WIKI = 'https://en.wikipedia.org/wiki/';
+	const wikiBlock = (name: string, excerpt: string): Block => ({ kind: 'raindrop', url: `${WIKI}${name}`, title: `${name.replaceAll('_', ' ')} - Wikipedia`, meta: 'Raindrop · en.wikipedia.org', icon: '💧', excerpt });
+	const livePages = {
+		weiser: wikiBlock('Mark_Weiser', 'Mark D. Weiser was an American computer scientist and chief technology officer at Xerox PARC. Weiser is widely considered to be the father of ubiquitous computing.'),
+		kettle: { ...blocks.raindrop },
+		calm: wikiBlock('Calm_technology', 'Calm technology or calm design is a type of information technology where the interaction between the technology and its user is designed to occur in the user’s periphery.')
+	};
+	// The links kept with each page's text, as reading the pages found them.
+	const pageLinks: Record<string, string[]> = {
+		[livePages.weiser.url]: [`${WIKI}Xerox_PARC`, `${WIKI}Ubiquitous_computing`, `${WIKI}Calm_technology`],
+		[livePages.calm.url]: [`${WIKI}Information_technology`, `${WIKI}Mark_Weiser`, `${WIKI}John_Seely_Brown`, `${WIKI}Ubiquitous_computing`]
+	};
+	async function onlivelinksready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.addBlocks([livePages.weiser], { x: 0, y: 0 }, { page: true, select: false });
+		ready.addBlocks([livePages.kettle], { x: 280, y: 420 }, { page: true, select: false });
+		ready.zoomToFit();
+		await new Promise((done) => setTimeout(done, 600));
+		const [id] = ready.addBlocks([livePages.calm], { x: 640, y: 120 }, { page: true, select: false });
+		const pages = ready.pagesOnTable();
+		const page = pages.find((one) => one.id === id.replace(/^shape:/, ''))!;
+		const others = pages.filter((one) => one !== page);
+		const found = linkedWith({ url: page.url, links: pageLinks[page.url] }, others.map((other) => ({ url: other.url, links: pageLinks[other.url] })));
+		ready.joinLinked(page.id, joinsFor(found, others));
 		ready.zoomToFit();
 	}
 
@@ -444,7 +507,8 @@ Each morning starts with a short demo, then people work on their own sites.
 <Story asChild name="Send to, and what isn't in your places">
 	<div class="frame">
 		<TableCanvas document={null} editable onready={onplacesready} />
-		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }])} onsend={(value) => console.debug('send to', value)} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }], kept)} onsend={(value) => { if (value === 'arena:+new') naming = true; else console.debug('send to', value); }} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+		<NewChannelDialog bind:open={naming} bind:name={channelName} count={1} onmake={() => (naming = false)} />
 	</div>
 </Story>
 
@@ -604,6 +668,22 @@ Each morning starts with a short demo, then people work on their own sites.
 </Story>
 
 <!-- A voice note while on a call: what the guest says is written down too, under their name, with their words kept apart from Casey's. -->
+<!-- A lecture in a browser tab shared onto the call (Chrome or Edge): what it says goes into the call's block as "Tab sound". -->
+<Story asChild name="Lecture shared on a call">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onlectureready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: lectureHost.status, level: lectureHost.level, notice: lectureHost.notice, correct: lectureHost.correct, arrange: lectureHost.arrange, commands: lectureHost.commands, did: lectureHost.did, thinking: lectureHost.thinking > 0 }}
+			onvoice={lectureHost.toggle}
+		/>
+		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
+			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={lectureHost.listening} sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: lectureHost.listening }} onsound={() => {}} />
+		</div>
+	</div>
+</Story>
+
 <Story asChild name="Voice note on a call">
 	<div class="frame">
 		<TableCanvas document={null} editable onready={oncallready} />
@@ -790,6 +870,17 @@ Each morning starts with a short demo, then people work on their own sites.
 	<div class="frame tall">
 		<TableCanvas document={null} editable onready={onlinesready} />
 		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} line={view.line} online={(change) => api?.setLine(change)} arrange={view.arrange} onselection={(action) => api?.selectionAction(action)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!--
+	Live mode, adding to the table: Calm technology comes in while Mark Weiser is on the table. Each
+	page's text links to the other, so they are joined by an arrow with a head at both ends and 🔗 on
+	it; the bookmark beside them links to neither and is left alone.
+-->
+<Story asChild name="Live mode joins linked pages">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onlivelinksready} />
 	</div>
 </Story>
 
