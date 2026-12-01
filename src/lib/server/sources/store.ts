@@ -19,7 +19,7 @@ import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
-import { cleanScope, inScope, isSourceId, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView, type SourceScope } from '../../source-links';
+import { cleanScope, inScope, isSourceId, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView } from '../../source-links';
 import { estimateFor, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
@@ -27,6 +27,7 @@ import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
 import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
+import { linkedOnTable } from './linked';
 
 export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
@@ -172,7 +173,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		links[given.source] = link;
 		this.index.setState(LINKS, links);
 		if (chosen != null) this.index.setState(CHOSEN(given.source), null);
-		this.rescope(link, had?.scope);
+		this.rescope(link, had);
 		await this.survey(given.source).catch(() => null);
 		if (this.index.state<boolean>(INDEXING)) await this.tick({ force: true });
 		return this.overview();
@@ -189,16 +190,18 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	}
 
 	/** Takes out of the copy what no longer fits a link's choice, and has what it now reaches further for fetched. */
-	private rescope(link: SourceLink, before?: SourceScope): void {
+	private rescope(link: SourceLink, had?: SourceLink): void {
 		const scope = { ...link.scope, places: link.source === 'arena' || link.source === 'raindrop' || link.source === 'websites' || link.source === 'readwise' ? undefined : link.scope.places };
 		const out = this.index.briefs(link.source).filter((brief) => !inScope(scope, brief)).map((brief) => brief.id);
+		// Raindrop's private bookmarks are kept only while the person allows them.
+		if (link.source === 'raindrop' && !link.scope.private) out.push(...this.index.privateIds(link.source));
 		if (out.length) this.index.remove(link.source, out);
-		// Choosing fewer places: a whole pass is needed to know what is in the rest, so the next one lists everything.
+		// Choosing fewer places, or allowing private bookmarks: a whole pass is needed to know what is in the rest, so the next one lists everything.
 		const kept = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
-		if (kept && link.scope.places?.length) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
+		if (kept && (link.scope.places?.length || (link.scope.private && !had?.scope.private))) this.index.setState(`sync:${link.source}`, { ...kept, full: undefined, cursor: undefined });
 		// Going further back (a week to a year, say): the next pass lists everything again, not only what changed since the last.
 		const now = this.index.state<Record<string, unknown>>(`sync:${link.source}`);
-		if (now && before && widens(before, link.scope)) this.index.setState(`sync:${link.source}`, { ...now, full: undefined, cursor: undefined, since: undefined, finished: undefined });
+		if (now && had && widens(had.scope, link.scope)) this.index.setState(`sync:${link.source}`, { ...now, full: undefined, cursor: undefined, since: undefined, finished: undefined });
 	}
 
 	/** Unlinks a source: its link, token and everything copied from it go now. */
@@ -302,6 +305,15 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (sources.size) out[url] = [...sources];
 		}
 		return out;
+	}
+
+	/**
+	 * Which of the pages on a table (`others`) the page at `url` links to, and which link to it, from
+	 * the links kept with their text. Its page is read now if it is a thin link not read yet, while the copy is on.
+	 */
+	async linkedPages(url: string, others: string[]): Promise<{ to: string[]; from: string[] }> {
+		const reading = this.index.state<boolean>(INDEXING) === true;
+		return linkedOnTable(this.index, url, others, reading ? (address, isPublic) => this.pageText(address, isPublic) : undefined);
 	}
 
 	/** A page of everything kept, for the person's download: one source's, or all; with each likeness vector's numbers, or not. */
