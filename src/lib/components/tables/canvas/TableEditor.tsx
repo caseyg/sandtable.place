@@ -65,6 +65,8 @@ import { tableChanged } from './tableChanges';
 import { tableSync, type TableSyncOptions } from './tableSync';
 import { followingOf, followPerson, setPeople, tablePoint, watchView } from './follow';
 import { TableCursor } from './TableCursor';
+import { setLiveStatus } from './liveStatus';
+import type { LiveStatus } from '$lib/live-progress';
 import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
 import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
@@ -268,6 +270,14 @@ export interface TableApi {
 	 * so that panning doesn't redo the whole state.
 	 */
 	subscribeSelectionBox(listener: (box: ScreenBox | null) => void): () => void;
+	/** Shows how far a block live mode set down has got, over its top edge (`./liveStatus`); null takes the line away. Only this canvas sees it. */
+	setLiveStatus(id: string, status: LiveStatus | null): void;
+	/**
+	 * Gives a block live mode set down what its source has filled in since (its title, picture, words),
+	 * if it still reads as `was`: one changed meanwhile, by hand or by someone else, keeps theirs. Kept
+	 * out of undo, as a pasted link's title is. Answers whether it was changed.
+	 */
+	fillBlock(id: string, block: Block, was: Block): boolean;
 }
 
 /** Canvases showing an old version (`TableApi.showVersion`): the table each stands in for, and whether it could be changed. */
@@ -647,6 +657,18 @@ function apiFor(editor: Editor): TableApi {
 				});
 			}
 			api.arriving([id], false);
+		},
+		setLiveStatus: (id, status) => setLiveStatus(id, status),
+		fillBlock(id, block, was) {
+			const shape = shapeOf(editor, id);
+			if (!shape || !editor.isShapeOfType<SiteBlockShape>(shape, BLOCK_SHAPE)) return false;
+			const now = blockOf(shape.props);
+			const same = (a: Block, b: Block) => a.url === b.url && a.title === b.title && (a.meta ?? '') === (b.meta ?? '') && (a.excerpt ?? '') === (b.excerpt ?? '') && (a.image ?? '') === (b.image ?? '');
+			if (!same(now, was) || same(now, block)) return false;
+			editor.run(() => editor.updateShape<SiteBlockShape>({
+				id: shape.id, type: BLOCK_SHAPE, props: { kind: block.kind, url: block.url, title: block.title, meta: block.meta ?? '', excerpt: block.excerpt ?? '', image: block.image ?? '' }, meta: { ...shape.meta, fit: true }
+			}), { history: 'ignore' });
+			return true;
 		},
 		dropPlaces(ids) {
 			const shapes = ids.map((id) => shapeOf(editor, id)).filter((shape): shape is TLShape => !!shape);

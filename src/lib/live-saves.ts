@@ -7,10 +7,13 @@
 import { blockKey } from './tables';
 import { recentSaves, sortFeed, type FeedItem } from './table-feed';
 
-/** Milliseconds from asking for a sync to looking for what it brought: a round asks each source once, a second or two. */
-export const LIVE_LOOK_AFTER = 2_500;
-/** Milliseconds from one look to the next ask. A look and an ask make one cycle of about three seconds. */
-export const LIVE_ASK_AFTER = 500;
+/**
+ * Milliseconds between looks for what came in. Looking only reads the copy, so it is done often: a
+ * save is shown about as soon as a round has brought it in, not up to a whole cycle later.
+ */
+export const LIVE_LOOK_EVERY = 1_000;
+/** Milliseconds between asks for a sync: a round asks each source once (at the same time), a second or two. */
+export const LIVE_ASK_EVERY = 3_000;
 /** Milliseconds between quiet re-reads of the Recent list while it is showing. */
 export const FEED_REFRESH = 30_000;
 /** A little before live mode was switched on also counts: a save from just before it that the copy hadn't synced yet is still new. */

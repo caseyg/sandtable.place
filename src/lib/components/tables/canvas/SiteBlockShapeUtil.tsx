@@ -16,6 +16,7 @@ import { copyWidthFor, hasCopies, SCREENSHOT_COPIES, sizedPicture } from '$lib/t
 import { canClip, CLIP_SCALE, isClipping } from '$lib/table-clipping';
 import { cardSize, isCard } from '$lib/table-card';
 import { isSocialPiece, isSourcePost, socialSize } from '$lib/table-post-source';
+import { LiveStatusLine, useLiveStatus } from './liveStatus';
 
 declare module 'tldraw' {
 	export interface TLGlobalShapePropsMap {
@@ -342,7 +343,9 @@ function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 	const { kind, url, title, meta, excerpt, image, icon, hideMeta, ref, form, quote, marked, crop } = props;
 	const live = useRef<ReturnType<typeof blockState> | null>(null);
 	const pictureWidth = usePictureWidth(shape);
-	const arriving = useValue('picture arriving', () => picturesArriving.get().has(shape.id.replace(/^shape:/, '')), [shape.id]);
+	const status = useLiveStatus(shape.id);
+	// Its picture being made, or its source still making it (live mode, `./liveStatus`): it breathes until it has one.
+	const arriving = useValue('picture arriving', () => picturesArriving.get().has(shape.id.replace(/^shape:/, '')), [shape.id]) || status?.stage === 'received';
 	const unplaced = useValue('unplaced', () => !props.ref && unplacedAddresses.get().has(hrefOf(props.url)), [props.url, props.ref]);
 	useEffect(() => {
 		if (!target.current) return;
@@ -389,6 +392,7 @@ function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 		<>
 			{cropping && <CropGhost shape={shape} target={target} pictureWidth={pictureWidth} />}
 			<div ref={target} className={['site-block', selecting && 'site-block--selecting', unplaced && 'site-block--unplaced'].filter(Boolean).join(' ')} title={unplaced ? 'Not in any of your places yet' : undefined} />
+			{status && <LiveStatusLine status={status} />}
 		</>
 	);
 }
