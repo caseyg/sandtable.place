@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addressForms, cleanItems, destinations, RAINDROP_UNSORTED, sendItems, type SendItem } from '../src/lib/server/sources/send';
+import { addressForms, cleanItems, createArenaChannel, destinations, RAINDROP_UNSORTED, sendItems, type SendItem } from '../src/lib/server/sources/send';
 import { addressesToCheck, canKeep, sendChoice, sendItems as itemsOf, sendMenu, sendSummary, webAddress } from '../src/lib/table-send';
 import { contextItems } from '../src/lib/table-menus';
 import type { SourceLink } from '../src/lib/source-links';
@@ -124,7 +124,7 @@ describe('the Send to menu', () => {
 		const words = sendMenu(found, [{ text: 'A sticky' }]);
 		expect(words.map((item) => item.value)).toEqual(['arena', 'readwise']);
 		expect(words[1].items?.map((item) => item.value)).toEqual(['readwise:highlights']);
-		expect(sendMenu(found, [{ url: 'https://example.com/' }]).flatMap((item) => item.items?.map((one) => one.value) ?? [])).toEqual(['arena:mood', 'raindrop:-1', 'readwise:reader']);
+		expect(sendMenu(found, [{ url: 'https://example.com/' }]).flatMap((item) => item.items?.map((one) => one.value) ?? [])).toEqual(['arena:+new', 'arena:mood', 'raindrop:-1', 'readwise:reader']);
 		expect(canKeep('raindrop', '-1', { text: 'x' })).toBe(false);
 		expect(sendChoice('raindrop:-1')).toEqual({ source: 'raindrop', place: '-1' });
 		expect(sendChoice('mastodon:x')).toBeNull();
@@ -133,7 +133,7 @@ describe('the Send to menu', () => {
 	test('the right-click menu has Send to for a selection, and the marking switch', () => {
 		const items = contextItems({ selection: [{ id: 'a' }], tool: 'select', canUndo: false, canRedo: false, send: sendMenu(found, [{ url: 'https://example.com/' }]), unplaced: false });
 		const send = items.find((item) => item.value === 'send');
-		expect(send?.items?.[0].items?.[0].value).toBe('send:arena:mood');
+		expect(send?.items?.[0].items?.map((item) => item.value)).toEqual(['send:arena:+new', 'send:arena:mood']);
 		expect(items.find((item) => item.value === 'unplaced')?.checked).toBe(false);
 		expect(contextItems({ selection: [], tool: 'select', canUndo: false, canRedo: false, send: [] }).some((item) => item.value === 'send')).toBe(false);
 	});
@@ -141,5 +141,29 @@ describe('the Send to menu', () => {
 	test('says how a send went', () => {
 		expect(sendSummary({ sent: 2, skipped: 1, failed: 0, urls: [] }, 'Mood on Are.na')).toBe('Sent 2 to Mood on Are.na. 1 couldn’t go there.');
 		expect(sendSummary({ sent: 0, skipped: 0, failed: 1, urls: [], error: 'Nope.' }, 'x')).toBe('Nope.');
+	});
+});
+
+describe('a new Are.na channel from the menu', () => {
+	test('Are.na always offers New channel first, even with no channels yet', () => {
+		const menu = sendMenu([{ source: 'arena', name: 'Are.na', places: [] }], [{ url: 'https://example.com/' }]);
+		expect(menu[0].items?.map((item) => [item.value, item.label])).toEqual([['arena:+new', 'New channel…']]);
+	});
+
+	test('makes a channel anyone can see and only they add to, with their own sign-in', async () => {
+		const seen: Seen[] = [];
+		const fetcher = (async (url: string, init?: RequestInit) => {
+			seen.push({ url, body: JSON.parse(String(init?.body ?? '{}')), auth: new Headers(init?.headers).get('authorization') });
+			return Response.json({ id: 99, slug: 'reading-group-abc', title: 'Reading group' });
+		}) as typeof fetch;
+		expect(await createArenaChannel(fetcher, 'arena-token', '  Reading   group ')).toEqual({ place: { id: 'reading-group-abc', name: 'Reading group' } });
+		expect(seen).toEqual([{ url: 'https://api.are.na/v3/channels', auth: 'Bearer arena-token', body: { title: 'Reading group', visibility: 'closed' } }]);
+	});
+
+	test('a read-only sign-in is asked to connect again; no name makes nothing', async () => {
+		const seen: Seen[] = [];
+		expect(await createArenaChannel(service(seen, 403), 't', 'X')).toMatchObject({ reconnect: true });
+		expect((await createArenaChannel(service(seen, 200), 't', '   ')).error).toBe('Give the channel a name.');
+		expect(seen).toHaveLength(1);
 	});
 });

@@ -66,6 +66,7 @@
 		/** The Send to menu for what is selected (`TableSelectionBar`), and whether something is being sent. */
 		send?: TableMenuItem[];
 		onsend?: (value: string) => void;
+		onsendopen?: () => void;
 		sending?: boolean;
 		/** The switch that marks what isn't in the viewer's places (`TableViewBar`). */
 		unplaced?: { on: boolean; count?: number; busy?: boolean };
@@ -94,7 +95,7 @@
 		compact?: boolean;
 	}
 
-	let { editable = false, canUndo, canRedo, onundo, onredo, onfit, details, ondetails, clipping, onclipping, clip, onclip, onclipwords, crop, oncrop, area, onarea, line, online, panel, onscreenshot, pdf, shooting, progress, onstop, onselection, arrange, send, onsend, sending, unplaced, onunplaced, selectionBox, bars = $bindable(), camera = $bindable(), compact: forced, selection = [], adding = false, onadd, ...tools }: Props = $props();
+	let { editable = false, canUndo, canRedo, onundo, onredo, onfit, details, ondetails, clipping, onclipping, clip, onclip, onclipwords, crop, oncrop, area, onarea, line, online, panel, onscreenshot, pdf, shooting, progress, onstop, onselection, arrange, send, onsend, onsendopen, sending, unplaced, onunplaced, selectionBox, bars = $bindable(), camera = $bindable(), compact: forced, selection = [], adding = false, onadd, ...tools }: Props = $props();
 
 	let width = $state(0);
 	/** Below this the tools take the whole row, so history and view move up above them. */
@@ -168,7 +169,7 @@
 	is put away, that button stays where it was.
 -->
 {#snippet selectionBar()}
-	{#if panel}{@render panel()}{:else}<TableSelectionBar onadd={editable ? onadd : undefined} {adding} {details} {ondetails} {clipping} {onclipping} {crop} {oncrop} {area} {onarea} {line} {online} {onscreenshot} {pdf} {shooting} onaction={onselection} {arrange} {send} {onsend} {sending} {compact} />{/if}
+	{#if panel}{@render panel()}{:else}<TableSelectionBar onadd={editable ? onadd : undefined} {adding} {details} {ondetails} {clipping} {onclipping} {crop} {oncrop} {area} {onarea} {line} {online} {onscreenshot} {pdf} {shooting} onaction={onselection} {arrange} {send} {onsend} {onsendopen} {sending} {compact} />{/if}
 {/snippet}
 
 {#if editable && clip?.words && onclip}

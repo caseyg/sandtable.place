@@ -25,7 +25,7 @@ import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-feature
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
-import { addressForms, cleanItems, destinations, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
+import { addressForms, cleanItems, createArenaChannel, destinations, type NewChannel, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
 
 export interface SourceStoreEnv extends EmbedEnv {
@@ -79,6 +79,9 @@ const INDEXING = 'indexing';
 const SURVEYS = 'surveys';
 /** Which AI features the person has on (`$lib/ai-features`). */
 const AI = 'ai';
+/** When Are.na's channels were last looked at for the Send to menu, and how often they may be. */
+const ARENA_LOOKED = 'send:arena-looked';
+const FRESH_EVERY = 5_000;
 /** Addresses the person sent somewhere from a table, so they count as kept before the next sync brings them in. */
 const SENT = 'sent';
 /** As many sent addresses as are remembered; the sync has them long before this many more are sent. */
@@ -229,12 +232,33 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	}
 
 	/** Where the person can send things from a table: what they linked, with the places last surveyed. */
-	async destinations(): Promise<SendDestination[]> {
+	async destinations(options: { fresh?: boolean } = {}): Promise<SendDestination[]> {
 		const links = this.links();
 		const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
 		// A source never surveyed is looked at once, so its places can be offered.
 		for (const source of ['arena', 'raindrop'] as const) if (links[source]?.auth?.token && !surveys[source]) await this.survey(source).catch(() => null);
+		// Asked as the Send to menu opens: Are.na's channels again, so one made a moment ago is there. Not more than every few seconds.
+		const lastLooked = this.index.state<number>(ARENA_LOOKED) ?? 0;
+		if (options.fresh && links.arena?.auth?.token && surveys.arena && Date.now() - lastLooked > FRESH_EVERY) {
+			this.index.setState(ARENA_LOOKED, Date.now());
+			await this.survey('arena').catch(() => null);
+		}
 		return destinations(links, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
+	}
+
+	/** Makes an Are.na channel to send to, with the person's own sign-in, and offers it from now on. */
+	async newChannel(owner: string, title: unknown): Promise<NewChannel> {
+		this.claim(owner);
+		const token = this.links().arena?.auth?.token;
+		if (!token) return { error: 'Connect Are.na from your account page first.' };
+		const made = await createArenaChannel(((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, token, title);
+		if (made.place) {
+			const surveys = this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {};
+			const arena = surveys.arena ?? { items: 0, pictures: 0, places: [] };
+			surveys.arena = { ...arena, places: [{ ...made.place, count: 0 }, ...(arena.places ?? []).filter((place) => place.id !== made.place!.id)] };
+			this.index.setState(SURVEYS, surveys);
+		}
+		return made;
 	}
 
 	/** Sends things from a table to one of the person's places, with their own sign-in. */

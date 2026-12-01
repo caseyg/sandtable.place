@@ -36,7 +36,7 @@
 </script>
 
 <script lang="ts">
-	import { getContext, type Snippet } from 'svelte';
+	import { getContext, untrack, type Snippet } from 'svelte';
 	import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '@ui-sdk/svelte/menu';
 	import { ToolbarButton } from '@ui-sdk/svelte/toolbar';
 	import { closeOnOutsideTap } from '$lib/outside-tap';
@@ -74,13 +74,18 @@
 		/** Which way the menu opens; `top` for a button near the bottom of the page. */
 		side?: 'top' | 'bottom';
 		class?: string;
+		/** Called each time the menu opens, such as to look again for what it lists. */
+		onopen?: () => void;
 		/** Replaces the label's text inside the button. */
 		children?: Snippet;
 	}
 
-	let { label, icon, iconOnly = false, chevron = true, items, onaction, scope, onscope, toggle, toggles, ontoggle, current, pressed = false, disabled = false, align = 'start', side = 'bottom', class: className = '', children }: Props = $props();
+	let { label, icon, iconOnly = false, chevron = true, items, onaction, scope, onscope, toggle, toggles, ontoggle, current, pressed = false, disabled = false, align = 'start', side = 'bottom', class: className = '', children, onopen }: Props = $props();
 
 	let open = $state(false);
+	$effect(() => {
+		if (open) untrack(() => onopen?.());
+	});
 	// A tap outside closes it even on a surface that cancels touches, where no click follows.
 	$effect(() => {
 		if (open) return closeOnOutsideTap('.action-menu, .action-menu-trigger', () => (open = false));

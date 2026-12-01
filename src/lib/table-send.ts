@@ -58,14 +58,22 @@ export function canKeep(source: SendDestination['source'], place: string, item: 
 export function sendMenu(destinations: SendDestination[], items: SendItem[]): TableMenuItem[] {
 	return destinations.flatMap((destination): TableMenuItem[] => {
 		const places = destination.places.filter((place) => items.some((item) => canKeep(destination.source, place.id, item)));
-		if (!places.length) return [];
+		// Are.na can always take a new channel, made from the menu.
+		const making = destination.source === 'arena' && items.some((item) => canKeep('arena', NEW_CHANNEL, item));
+		if (!places.length && !making) return [];
 		return [{
 			value: destination.source,
 			label: `${ICONS[destination.source]} ${destination.name}`,
-			items: places.map((place) => ({ value: `${destination.source}:${place.id}`, label: place.name }))
+			items: [
+				...(making ? [{ value: `arena:${NEW_CHANNEL}`, label: 'New channel…', icon: 'plus' as const }] : []),
+				...places.map((place) => ({ value: `${destination.source}:${place.id}`, label: place.name, ...(making ? { group: 'Channels' } : {}) }))
+			]
 		}];
 	});
 }
+
+/** The Are.na place that is a channel yet to be made: picking it asks for a name. */
+export const NEW_CHANNEL = '+new';
 
 /** A Send to menu value as its source and place. */
 export function sendChoice(value: string): { source: SendDestination['source']; place: string } | null {
@@ -92,8 +100,9 @@ export function addressesToCheck(blocks: Block[], origin = globalThis.location?.
 
 const json = { 'content-type': 'application/json' };
 
-export async function loadDestinations(fetcher: typeof fetch = fetch): Promise<SendDestination[]> {
-	const response = await fetcher('/api/sources/send', { credentials: 'same-origin' });
+/** Where things can be sent. `fresh` looks at Are.na's channels again, for one made a moment ago: as the menu opens. */
+export async function loadDestinations(fetcher: typeof fetch = fetch, fresh = false): Promise<SendDestination[]> {
+	const response = await fetcher(fresh ? '/api/sources/send?fresh' : '/api/sources/send', { credentials: 'same-origin' });
 	if (!response.ok) return [];
 	return ((await response.json()) as { destinations?: SendDestination[] }).destinations ?? [];
 }
@@ -102,6 +111,13 @@ export async function sendTo(csrf: string, source: string, place: string, items:
 	const response = await fetcher('/api/sources/send', { method: 'POST', credentials: 'same-origin', headers: { ...json, 'x-csrf-token': csrf }, body: JSON.stringify({ source, place, items }) });
 	const result = (await response.json().catch(() => ({}))) as Partial<SendResult>;
 	return { sent: result.sent ?? 0, skipped: result.skipped ?? 0, failed: result.failed ?? 0, urls: result.urls ?? [], ...(result.reconnect ? { reconnect: true } : {}), ...(result.error ? { error: result.error } : !response.ok ? { error: 'That didn’t go through. Try again in a moment.' } : {}) };
+}
+
+/** Makes an Are.na channel to send to; answers the place, or why not. */
+export async function newChannel(csrf: string, title: string, fetcher: typeof fetch = fetch): Promise<{ place?: SendPlace; error?: string }> {
+	const response = await fetcher('/api/sources/send', { method: 'POST', credentials: 'same-origin', headers: { ...json, 'x-csrf-token': csrf }, body: JSON.stringify({ action: 'channel', title }) });
+	const answer = (await response.json().catch(() => ({}))) as { place?: SendPlace; error?: string };
+	return answer.place ? { place: answer.place } : { error: answer.error ?? 'Are.na didn’t make the channel. Try again in a moment.' };
 }
 
 /** The addresses among these that aren't in any of the person's places; null when they have no copy to ask. */

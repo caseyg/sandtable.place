@@ -30,3 +30,4 @@ export type { TableApi, TableState, TaggableBlock } from './canvas/TableEditor';
 
 /** The first segment of every trail in the tables section. */
 export const TABLES_CRUMB: Segment = { label: 'Tables', href: '/tables/', icon: '🗂️' };
+export { default as NewChannelDialog } from './NewChannelDialog.svelte';

@@ -4,6 +4,7 @@
 	import { useClipContext, useClippingPictures } from '$lib/table-clipping';
 	import TableCanvas from './TableCanvas.svelte';
 	import TableControls from './TableControls.svelte';
+	import NewChannelDialog from './NewChannelDialog.svelte';
 	import MindMapHelp from './MindMapHelp.svelte';
 	import { layoutOp } from '$lib/table-menus';
 	import type { TableApi, TableState, TableTool } from './canvas/TableEditor';
@@ -88,6 +89,8 @@
 		{ source: 'readwise', name: 'Readwise', places: [{ id: 'reader', name: 'Reader (Later)' }, { id: 'highlights', name: 'Readwise highlights' }] }
 	];
 	let marking = $state(true);
+	let naming = $state(false);
+	let channelName = $state('');
 	let missing = $state(new Set<string>());
 	function onplacesready(ready: TableApi) {
 		api = ready;
@@ -394,7 +397,8 @@ Each morning starts with a short demo, then people work on their own sites.
 <Story asChild name="Send to, and what isn't in your places">
 	<div class="frame">
 		<TableCanvas document={null} editable onready={onplacesready} />
-		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }])} onsend={(value) => console.debug('send to', value)} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} details={view.details} ondetails={(shown) => api?.setDetails(shown)} onselection={(action) => api?.selectionAction(action)} arrange={view.arrange} send={sendMenu(places, [{ url: 'https://tabletop.grantcuster.com/' }])} onsend={(value) => { if (value === 'arena:+new') naming = true; else console.debug('send to', value); }} unplaced={{ on: marking, count: marking ? missing.size : undefined }} onunplaced={(on) => { marking = on; api?.markUnplaced(on ? missing : new Set()); }} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+		<NewChannelDialog bind:open={naming} bind:name={channelName} count={1} onmake={() => (naming = false)} />
 	</div>
 </Story>
 
