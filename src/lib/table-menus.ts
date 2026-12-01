@@ -16,6 +16,8 @@ export interface TableMenuItem {
 	shortcut?: string;
 	/** Picking it leaves the menu open, to pick another and compare. */
 	keepOpen?: boolean;
+	/** Shown with a check: already true of what is selected, such as a place it is in. */
+	checked?: boolean;
 	/** Items that open beside this one. */
 	items?: TableMenuItem[];
 }
@@ -299,7 +301,10 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 		);
 	}
 	if (state.send?.length && state.selection.length) {
-		const send = (item: TableMenuItem): TableContextItem => ({ value: `send:${item.value}`, label: item.label, ...(item.items ? { items: item.items.map(send) } : {}) });
+		const send = (item: TableMenuItem): TableContextItem => ({
+			value: `send:${item.value}`, label: item.label, ...(item.icon ? { icon: item.icon } : {}), ...(item.detail ? { hint: item.detail } : {}), ...(item.group ? { group: item.group } : {}),
+			...(item.checked ? { checked: true } : {}), ...(item.items ? { items: item.items.map(send) } : {})
+		});
 		items.push({ value: 'send', label: 'Send to', icon: 'send', items: state.send.map(send) });
 	}
 	if (state.arrange && state.selection.length) {

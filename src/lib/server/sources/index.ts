@@ -746,14 +746,14 @@ export class SourceIndex {
 	 * Are.na block's): each address found, with the sources and places it is kept in. Addresses are
 	 * matched as given, so callers ask for the forms they want matched (`addressForms`).
 	 */
-	whereAre(addresses: string[]): { address: string; source: string; places: string[] }[] {
+	whereAre(addresses: string[]): { address: string; source: string; places: string[]; open?: string }[] {
 		if (!addresses.length) return [];
 		const wanted = JSON.stringify([...new Set(addresses)].slice(0, 5000));
 		return this.sql.all<{ url: string; open_url: string | null; source: string; places: string }>(
 			'SELECT url, open_url, source, places FROM docs WHERE url IN (SELECT value FROM json_each(?)) OR open_url IN (SELECT value FROM json_each(?))', wanted, wanted
 		).flatMap((row) => {
 			const asked = new Set(addresses);
-			return [row.url, row.open_url].filter((address): address is string => !!address && asked.has(address)).map((address) => ({ address, source: row.source, places: json<string[]>(row.places, []) }));
+			return [row.url, row.open_url].filter((address): address is string => !!address && asked.has(address)).map((address) => ({ address, source: row.source, places: json<string[]>(row.places, []), ...(row.open_url ? { open: row.open_url } : {}) }));
 		});
 	}
 

@@ -22,7 +22,7 @@ import type { LinkGiven, SourceId, SourceLinkView } from '../../source-links';
 import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
 import type { AiChoice } from '../../ai-features';
-import type { NewChannel, SendDestination, SendResult } from './send';
+import type { NewChannel, SendDestination, SendResult, WhereKept } from './send';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
 export interface SourceBackend {
@@ -58,6 +58,7 @@ export interface SourceBackend {
 	send?(owner: string, given: { source: unknown; place: unknown; items: unknown }): Promise<SendResult>;
 	/** Which of these addresses are kept in any of the person's places: each found one with its sources. */
 	whereAre?(urls: string[]): Promise<Record<string, string[]>> | Record<string, string[]>;
+	whereIs?(url: string): Promise<WhereKept[]> | WhereKept[];
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 }

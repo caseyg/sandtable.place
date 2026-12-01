@@ -25,7 +25,7 @@ import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-feature
 import { coop } from '../coop';
 import type { SourceSurvey } from './types';
 import type { PictureFailures, PictureReading } from '../../source-status';
-import { addressForms, cleanItems, createArenaChannel, destinations, type NewChannel, isSendSource, sameAddress, sendItems, type SendDestination, type SendResult } from './send';
+import { addressForms, cleanItems, createArenaChannel, destinations, type NewChannel, isSendSource, RAINDROP_UNSORTED, sameAddress, sendItems, type SendDestination, type SendResult, type SendSource, type WhereKept } from './send';
 import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from './sync';
 
 export interface SourceStoreEnv extends EmbedEnv {
@@ -86,6 +86,15 @@ const FRESH_EVERY = 5_000;
 const SENT = 'sent';
 /** As many sent addresses as are remembered; the sync has them long before this many more are sent. */
 const SENT_MAX = 2000;
+/** Between a source and a place it was sent to, in what `SENT` remembers (`arena#Reading`): a source alone has none. */
+const PLACE_MARK = '#';
+
+/** The name of the place something was sent to, as the person's places are named in what is kept. */
+function sentPlace(source: SendSource, place: string, surveys: Partial<Record<SourceId, SourceSurvey>>): string | undefined {
+	if (source === 'raindrop' && place === RAINDROP_UNSORTED) return 'Unsorted';
+	if (source === 'readwise') return undefined;
+	return surveys[source]?.places?.find((one) => one.id === place)?.name;
+}
 /** Which model made the vectors here: Workers AI's unless it says the cooperative one. */
 const LIKENESS = 'likeness:model';
 
@@ -275,9 +284,10 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const result = await sendItems({ env: this.raw as never, link, fetcher: context.fetcher, now: () => Date.now(), saveAuth: context.saveAuth }, source, given.place, items);
 		if (result.urls.length) {
 			const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
+			const where = sentPlace(source, given.place, this.index.state<Partial<Record<SourceId, SourceSurvey>>>(SURVEYS) ?? {});
 			for (const url of result.urls) {
 				const key = sameAddress(url);
-				sent[key] = [...new Set([...(sent[key] ?? []), source])];
+				sent[key] = [...new Set([...(sent[key] ?? []), source, ...(where ? [`${source}${PLACE_MARK}${where}`] : [])])];
 			}
 			const keys = Object.keys(sent);
 			for (const key of keys.slice(0, Math.max(0, keys.length - SENT_MAX))) delete sent[key];
@@ -295,10 +305,31 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const sent = this.index.state<Record<string, string[]>>(SENT) ?? {};
 		const out: Record<string, string[]> = {};
 		for (const [url, forms] of formsOf) {
-			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? [])]);
+			const sources = new Set([...forms.flatMap((form) => [...(found.get(form) ?? [])]), ...(sent[sameAddress(url)] ?? []).filter((one) => !one.includes(PLACE_MARK))]);
 			if (sources.size) out[url] = [...sources];
 		}
 		return out;
+	}
+
+	/**
+	 * Where one address is kept: each source it is in, the places (channels, collections) it is in
+	 * there, and where to open it there. Counts what was sent from a table before the next sync brings it in.
+	 */
+	whereIs(url: string): WhereKept[] {
+		if (typeof url !== 'string' || url.length > 2000) return [];
+		const kept = new Map<string, WhereKept>();
+		const at = (source: string) => kept.get(source) ?? kept.set(source, { source, places: [] }).get(source)!;
+		for (const row of this.index.whereAre(addressForms(url))) {
+			const here = at(row.source);
+			here.places = [...new Set([...here.places, ...row.places])];
+			if (!here.open && row.open) here.open = row.open;
+		}
+		for (const one of this.index.state<Record<string, string[]>>(SENT)?.[sameAddress(url)] ?? []) {
+			const mark = one.indexOf(PLACE_MARK);
+			const here = at(mark < 0 ? one : one.slice(0, mark));
+			if (mark >= 0 && !here.places.includes(one.slice(mark + 1))) here.places.push(one.slice(mark + 1));
+		}
+		return [...kept.values()];
 	}
 
 	/** A page of everything kept, for the person's download. */

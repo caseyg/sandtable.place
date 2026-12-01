@@ -212,6 +212,9 @@ export function addressForms(value: string): string[] {
 	return [...forms];
 }
 
+/** Where one address is kept in a source: the places there it is in, and where to open it there. */
+export interface WhereKept { source: string; places: string[]; open?: string }
+
 /** What a new channel is: anyone can see it, only its owner adds to it, so it is one the copy keeps too. */
 export const NEW_CHANNEL_VISIBILITY = 'closed';
 

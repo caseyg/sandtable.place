@@ -41,7 +41,7 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
-	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, sendChoice, sendItems, sendMenu, sendSummary, sendTo, type SendDestination, type SendItem } from '$lib/table-send';
+	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
 	// The layout gives each table its own page; saves keep to the table this page opened,
@@ -911,22 +911,50 @@
 		if (!working || !signedIn || limited) return;
 		void loadDestinations().then((found) => (destinations = found)).catch(() => {});
 	});
-	/** As Send to opens: Are.na's channels are looked at again, so one made a moment ago is offered. The menu changes in place when they come. */
+	/** Where the one selected page is kept already, as Send to last found: its sources, and the channels and collections it is in. */
+	let keptHere = $state.raw<{ url: string; here: WhereKept[] } | null>(null);
+	/** The address Send to asks about: one selected thing that is a page on the web. */
+	function oneAddress(): string | undefined {
+		const items = sendItems(api?.selectedThings() ?? []);
+		return items.length === 1 ? items[0].url : undefined;
+	}
+	/**
+	 * As Send to opens: Are.na's channels are looked at again, so one made a moment ago is offered, and for
+	 * one selected page, where it is kept already. The menu changes in place when they come.
+	 */
 	let looking = false;
 	function lookAgain() {
-		if (looking || !working || !signedIn || limited || !destinations.some((one) => one.source === 'arena')) return;
+		if (!working || !signedIn || limited || !destinations.length) return;
+		const url = oneAddress();
+		if (url) void whereIs(url).then((here) => { if (oneAddress() === url) keptHere = { url, here }; });
+		if (looking || !destinations.some((one) => one.source === 'arena')) return;
 		looking = true;
 		void loadDestinations(fetch, true).then((found) => { if (found.length) destinations = found; }).catch(() => {}).finally(() => (looking = false));
 	}
-	/** The Send to menu for what is selected: only the places that can keep some of it. */
+	/** The Send to menu for what is selected: only the places that can keep some of it, and where one page is already. */
 	const sendable = $derived.by(() => {
 		void selectionKey;
 		if (!view.selection.length || !destinations.length || !api) return [];
-		return sendMenu(destinations, sendItems(untrack(() => api!.selectedThings())));
+		const items = sendItems(untrack(() => api!.selectedThings()));
+		const here = items.length === 1 && items[0].url && keptHere?.url === items[0].url ? keptHere.here : [];
+		return sendMenu(destinations, items, here);
 	});
+	/** Counts a send in where the one page is kept, so Send to shows it before the next sync brings it in. */
+	function keptAt(source: string, place: string | undefined, urls: string[]) {
+		if (!keptHere || !urls.includes(keptHere.url)) return;
+		const had = keptHere.here.find((one) => one.source === source) ?? { source, places: [] };
+		const places = place && !had.places.includes(place) ? [...had.places, place] : had.places;
+		keptHere = { url: keptHere.url, here: [...keptHere.here.filter((one) => one !== had), { ...had, places }] };
+	}
 	let sentNote: ReturnType<typeof setTimeout> | undefined;
 	/** Sends what is selected to one place (`<source>:<place>`), and says how it went where the table's status goes. */
 	async function send(value: string, given?: SendItem[]) {
+		// Already kept there: it opens where it is kept, in a new tab.
+		if (value.startsWith(OPEN)) {
+			const address = value.slice(OPEN.length);
+			if (/^https?:\/\//.test(address)) window.open(address, '_blank', 'noopener,noreferrer');
+			return;
+		}
 		const choice = sendChoice(value);
 		const items = given ?? sendItems(api?.selectedThings() ?? []);
 		if (!choice || !items.length || !session?.csrf || sending) return;
@@ -944,6 +972,7 @@
 		try {
 			const result = await sendTo(session.csrf, choice.source, choice.place, items);
 			postError = sendSummary(result, where);
+			keptAt(choice.source, choice.source === 'readwise' ? undefined : place?.name, result.urls);
 			if (unplaced && result.urls.length) {
 				const sent = new Set(result.urls);
 				unplaced = new Set([...unplaced].filter((url) => !sent.has(url)));

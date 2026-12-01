@@ -12,6 +12,8 @@
 		/** The key that does the same, shown as a hint at the end of the row. */
 		shortcut?: string;
 		disabled?: boolean;
+		/** Shown with a check, as something already true (a place the selection is in). */
+		checked?: boolean;
 		/** Picking it leaves the menu open, for things worth trying one after another. */
 		keepOpen?: boolean;
 		/** Makes the item open a second menu beside it, of these. */
@@ -127,6 +129,7 @@
 		<MenuSub>
 			<MenuSubTrigger class="choice-menu-item" disabled={item.disabled}>
 				{@render face(item)}
+				{#if item.checked}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
 				<span class="action-menu-more" aria-hidden="true"><Icon name="chevron" size={14} /></span>
 			</MenuSubTrigger>
 			<MenuSubContent class="choice-menu action-menu" sideOffset={4} collisionPadding={8}>
@@ -136,13 +139,13 @@
 	{:else if current !== undefined}
 		<MenuRadioItem class="choice-menu-item" value={item.value} label={item.label} disabled={item.disabled} closeOnSelect={!item.keepOpen} onclick={() => again(item.value)}>
 			{@render face(item)}
-			{#if item.value === current}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
+			{#if item.value === current || item.checked}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
 			{#if item.shortcut}<kbd class="action-menu-key" aria-hidden="true">{item.shortcut}</kbd>{/if}
 		</MenuRadioItem>
 	{:else}
 		<MenuItem class="choice-menu-item" value={item.value} label={item.label} disabled={item.disabled} closeOnSelect={!item.keepOpen}>
 			{@render face(item)}
-			{#if item.value === current}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
+			{#if item.value === current || item.checked}<span class="action-menu-current"><Icon name="check" size={16} /></span>{/if}
 			{#if item.shortcut}<kbd class="action-menu-key" aria-hidden="true">{item.shortcut}</kbd>{/if}
 		</MenuItem>
 	{/if}

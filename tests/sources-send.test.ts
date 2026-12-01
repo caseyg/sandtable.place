@@ -88,6 +88,7 @@ describe('what isn’t in your places', () => {
 		index.upsert([document({ id: 'a', source: 'raindrop', kind: 'link', title: 'A', url: 'https://example.com/a/' }), document({ id: 'b', source: 'arena', kind: 'link', title: 'B', url: 'https://other.example/b', openUrl: 'https://www.are.na/block/9' })]);
 		const found = index.whereAre([...addressForms('https://example.com/a'), 'https://www.are.na/block/9', 'https://nowhere.example/']);
 		expect(found.map((row) => [row.address, row.source])).toEqual([['https://example.com/a/', 'raindrop'], ['https://www.are.na/block/9', 'arena']]);
+		expect(found[1].open).toBe('https://www.are.na/block/9');
 	});
 
 	test('only pages on the web that didn’t come from a place are asked about', () => {
@@ -122,18 +123,36 @@ describe('the Send to menu', () => {
 
 	test('offers only the places that can keep something selected', () => {
 		const words = sendMenu(found, [{ text: 'A sticky' }]);
-		expect(words.map((item) => item.value)).toEqual(['arena', 'readwise']);
-		expect(words[1].items?.map((item) => item.value)).toEqual(['readwise:highlights']);
-		expect(sendMenu(found, [{ url: 'https://example.com/' }]).flatMap((item) => item.items?.map((one) => one.value) ?? [])).toEqual(['arena:+new', 'arena:mood', 'raindrop:-1', 'readwise:reader']);
+		expect(words.map((item) => item.value)).toEqual(['arena', 'readwise:highlights']);
+		const page = sendMenu(found, [{ url: 'https://example.com/' }]);
+		expect(page.map((item) => item.value)).toEqual(['arena', 'raindrop:-1', 'readwise:reader']);
+		expect(page[0].items?.map((one) => one.value)).toEqual(['arena:+new', 'arena:mood']);
+		expect(page[1]).toMatchObject({ detail: 'Unsorted' });
+		expect(page[1].items).toBeUndefined();
 		expect(canKeep('raindrop', '-1', { text: 'x' })).toBe(false);
 		expect(sendChoice('raindrop:-1')).toEqual({ source: 'raindrop', place: '-1' });
 		expect(sendChoice('mastodon:x')).toBeNull();
 	});
 
+	test('for one page, shows where it is kept already, and opens it there', () => {
+		const here = [
+			{ source: 'arena', places: ['Mood'], open: 'https://www.are.na/block/9' },
+			{ source: 'raindrop', places: ['Reading', 'Design'], open: 'https://app.raindrop.io/my/5/item/7' },
+			{ source: 'readwise', places: [], open: 'https://read.readwise.io/read/abc' }
+		];
+		const menu = sendMenu(found, [{ url: 'https://example.com/' }], here);
+		expect(menu[0]).toMatchObject({ checked: true, detail: 'Mood' });
+		expect(menu[0].items?.map((one) => [one.value, !!one.checked])).toEqual([['open:https://www.are.na/block/9', false], ['arena:+new', false], ['arena:mood', true]]);
+		expect(menu[1]).toMatchObject({ value: 'open:https://app.raindrop.io/my/5/item/7', checked: true, detail: 'Reading, Design · Open' });
+		expect(menu[2]).toMatchObject({ value: 'open:https://read.readwise.io/read/abc', checked: true, detail: 'Saved · Open' });
+		expect(sendMenu(found, [{ url: 'https://example.com/' }], [{ source: 'raindrop', places: [] }])[1]).toMatchObject({ value: 'raindrop:-1', checked: true, detail: 'Saved' });
+	});
+
 	test('the right-click menu has Send to for a selection, and the marking switch', () => {
-		const items = contextItems({ selection: [{ id: 'a' }], tool: 'select', canUndo: false, canRedo: false, send: sendMenu(found, [{ url: 'https://example.com/' }]), unplaced: false });
+		const items = contextItems({ selection: [{ id: 'a' }], tool: 'select', canUndo: false, canRedo: false, send: sendMenu(found, [{ url: 'https://example.com/' }], [{ source: 'arena', places: ['Mood'] }]), unplaced: false });
 		const send = items.find((item) => item.value === 'send');
-		expect(send?.items?.[0].items?.map((item) => item.value)).toEqual(['send:arena:+new', 'send:arena:mood']);
+		expect(send?.items?.map((item) => item.value)).toEqual(['send:arena', 'send:raindrop:-1', 'send:readwise:reader']);
+		expect(send?.items?.[0].items?.map((item) => [item.value, !!item.checked])).toEqual([['send:arena:+new', false], ['send:arena:mood', true]]);
 		expect(items.find((item) => item.value === 'unplaced')?.checked).toBe(false);
 		expect(contextItems({ selection: [], tool: 'select', canUndo: false, canRedo: false, send: [] }).some((item) => item.value === 'send')).toBe(false);
 	});
