@@ -18,6 +18,8 @@ export interface TableMenuItem {
 	keepOpen?: boolean;
 	/** Shown with a check: already true of what is selected, such as a place it is in. */
 	checked?: boolean;
+	/** Opens on another site, in a new tab: shown with an arrow out. */
+	outlink?: boolean;
 	/** Items that open beside this one. */
 	items?: TableMenuItem[];
 }
@@ -302,7 +304,7 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 	}
 	if (state.send?.length && state.selection.length) {
 		const send = (item: TableMenuItem): TableContextItem => ({
-			value: `send:${item.value}`, label: item.label, ...(item.icon ? { icon: item.icon } : {}), ...(item.detail ? { hint: item.detail } : {}), ...(item.group ? { group: item.group } : {}),
+			value: `send:${item.value}`, label: item.outlink ? `${item.label} ↗` : item.label, ...(item.icon ? { icon: item.icon } : {}), ...(item.detail ? { hint: item.detail } : {}), ...(item.group ? { group: item.group } : {}),
 			...(item.checked ? { checked: true } : {}), ...(item.items ? { items: item.items.map(send) } : {})
 		});
 		items.push({ value: 'send', label: 'Send to', icon: 'send', items: state.send.map(send) });

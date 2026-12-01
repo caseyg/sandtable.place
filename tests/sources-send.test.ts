@@ -143,8 +143,8 @@ describe('the Send to menu', () => {
 		const menu = sendMenu(found, [{ url: 'https://example.com/' }], here);
 		expect(menu[0]).toMatchObject({ checked: true, detail: 'Mood' });
 		expect(menu[0].items?.map((one) => [one.value, !!one.checked])).toEqual([['open:https://www.are.na/block/9', false], ['arena:+new', false], ['arena:mood', true]]);
-		expect(menu[1]).toMatchObject({ value: 'open:https://app.raindrop.io/my/5/item/7', checked: true, detail: 'Reading, Design · Open' });
-		expect(menu[2]).toMatchObject({ value: 'open:https://read.readwise.io/read/abc', checked: true, detail: 'Saved · Open' });
+		expect(menu[1]).toMatchObject({ value: 'open:https://app.raindrop.io/my/5/item/7', checked: true, detail: 'Reading, Design', outlink: true });
+		expect(menu[2]).toMatchObject({ value: 'open:https://read.readwise.io/read/abc', checked: true, detail: 'Saved', outlink: true });
 		expect(sendMenu(found, [{ url: 'https://example.com/' }], [{ source: 'raindrop', places: [] }])[1]).toMatchObject({ value: 'raindrop:-1', checked: true, detail: 'Saved' });
 	});
 

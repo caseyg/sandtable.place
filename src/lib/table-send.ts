@@ -84,7 +84,7 @@ export function sendMenu(destinations: SendDestination[], items: SendItem[], her
 			return [{
 				value: source, label, ...checked, ...(there?.places.length ? { detail: there.places.join(', ') } : {}),
 				items: [
-					...(there?.open ? [{ value: `${OPEN}${there.open}`, label: 'Open on Are.na', icon: 'link' as const }] : []),
+					...(there?.open ? [{ value: `${OPEN}${there.open}`, label: 'Open on Are.na', outlink: true }] : []),
 					...(making ? [{ value: `arena:${NEW_CHANNEL}`, label: 'New channel…', icon: 'plus' as const }] : []),
 					...places.map((place) => ({ value: `arena:${place.id}`, label: place.name, group: 'Channels', ...(inside.has(place.name) ? { checked: true } : {}) }))
 				]
@@ -94,7 +94,7 @@ export function sendMenu(destinations: SendDestination[], items: SendItem[], her
 		if (!items.some((item) => canKeep(source, place, item))) return [];
 		if (there) {
 			const detail = source === 'raindrop' ? there.places.join(', ') || 'Saved' : 'Saved';
-			return [{ value: there.open ? `${OPEN}${there.open}` : `${source}:${place}`, label, detail: there.open ? `${detail} · Open` : detail, checked: true }];
+			return [{ value: there.open ? `${OPEN}${there.open}` : `${source}:${place}`, label, detail, checked: true, ...(there.open ? { outlink: true } : {}) }];
 		}
 		return [{ value: `${source}:${place}`, label, detail: source === 'raindrop' ? 'Unsorted' : place === 'reader' ? 'Reader' : 'Highlights' }];
 	});

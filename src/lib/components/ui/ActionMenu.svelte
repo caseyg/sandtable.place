@@ -14,6 +14,8 @@
 		disabled?: boolean;
 		/** Shown with a check, as something already true (a place the selection is in). */
 		checked?: boolean;
+		/** Opens somewhere else (a page on another site), shown with an arrow out. */
+		outlink?: boolean;
 		/** Picking it leaves the menu open, for things worth trying one after another. */
 		keepOpen?: boolean;
 		/** Makes the item open a second menu beside it, of these. */
@@ -122,6 +124,7 @@
 	{#if hasIcons}<MenuItemIcon class="action-menu-icon">{#if item.icon}<Icon name={item.icon} size={16} />{/if}</MenuItemIcon>{/if}
 	<span class="action-menu-label">{item.label}</span>
 	{#if item.detail}<span class="action-menu-detail">{item.detail}</span>{/if}
+	{#if item.outlink}<span class="action-menu-out" aria-label="opens in a new tab"><Icon name="external" size={14} /></span>{/if}
 {/snippet}
 
 {#snippet row(item: ActionItem)}
@@ -254,6 +257,11 @@
 		white-space: nowrap;
 	}
 
+	.action-menu-out {
+		display: inline-flex;
+		flex: none;
+		color: var(--text-muted);
+	}
 	.action-menu-current {
 		display: flex;
 		flex: none;
