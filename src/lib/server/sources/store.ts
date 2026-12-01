@@ -39,8 +39,10 @@ export interface SourceStoreEnv extends EmbedEnv {
 const CONTINUE_AFTER = 12;
 /** Set while a sync the owner asked for is under way. */
 const MANUAL = 'sync:manual';
-/** Set until the round a forced sync asked for has begun. */
+/** Set until the round a forced sync asked for has begun: `true` for every source now, `'live'` for those not synced in the last minute. */
 const FORCED = 'sync:forced';
+/** Minutes between passes of one source while a table is watching for new saves (live mode). */
+const LIVE_EVERY_MINUTES = 1;
 /** How many more pictures the owner asked to have read for their words; none are read in bulk without it. */
 const READ_BUDGET = 'read:budget';
 /** A trial's worth of pictures; a larger ask is for them all. */
@@ -373,17 +375,23 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	 * Asks for syncing to carry on. The work itself is done in the object's alarm, never in this
 	 * call: a caller that goes away (a request that has answered, a cron run that has ended) takes
 	 * its call's work with it, which once left a first copy stuck after one page.
-	 * `force` starts a pass even when one finished a moment ago.
+	 * `force` starts a pass even when one finished a moment ago. `live` is a table watching for new
+	 * saves: a round soon, in which each source that wasn't synced in the last minute is.
 	 */
-	async tick(options: { force?: boolean } = {}): Promise<SyncReport[]> {
+	async tick(options: { force?: boolean; live?: boolean } = {}): Promise<SyncReport[]> {
 		// Only production syncs by itself (`SOURCES_SYNC`). Anywhere else, such as a branch preview, a sync runs
 		// when the owner asks for one, and then carries on until that pass is done: every copy of the
 		// site syncing on its own would spend the services' rate limits many times over.
 		if (options.force) { this.index.setState(MANUAL, true); this.index.setState(FORCED, true); }
+		else if (options.live && this.index.state<boolean>(INDEXING) === true && this.index.state<boolean | 'live'>(FORCED) !== true) {
+			// Watching is asking, on a preview too: one round, of syncing only. A forced round already asked for stays forced.
+			this.index.setState(FORCED, 'live');
+		}
 		if (this.index.state<boolean>(INDEXING) !== true) return [];
-		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) return [];
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && !options.live) return [];
 		const due = await this.ctx.storage.getAlarm();
-		if (options.force || due === null) await this.ctx.storage.setAlarm(Date.now() + 100);
+		// A round already coming within a few seconds does for a live one.
+		if (options.force || due === null || (options.live && due > Date.now() + 5000)) await this.ctx.storage.setAlarm(Date.now() + 100);
 		return [];
 	}
 
@@ -397,7 +405,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return page;
 	}
 
-	private async round(force: boolean): Promise<SyncReport[]> {
+	private async round(force: boolean | 'live'): Promise<SyncReport[]> {
 		const raw = this.env.STATE as RawStore | undefined;
 		const reports: SyncReport[] = [];
 		for (const plugin of SOURCE_PLUGINS) {
@@ -405,7 +413,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!plugin.configured(context.link)) continue;
 			this.index.setState(DOING, `sync:${plugin.id}`);
 			// One source's trouble is its own: the others still get their turn.
-			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
+			const report = await syncSource(plugin, { index: this.index, context, raw, everyMinutes: force === 'live' ? LIVE_EVERY_MINUTES : force ? 0 : 10, budgetMs: 12_000, maxSteps: 1 }).catch((error): SyncReport => {
 				console.error(JSON.stringify({ event: 'source_sync_failed', source: plugin.id, error: (error as Error)?.name, message: String((error as Error)?.message ?? '').slice(0, 160) }));
 				return { source: plugin.id, steps: 0, added: 0, changed: 0, removed: 0, done: false, failed: true };
 			});
@@ -414,6 +422,13 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			if (!report.skipped) console.log(JSON.stringify({ event: 'source_sync', ...report }));
 		}
 		const fetching = reports.some((report) => !report.done && !report.failed && !report.busy);
+		// A table watching for new saves asks about once a minute: its round only syncs, and sets off no
+		// rounds of its own after it (pages, likeness and pictures wait for the cron or a sync someone asked
+		// for). Only a pass that has more pages to fetch carries on, as any pass does.
+		if (force === 'live' && !this.index.state<boolean>(MANUAL)) {
+			if (fetching && this.env.SOURCES_SYNC === 'true') await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
+			return reports;
+		}
 		// Pages and likeness wait until every source has what it can fetch for now: the copy itself comes first, and
 		// the two kinds of work never share the Worker's memory in one round.
 		this.index.setState(DOING, 'pages');
@@ -523,14 +538,15 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	/** A round of syncing: each source a few steps, then a few thin links' pages, then a batch of embeddings. Alarms never overlap, so neither do rounds. */
 	async alarm(): Promise<void> {
 		if (this.index.state<boolean>(INDEXING) !== true) return;
-		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL)) {
+		const asked = this.index.state<boolean | 'live'>(FORCED);
+		if (this.env.SOURCES_SYNC !== 'true' && !this.index.state<boolean>(MANUAL) && asked !== 'live') {
 			// Where nothing syncs by itself (a preview), pictures asked for are still read, and nothing else is set off.
 			const more = await this.readRound().catch(() => false);
 			this.index.setState(DOING, '');
 			if (more) await this.ctx.storage.setAlarm(Date.now() + NEXT_AFTER * 1000);
 			return;
 		}
-		const force = this.index.state<boolean>(FORCED) === true;
+		const force = asked === true ? true : asked === 'live' ? 'live' : false;
 		if (force) this.index.setState(FORCED, false);
 		const died = this.index.state<string>(DOING);
 		if (died) console.error(JSON.stringify({ event: 'source_round_died', during: died }));

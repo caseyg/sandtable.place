@@ -24,7 +24,9 @@ const PRIVATE = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex
  * site's own copy of the picture saved from that address, exactly as it was fetched, or 404.
  *
  * `POST` starts a sync; with a JSON body `{ read: <count> }` it instead has the words read in that
- * many more stored pictures (0 stops), which is never done in bulk unasked.
+ * many more stored pictures (0 stops), which is never done in bulk unasked. With `{ live: true }`
+ * (a table watching for new saves) it asks for a round soon that syncs each source not synced in the
+ * last minute, and answers at once; what came in is then listed with `?since=`.
  */
 const feedItem = (hit: SourceHit): FeedItem | null => (isFeedSource(hit.source) && hit.saved ? { block: sourceBlock(hit), at: hit.saved, source: hit.source } : null);
 const isoTime = (value: string | null) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined);
@@ -78,7 +80,13 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (session instanceof Response) return session;
 	const backend = sourceBackend(platform?.env, session.id);
 	if (!backend) return Response.json({ error: 'The source cache isn’t set up here.' }, { status: 503, headers: PRIVATE });
-	const asked = request.headers.get('content-type')?.includes('json') ? ((await request.json().catch(() => null)) as { read?: unknown } | null) : null;
+	const asked = request.headers.get('content-type')?.includes('json') ? ((await request.json().catch(() => null)) as { read?: unknown; live?: unknown } | null) : null;
+	if (asked?.live === true) {
+		const asking = backend.tick({ live: true }).catch(() => []);
+		(platform as { ctx?: ExecutionContext } | undefined)?.ctx?.waitUntil(asking);
+		await asking;
+		return Response.json({ available: true, live: true }, { headers: PRIVATE });
+	}
 	if (typeof asked?.read === 'number' && Number.isFinite(asked.read)) {
 		const pictures = await backend.readPictures(Math.min(Math.max(Math.floor(asked.read), 0), 100_000)).catch(() => null);
 		return Response.json(pictures ? { available: true, pictures } : { available: true, updating: true }, { status: pictures ? 200 : 503, headers: PRIVATE });

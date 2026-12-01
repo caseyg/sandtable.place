@@ -14,7 +14,8 @@
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 	import { hashItem } from '$lib/table-search';
 	import { withOwnerSources } from '$lib/table-sources';
-	import { likeKey, recentFeed, similarBlocks, type LikeThing } from '$lib/table-feed';
+	import { likeKey, recentFeed, similarBlocks, type FeedItem, type LikeThing } from '$lib/table-feed';
+	import { LiveSaves } from '$lib/live-saves.svelte';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
 	import type { TableBars } from '$lib/table-bars';
 	import type { TableCamera } from '$lib/table-camera';
@@ -25,7 +26,7 @@
 	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage } from '$lib/table-render';
 	/** Sandtable has no wiki: no block's page is read through one. */
 	const wikiHref = () => null;
-	import { blockKey, isBlockKind, type Block, type LinkAs, type TableSummary } from '$lib/tables';
+	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { Call } from '$lib/call.svelte';
 	import { callIce, callInvite, callRoom } from '$lib/call-client';
@@ -78,6 +79,39 @@
 	const pinned = $derived(pinnedWanted && !narrow);
 	// The week's feed: what the signed-in person saved lately, from their own copy.
 	const recent = $derived(recentFeed({ saves: !!session?.user }));
+
+	/**
+	 * Live mode: while it is on, what the signed-in person saves elsewhere turns up in Recent within
+	 * a minute or so, and, if they chose, is set down on the table, each next to the one before.
+	 */
+	const live = new LiveSaves({ csrf: () => session?.csrf ?? '', onfresh: setDownFresh });
+	/** The last thing live mode set down: the next goes beside it. */
+	let liveLast: Block | undefined;
+	function setDownFresh(items: FeedItem[]) {
+		if (!live.add || !working || !api) return;
+		const there = placedTest(view.placed);
+		const blocks = items.map((item) => item.block).filter((block) => !there(block));
+		if (!blocks.length) return;
+		api.addBlocks(blocks, undefined, { near: liveLast, select: false, columns: Math.min(blocks.length, 4) });
+		liveLast = blocks[blocks.length - 1];
+	}
+	// Only someone signed in has saves to watch; leaving the table stops it.
+	$effect(() => {
+		if (!session?.user) live.stop();
+	});
+	onMount(() => {
+		const back = () => window.document.visibilityState === 'visible' && live.poke();
+		window.document.addEventListener('visibilitychange', back);
+		return () => {
+			window.document.removeEventListener('visibilitychange', back);
+			live.stop();
+		};
+	});
+	/** Opens the Add menu on Recent, where live mode is switched and shows what it found. */
+	function showRecent() {
+		pickerTab = 'recent';
+		showAdding(true);
+	}
 
 	function remember(showing = adding) {
 		try {
@@ -1147,6 +1181,7 @@
 					pdf={isPdf(source)}
 					{shooting}
 					{recent}
+					live={session.user ? live : undefined}
 					similar={session.user && data.ai?.similar ? ownerSimilar : undefined}
 					{pinned}
 					onpin={pin}
@@ -1158,6 +1193,14 @@
 					ongoto={goTo}
 					onclose={() => showAdding(false)}
 				/>
+			</div>
+		{/if}
+		{#if live.on && !(adding && pickerTab === 'recent')}
+			<!-- Live mode carries on with the Add menu closed: this says so, and opens Recent. -->
+			<div class="dock dock--live">
+				<button type="button" class="live-pill" onclick={showRecent} title="Watching for new saves{live.add ? ' and adding them to the table' : ''}. Open Recent">
+					<span class="live-dot" aria-hidden="true"></span>Live{#if live.found}<span class="live-count">{live.found} new</span>{/if}
+				</button>
 			</div>
 		{/if}
 		{#if openTranscript && transcriptView}
@@ -1229,6 +1272,51 @@
 		.dock--keys {
 			display: none;
 		}
+	}
+
+	/* Live mode, while the Add menu doesn't show it: a pill under the navigation, in the corner the call and the Add menu leave free. */
+	.dock--live {
+		top: calc(var(--nav-lane) + var(--space-4));
+		left: var(--nav-inset);
+	}
+
+	.live-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-1) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--bg-primary);
+		color: inherit;
+		font: inherit;
+		font-size: var(--fs-sm);
+		cursor: pointer;
+	}
+
+	.live-dot {
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		background: #e5484d;
+		animation: live-pulse 2s ease-in-out infinite;
+	}
+
+	@keyframes live-pulse {
+		50% {
+			opacity: 0.35;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.live-dot {
+			animation: none;
+		}
+	}
+
+	.live-count {
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
 	}
 
 	/* The Add menu kept open as a sidebar (a SidePanel down the right): the canvas ends beside it. */

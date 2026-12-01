@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { placedTest, type Block } from '$lib/tables';
 	import { FEED_RANGES, FEED_SOURCES, feedSources, groupByDay, rangeStart, timeLabel, type FeedItem, type FeedRange, type FeedSource } from '$lib/table-feed';
 	import SegmentedPill from '../ui/SegmentedPill.svelte';
 	import ToggleChip from '../ui/ToggleChip.svelte';
 	import BlockList from './BlockList.svelte';
+	import { FEED_REFRESH } from '$lib/live-saves';
+	import type { LiveSaves } from '$lib/live-saves.svelte';
 
 	interface Props {
 		/** Everything posted and saved since a time, from every source. */
@@ -17,21 +20,36 @@
 		range?: FeedRange;
 		/** The sources switched off. */
 		off?: FeedSource[];
+		/**
+		 * Live mode, for the signed-in owner: a switch to watch for new saves while the table is open,
+		 * and one to set them down on the table as they come in.
+		 */
+		live?: LiveSaves;
+		/** Milliseconds between quiet re-reads while the list shows; 0 never. */
+		every?: number;
 		/** The moment the days are counted back from, and the reader's time zone; for stories and tests. */
 		now?: Date;
 		timeZone?: string;
 	}
 
-	let { load, onadd, ongoto, placed = [], range = $bindable('7'), off = $bindable([]), now, timeZone }: Props = $props();
+	let { load, onadd, ongoto, placed = [], range = $bindable('7'), off = $bindable([]), live, every = FEED_REFRESH, now, timeZone }: Props = $props();
 
 	let items = $state.raw<FeedItem[]>([]);
 	let phase = $state<'loading' | 'done' | 'failed'>('loading');
+	/** Bumped to read the list again quietly: what is listed stays until the new list is in. */
+	let again = $state(0);
 
-	// Each range is read afresh; only the latest one asked for is shown.
+	// Each range is read afresh; only the latest one asked for is shown. A quiet re-read (the same range,
+	// as time passes or live mode finds something) keeps the list showing and an old one if it fails.
 	let latest = 0;
+	let shownRange: FeedRange | undefined;
 	$effect(() => {
+		void again;
+		void live?.version;
 		const run = ++latest;
-		phase = 'loading';
+		const quiet = shownRange === range && untrack(() => phase) !== 'failed';
+		shownRange = range;
+		if (!quiet) phase = 'loading';
 		load(rangeStart(Number(range), now ?? new Date(), timeZone)).then(
 			(found) => {
 				if (run !== latest) return;
@@ -39,10 +57,23 @@
 				phase = 'done';
 			},
 			() => {
-				if (run === latest) phase = 'failed';
+				if (run === latest && !quiet) phase = 'failed';
 			}
 		);
 	});
+
+	// Saves made elsewhere show up while the list is open: read again every little while, and when the tab comes back.
+	$effect(() => {
+		if (!every) return;
+		const timer = setInterval(() => document.visibilityState === 'visible' && again++, every);
+		const back = () => document.visibilityState === 'visible' && again++;
+		document.addEventListener('visibilitychange', back);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', back);
+		};
+	});
+	const clock = (at: Date) => timeLabel(at.toISOString(), timeZone);
 
 	const onTable = $derived(placedTest(placed));
 	// A pill for each source that has something in this range, with how many.
@@ -62,7 +93,8 @@
 <!--
 	What was posted and saved lately, for a roundup: the site's posts and Casey's Are.na, Raindrop
 	and Readwise as one list, a group for each day, newest first. The pills (a source's emoji and
-	how many it has) switch sources off and on.
+	how many it has) switch sources off and on. It reads itself again every little while, so what is
+	saved elsewhere turns up; Live asks for the sources to be synced about once a minute.
 -->
 <div class="block-feed">
 	<div class="controls">
@@ -77,6 +109,19 @@
 			</div>
 		{/if}
 	</div>
+	{#if live}
+		<div class="live" class:on={live.on}>
+			<ToggleChip bind:pressed={() => live.on, (on) => live.set(on)} title={live.on ? 'Stop watching for new saves' : 'Watch for new saves while this table is open, checking about once a minute'}>
+				<span class="dot" aria-hidden="true"></span>Live
+			</ToggleChip>
+			{#if live.on}
+				<ToggleChip bind:pressed={() => live.add, (on) => (live.add = on)} title="Set each new save down on the table as it comes in">Add to table</ToggleChip>
+				<p class="live-note" role="status">
+					{#if live.found}{live.found} new since {clock(live.since!)}{:else if live.looked}Watching · checked {clock(live.looked)}{:else}Watching for new saves…{/if}
+				</p>
+			{/if}
+		</div>
+	{/if}
 	{#if phase === 'loading' && !items.length}<p class="hint" role="status">Reading…</p>{/if}
 	<BlockList {groups} {onadd} {ongoto} {empty} busy={phase === 'loading'} />
 </div>
@@ -112,6 +157,51 @@
 	.pill-count {
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	/* Live mode: a switch, and what it has found. */
+	.live {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+		margin: 0 0 var(--space-1);
+	}
+
+	.live :global(.toggle-chip) {
+		align-items: center;
+		padding: 2px var(--space-2);
+	}
+
+	.dot {
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		background: var(--text-muted);
+	}
+
+	.live.on .dot {
+		background: var(--color-live, #e5484d);
+		animation: live-pulse 2s ease-in-out infinite;
+	}
+
+	@keyframes live-pulse {
+		50% {
+			opacity: 0.35;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.live.on .dot {
+			animation: none;
+		}
+	}
+
+	.live-note {
+		flex-basis: 100%;
+		margin: 0;
+		color: var(--text-muted);
+		font-size: var(--fs-xs);
 	}
 
 	.hint {

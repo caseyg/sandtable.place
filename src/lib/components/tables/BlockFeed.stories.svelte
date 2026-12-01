@@ -4,6 +4,7 @@
 	import { blockKey, type Block } from '$lib/tables';
 	import type { FeedItem } from '$lib/table-feed';
 	import BlockFeed from './BlockFeed.svelte';
+	import { LiveSaves } from '$lib/live-saves.svelte';
 
 	const { Story } = defineMeta({ title: 'Tables/BlockFeed', component: BlockFeed, tags: ['!autodocs'] });
 
@@ -12,6 +13,11 @@
 	const timeZone = 'America/New_York';
 	const load = async (since: Date): Promise<FeedItem[]> => feedItems(now).filter((item) => Date.parse(item.at) >= since.getTime());
 	const add = (added: Block[]) => console.log('add', added);
+	// Live mode with nothing behind it: asking and looking answer with nothing new.
+	const quiet = (async () => Response.json({ total: 0, items: [] })) as unknown as typeof fetch;
+	const watching = new LiveSaves({ csrf: () => '', onfresh: () => {}, fetcher: quiet });
+	watching.set(true);
+	const idle = new LiveSaves({ csrf: () => '', onfresh: () => {}, fetcher: quiet });
 	const frame = 'width: 22rem; height: 36rem; padding: var(--space-4); border: 1px solid var(--border); display: flex;';
 </script>
 
@@ -41,4 +47,14 @@
 
 <Story asChild name="Reading">
 	<div style={frame}><BlockFeed load={() => new Promise(() => {})} onadd={add} {now} {timeZone} /></div>
+</Story>
+
+<!-- The owner's Recent has a Live switch: off, until they turn it on. -->
+<Story asChild name="Live, off">
+	<div style={frame}><BlockFeed {load} onadd={add} live={idle} {now} {timeZone} /></div>
+</Story>
+
+<!-- Watching for new saves, with the switch to set them down on the table as they come in. -->
+<Story asChild name="Live, watching">
+	<div style={frame}><BlockFeed {load} onadd={add} live={watching} {now} {timeZone} /></div>
 </Story>

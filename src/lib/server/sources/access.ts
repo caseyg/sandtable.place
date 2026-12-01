@@ -40,7 +40,7 @@ export interface SourceBackend {
 	pictureFailures?(): Promise<PictureFailures> | PictureFailures;
 	/** Has up to `count` more stored pictures read (0 stops). */
 	readPictures(count: number): Promise<PictureReading>;
-	tick(options?: { force?: boolean }): Promise<SyncReport[]>;
+	tick(options?: { force?: boolean; live?: boolean }): Promise<SyncReport[]>;
 	overview?(): Promise<SourceOverview> | SourceOverview;
 	link?(owner: string, given: LinkGiven): Promise<SourceOverview>;
 	unlink?(owner: string, source: SourceId): Promise<SourceOverview>;
