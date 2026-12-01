@@ -1,9 +1,10 @@
 /**
  * Dropping onto a block. Something carried over a block and let go there makes an area of that
  * block with the dropped thing inside it (`nestInArea` in `./areaStacks`), in the same step to undo
- * as the drag. In mind map mode, where arrows are the structure, the older habit holds instead: a
- * picture, a block or a sticky let go on a sticky note is tied to it by an arrow (from the note to
- * what was dropped) and set down beside it.
+ * as the drag. In mind map mode, where arrows are the structure, a drop moves a node instead, as
+ * MindNode does: whatever is let go on a node (a text block, a sticky, a picture, a block) leaves
+ * the node it hung from and hangs from this one, with everything under it, and both trees are set
+ * out again. A node can't be dropped on one of its own children.
  */
 import { getArrowBindings, type Editor, type TLArrowShape, type TLEventInfo, type TLNoteShape, type TLShape, type TLShapeId } from 'tldraw';
 import { BLOCK_SHAPE } from '$lib/tables';
@@ -32,7 +33,7 @@ const NESTS = (shape: TLShape) => JOINS(shape) || shape.type === 'text' || shape
  * takes the drop and its ends along the line don't: let go there, a thing joins the line beside it.
  */
 export function dropTarget(editor: Editor, point: { x: number; y: number }, carried: TLShapeId[], deps: DropLinkDeps): TLShape | undefined {
-	if (deps.joins?.(editor)) return carried.every((id) => JOINS(editor.getShape(id)!)) ? noteAt(editor, point, carried) : undefined;
+	if (deps.joins?.(editor)) return carried.every((id) => isNode(editor.getShape(id))) ? nodeAt(editor, point, [...carried, ...descendantsOf(editor, carried)]) : undefined;
 	const things = carried.map((id) => editor.getShape(id)).filter((shape): shape is TLShape => !!shape);
 	if (!things.every(NESTS)) return undefined;
 	const under = editor.getCurrentPageShapesSorted().findLast((shape) => shape.type !== 'frame' && !['arrow', 'draw', 'line', 'highlight'].includes(shape.type) && !carried.includes(shape.id) && !!editor.getShapePageBounds(shape)?.containsPoint(point));
@@ -47,7 +48,7 @@ export function dropTarget(editor: Editor, point: { x: number; y: number }, carr
 
 /** Things already on the table, let go on a block: an area is made of it with them inside, or, where drops join, they are tied to the note. */
 export function dropOnto(editor: Editor, ids: TLShapeId[], target: TLShapeId, deps: DropLinkDeps): boolean {
-	if (deps.joins?.(editor)) return joinToNote(editor, ids, target, deps);
+	if (deps.joins?.(editor)) return moveUnder(editor, ids, target, deps);
 	return !!nestInArea(editor, target, ids);
 }
 
@@ -61,6 +62,53 @@ const short = (id: string) => id.replace(/^shape:/, '');
  */
 export function noteAt(editor: Editor, point: { x: number; y: number }, carried: TLShapeId[] = []): TLNoteShape | undefined {
 	return editor.getCurrentPageShapesSorted().findLast((shape): shape is TLNoteShape => shape.type === 'note' && !carried.includes(shape.id) && !stacks(editor.getShape(shape.parentId as TLShapeId)) && !!editor.getShapePageBounds(shape)?.containsPoint(point));
+}
+
+/** What can be a node of a mind map: anything that takes up room. Arrows are its lines; drawings and areas aren't nodes. */
+const isNode = (shape: TLShape | undefined): shape is TLShape => !!shape && !['arrow', 'draw', 'line', 'highlight', 'frame'].includes(shape.type);
+
+/** The node under a point, topmost first, leaving out `carried`. A node in an area that stacks what it holds takes no drops. */
+function nodeAt(editor: Editor, point: { x: number; y: number }, carried: TLShapeId[]): TLShape | undefined {
+	return editor.getCurrentPageShapesSorted().findLast((shape) => isNode(shape) && !carried.includes(shape.id) && !stacks(editor.getShape(shape.parentId as TLShapeId)) && !!editor.getShapePageBounds(shape)?.containsPoint(point));
+}
+
+/** Arrows tied at both ends, as [from, to, arrow]. */
+function ties(editor: Editor): [TLShapeId, TLShapeId, TLShapeId][] {
+	return editor.getCurrentPageShapes().filter((shape): shape is TLArrowShape => shape.type === 'arrow').flatMap((arrow) => {
+		const ends = getArrowBindings(editor, arrow);
+		return ends.start && ends.end && ends.start.toId !== ends.end.toId ? [[ends.start.toId, ends.end.toId, arrow.id] as [TLShapeId, TLShapeId, TLShapeId]] : [];
+	});
+}
+
+/** Everything that hangs from these nodes by arrows, to any depth, leaving out the nodes themselves. */
+export function descendantsOf(editor: Editor, ids: TLShapeId[]): TLShapeId[] {
+	const links = ties(editor), found = new Set(ids), out: TLShapeId[] = [];
+	for (let grew = true; grew; ) {
+		grew = false;
+		for (const [from, to] of links) if (found.has(from) && !found.has(to)) { found.add(to); out.push(to); grew = true; }
+	}
+	return out;
+}
+
+/**
+ * Nodes moved under another, as MindNode moves them: the arrows that brought each one in from the
+ * node it hung from go, an arrow from the new parent takes their place, and the tree it left and
+ * the tree it joined are set out again. What hung from each comes with it.
+ */
+export function moveUnder(editor: Editor, ids: TLShapeId[], target: TLShapeId, deps: DropLinkDeps): boolean {
+	const moving = ids.filter((id) => id !== target && editor.getShape(id));
+	if (!moving.length || !editor.getShape(target)) return false;
+	const left: TLShapeId[] = [];
+	editor.run(() => {
+		for (const [from, to, arrow] of ties(editor)) {
+			if (!moving.includes(to) || from === target || moving.includes(from)) continue;
+			editor.deleteShapes([arrow]);
+			left.push(from);
+		}
+		joinToNote(editor, moving, target, deps);
+		for (const parent of new Set(left)) if (editor.getShape(parent)) deps.layOut?.(editor, parent);
+	});
+	return true;
 }
 
 /** Whether an arrow already runs between two things, either way. */
