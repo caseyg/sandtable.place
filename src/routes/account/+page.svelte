@@ -297,9 +297,10 @@
 	{/if}
 
 	<Section title="Your data">
-		<p>Download everything we keep for you: your account, your links (without the Readwise token), every copied item with its text, and your tables. It is one JSON Lines file.</p>
+		<p>Look through everything we keep for you, item by item, or download it: your account, your links (without the Readwise token), every copied item with its text, and your tables, as one JSON Lines file.</p>
 		<div class="actions">
-			<Button href="/api/sources/export" variant="secondary">Download my data</Button>
+			<Button href="/account/data/" variant="secondary">See what we keep</Button>
+			<Button href="/api/sources/export" variant="quiet">Download my data</Button>
 		</div>
 		<p>Deleting is immediate and can’t be undone. Nothing is held back afterwards.</p>
 		<div class="actions">

@@ -236,7 +236,7 @@
 			{:else}
 				<p class="found">
 					{survey.approximate ? 'About ' : ''}{count(survey.items)} items{survey.pictures ? `, ${count(survey.pictures)} with pictures` : ''}.
-					{#if copied}<span class="muted">{copied}</span>{/if}
+					{#if copied}<span class="muted">{copied}</span> <a class="browse" href="/account/data/?source={info.id}">See what’s kept</a>{/if}
 				</p>
 			{/if}
 
@@ -497,6 +497,10 @@
 	.found,
 	.muted {
 		margin: 0;
+	}
+
+	.browse {
+		white-space: nowrap;
 	}
 
 	.muted {

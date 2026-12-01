@@ -99,9 +99,10 @@
 			cookies.
 		</p>
 
-		<h2>Downloading and deleting</h2>
+		<h2>Looking, downloading and deleting</h2>
 		<p>
-			From <a href="/account/">your account</a> you can download everything kept for you as one file, remove one source (which deletes everything
+			<a href="/account/data/">What we keep</a> shows every copied item exactly as it is kept: its text, its picture and the words read in it,
+			its likeness numbers, and the record the service sent. From <a href="/account/">your account</a> you can download everything kept for you as one file, remove one source (which deletes everything
 			copied from it and, for Readwise, the token), delete all your sources, or delete your account along with every table you made.
 		</p>
 	</Prose>

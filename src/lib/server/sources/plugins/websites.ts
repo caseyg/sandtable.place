@@ -76,6 +76,8 @@ export const websites: SourcePlugin = {
 	name: 'Websites',
 	icon: '🌐',
 	configured: (link) => !!link?.urls?.length,
+	// Other people's sites: live mode looks at them once a minute, not every few seconds.
+	liveEverySeconds: 60,
 	async survey(original): Promise<SourceSurvey> {
 		const context = publicContext(original, 8 * 1024 * 1024);
 		const places: { id: string; name: string; count: number }[] = [];

@@ -13,7 +13,7 @@
  */
 import type { Block } from '../../tables';
 import { alike, readPending, similar, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type ReadUsage, type SimilarOptions } from './embed';
-import type { SearchOptions, SearchResult, SourceHit, SourceIndex, StoredDocument } from './index';
+import type { SearchOptions, SearchResult, SourceHit, SourceIndex, StoredBrief, StoredDocument, StoredRecord } from './index';
 import type { KeptPicture } from './pictures';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { syncStatus, type SyncReport } from './sync';
@@ -49,7 +49,11 @@ export interface SourceBackend {
 	choose?(owner: string, source: SourceId, scope: unknown): Promise<void>;
 	start?(owner: string): Promise<SourceOverview>;
 	pause?(owner: string): Promise<SourceOverview>;
-	exportPage?(after: number): Promise<{ next: number | null; documents: Record<string, unknown>[] }> | { next: number | null; documents: Record<string, unknown>[] };
+	exportPage?(after: number, options?: { source?: string; numbers?: boolean }): Promise<{ next: number | null; documents: StoredRecord[] }> | { next: number | null; documents: StoredRecord[] };
+	/** A page of what is kept, to look through, for the owner alone. */
+	browse?(options: { source?: string; query?: string; limit?: number; offset?: number }): Promise<{ total: number; items: (SourceHit & StoredBrief)[] }> | { total: number; items: (SourceHit & StoredBrief)[] };
+	/** One document whole, as kept, for the owner alone. */
+	stored?(key: string): Promise<StoredRecord | null> | StoredRecord | null;
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
 	/** Where the person can send things from a table (`send.ts`). */

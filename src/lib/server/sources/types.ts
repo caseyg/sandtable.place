@@ -152,6 +152,11 @@ export interface SourcePlugin {
 	 * is asked for again with the same state.
 	 */
 	sync(context: SyncContext, state: SyncState): Promise<SyncStep>;
+	/**
+	 * Seconds between passes while a table is watching for new saves (live mode); 3 when absent. Longer for a
+	 * source whose service asks for fewer requests, or that is someone else's site.
+	 */
+	liveEverySeconds?: number;
 }
 
 /** A look at a source before it is copied. Counts may be estimates (`approximate`). */

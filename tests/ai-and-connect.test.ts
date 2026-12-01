@@ -100,6 +100,33 @@ describe('linking a source by signing in', () => {
 		await expect(finishConnect(env(db), origin, 'u1', 'arena', new URLSearchParams({ error: 'access_denied', state }), arena([]))).rejects.toThrow('nothing was linked');
 	});
 
+	test('Raindrop: a token asked for at the API host, a redirect followed only within raindrop.io', async () => {
+		const db = memoryD1();
+		await person(db, 'u1');
+		const keys = { ...env(db), RAINDROP_CLIENT_ID: 'id', RAINDROP_CLIENT_SECRET: 'secret' };
+		const state = new URL(await startConnect(keys, origin, 'u1', 'raindrop')).searchParams.get('state')!;
+		const posted: string[] = [];
+		const fetcher = async (url: string, init?: RequestInit) => {
+			if (init?.method === 'POST') {
+				posted.push(url);
+				expect(init.redirect).toBe('manual');
+				if (url === 'https://api.raindrop.io/v1/oauth/access_token') return new Response(null, { status: 307, headers: { location: 'https://api.raindrop.io/v1/oauth/token-moved' } });
+				return Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 1209599 });
+			}
+			return Response.json({ user: { _id: 7, fullName: 'Someone' } });
+		};
+		const done = await finishConnect(keys, origin, 'u1', 'raindrop', new URLSearchParams({ code: 'c', state }), fetcher);
+		expect(posted).toEqual(['https://api.raindrop.io/v1/oauth/access_token', 'https://api.raindrop.io/v1/oauth/token-moved']);
+		expect(done).toMatchObject({ account: 'Someone', auth: { token: 'a', refresh: 'r', id: '7' } });
+
+		// A redirect anywhere else is not followed: the secret stays put, and the sign-in fails.
+		posted.length = 0;
+		const state2 = new URL(await startConnect(keys, origin, 'u1', 'raindrop')).searchParams.get('state')!;
+		const away = async (url: string, init?: RequestInit) => (init?.method === 'POST' ? (posted.push(url), new Response(null, { status: 302, headers: { location: 'https://evil.example/token' } })) : Response.json({}));
+		await expect(finishConnect(keys, origin, 'u1', 'raindrop', new URLSearchParams({ code: 'c', state: state2 }), away)).rejects.toBeInstanceOf(ConnectError);
+		expect(posted).toEqual(['https://api.raindrop.io/v1/oauth/access_token']);
+	});
+
 	test('Are.na and Raindrop need their apps set up', async () => {
 		const db = memoryD1();
 		await person(db, 'u1');
