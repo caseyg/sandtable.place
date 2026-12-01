@@ -29,7 +29,8 @@ describe('sound on a call', () => {
 describe('what the page says', () => {
 	test('each stop has a sentence and a way back', () => {
 		expect(stopMessage({ what: 'live', why: 'idle' })).toEqual({ text: 'Live was paused: nothing new was saved and nobody used this table for 20 minutes.', action: 'Resume Live' });
-		expect(stopMessage({ what: 'live', why: 'left' }).text).toBe('Live stopped when you left this table.');
+		// Live left on is picked up again on the next visit: the toast only says so.
+		expect(stopMessage({ what: 'live', why: 'left' }).action).toBeUndefined();
 		expect(stopMessage({ what: 'call', why: 'alone' }).text).toBe('You left the call: nobody else was on it for 5 minutes.');
 		expect(stopMessage({ what: 'call', why: 'quiet' }).text).toBe('You left the call: nothing was heard on it for 15 minutes.');
 		expect(stopMessage({ what: 'call', why: 'left', others: 2 }).text).toBe('You left the call when you left this table. 2 people are still on it.');

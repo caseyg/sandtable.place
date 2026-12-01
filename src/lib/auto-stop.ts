@@ -63,11 +63,12 @@ export type StopReason =
 	| { what: 'call'; why: 'alone' | 'quiet' | 'left'; others?: number };
 
 /** What the page says about a stop, and the button that undoes it. */
-export function stopMessage(stop: StopReason): { text: string; action: string } {
+/** Live stopped by leaving the table needs no button: coming back to the table turns it on again by itself (Casey, 2026-12-01). */
+export function stopMessage(stop: StopReason): { text: string; action?: string } {
 	if (stop.what === 'live') {
 		return stop.why === 'idle'
 			? { text: `Live was paused: nothing new was saved and nobody used this table for ${minutes(LIVE_IDLE_MS)}.`, action: 'Resume Live' }
-			: { text: 'Live stopped when you left this table.', action: 'Turn Live back on' };
+			: { text: 'Live is back on. It stopped while you were away from this table, and picked up again when you came back.' };
 	}
 	if (stop.why === 'alone') return { text: `You left the call: nobody else was on it for ${minutes(CALL_ALONE_MS)}.`, action: 'Rejoin' };
 	if (stop.why === 'quiet') return { text: `You left the call: nothing was heard on it for ${minutes(CALL_QUIET_MS)}.`, action: 'Rejoin' };

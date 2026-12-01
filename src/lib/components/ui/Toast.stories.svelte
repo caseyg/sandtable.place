@@ -33,45 +33,35 @@
 	</div>
 </Story>
 
-{#snippet table(children: import('svelte').Snippet)}
-	<div class="scene">
-		{@render children()}
-	</div>
-{/snippet}
-
 <!-- On a table, before: back after an hour away, still on a call with nobody, Live still asking every few seconds. -->
 <Story name="On a table, before" asChild>
-	{#snippet body()}
+	<div class="scene">
 		<div class="pill"><span class="dot"></span>Live</div>
 		<div class="dock"><CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} oninvite={async () => ''} /></div>
-	{/snippet}
-	{@render table(body)}
+	</div>
 </Story>
 
 <!-- On a table, after: the call was left after five minutes alone, and the toast says so. -->
 <Story name="On a table, after (call)" asChild>
-	{#snippet body()}
+	<div class="scene">
 		<div class="dock"><CallDock status="open" role="owner" people={[]} self={{ name: 'You', audio: false, video: false }} oninvite={async () => ''} /></div>
 		<div class="toast-dock"><Toast text={alone.text} action={alone.action} onaction={() => {}} onclose={() => {}} /></div>
-	{/snippet}
-	{@render table(body)}
+	</div>
 </Story>
 
 <!-- On a table, after: Live paused itself, and the toast says so. -->
 <Story name="On a table, after (Live)" asChild>
-	{#snippet body()}
+	<div class="scene">
 		<div class="toast-dock"><Toast text={idle.text} action={idle.action} onaction={() => {}} onclose={() => {}} /></div>
-	{/snippet}
-	{@render table(body)}
+	</div>
 </Story>
 
 <!-- A minute before leaving, with others on the call and nobody talking. -->
 <Story name="On a table, warning" asChild>
-	{#snippet body()}
+	<div class="scene">
 		<div class="dock"><CallDock status="joined" role="owner" people={[robin]} self={{ name: 'You', audio: true, video: false }} oninvite={async () => ''} /></div>
 		<div class="toast-dock"><Toast text={warnMessage('quiet')} action="Stay on" onaction={() => {}} /></div>
-	{/snippet}
-	{@render table(body)}
+	</div>
 </Story>
 
 <style>

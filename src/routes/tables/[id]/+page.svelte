@@ -436,10 +436,10 @@
 	function undoStop() {
 		const was = stopped;
 		stopped = undefined;
-		if (was?.what === 'live' && session?.user) live.set(true);
+		if (was?.what === 'live' && was.why === 'idle' && session?.user) live.set(true);
 		if (was?.what === 'call' && call.status === 'open') void call.join({ name: callAs === 'owner' ? session?.user?.name || call.name : call.name });
 	}
-	const canUndoStop = $derived(stopped?.what === 'live' ? !!session?.user : call.status === 'open' && !call.full);
+	const canUndoStop = $derived(stopped?.what === 'live' ? stopped.why === 'idle' && !!session?.user : call.status === 'open' && !call.full);
 	// A toast goes by itself half a minute after it has been seen; one put up while the tab was hidden waits for it to come back.
 	$effect(() => {
 		if (!stopped) return;
@@ -455,13 +455,22 @@
 			window.document.removeEventListener('visibilitychange', arm);
 		};
 	});
+	/** Live was on when this table was last left: it starts again once the person is known to be signed in. */
+	let resumeLive = $state(false);
+	$effect(() => {
+		if (!resumeLive || !session?.user) return;
+		resumeLive = false;
+		untrack(() => live.set(true));
+	});
 	/** What is on as the page goes: kept up to date here, since by the time the page has gone the call has been closed. */
 	let onNow = { live: false, call: false };
 	$effect(() => { onNow = { live: live.on, call: call.joined }; });
 	onMount(() => {
 		const left = takeLeft(kept, id);
 		if (left?.call) stopped = { what: 'call', why: 'left' };
+		// Coming back to a table left with Live on carries it on (Casey, 2026-12-01); the toast says so.
 		else if (left?.live) stopped = { what: 'live', why: 'left' };
+		if (left?.live) resumeLive = true;
 		// Someone using the page keeps Live going.
 		const touch = () => live.touch();
 		const kinds = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
