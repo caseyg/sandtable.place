@@ -164,8 +164,8 @@
 		<button type="button" aria-expanded={open} aria-controls="{info.id}-source" onclick={() => (open = !open)}>
 			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
 			<span class="chips">
-				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise">Private, only you see it</Chip>{/if}
-				{#if paused}<Chip variant="soft">Needs signing in</Chip>{:else if linked}<Chip variant="soft">Linked</Chip>{/if}
+				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
+				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
 			</span>
 			<span class="brief">{brief}</span>
 			<span class="mark" aria-hidden="true"><Icon name="chevron" size={14} /></span>
@@ -342,6 +342,17 @@
 		gap: var(--space-1);
 		min-width: 0;
 		font-weight: 400;
+	}
+
+	/* Linked is green with a tick; needing attention is amber with a warning sign. Each says so in words too. */
+	.chips :global(.state-ok) {
+		background: #17663a;
+		color: white;
+	}
+
+	.chips :global(.state-warn) {
+		background: #f5c542;
+		color: #2a1f00;
 	}
 
 	.brief {
