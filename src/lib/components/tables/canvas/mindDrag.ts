@@ -1,8 +1,8 @@
 /**
  * Dragging a node of a mind map, as MindNode draws it: the line from the node it hangs from stays
- * joined to it the whole way, a soft curve that follows the finger, and its siblings move apart to
- * show where it will land. Carried onto another node, the line leaves its old parent and curves
- * from that node instead, to say the node will hang from it once let go.
+ * joined to it the whole way, a soft curve that follows the finger; its siblings stay still until it
+ * is let go. Carried onto another node, the line leaves its old parent and curves from that node
+ * instead, to say the node will hang from it once let go. Carried away from everything, no line.
  *
  * `./mindMap` follows the drag and says what to draw here (`mindDragState`); this draws the line,
  * and keeps the node's real arrow out of sight while the drawn one stands in for it.
@@ -18,6 +18,8 @@ export interface MindDrag {
 	/** The colour and weight of the line it stands in for, as tldraw names them. */
 	color?: string;
 	size?: string;
+	/** Where it will land among its siblings once let go: a mark across the gap it will take. */
+	slot?: { x: number; y: number; w: number };
 }
 
 const states = new WeakMap<Editor, Atom<MindDrag | undefined>>();
@@ -34,7 +36,7 @@ export function mindDragVisibility(shape: TLShape, editor: Editor): 'hidden' | u
 }
 
 type Box = { x: number; y: number; w: number; h: number };
-type DragOverlay = TLOverlay<{ node: Box; from: Box; onto: boolean; color?: string; size?: string }>;
+type DragOverlay = TLOverlay<{ node: Box; from: Box; onto: boolean; color?: string; size?: string; slot?: MindDrag['slot'] }>;
 
 /** tldraw's stroke widths, on the page. */
 const STROKES: Record<string, number> = { s: 2, m: 3.5, l: 5, xl: 10 };
@@ -66,7 +68,7 @@ export class MindDragOverlayUtil extends OverlayUtil<DragOverlay> {
 		const editor = this.editor, drag = mindDragState(editor).get();
 		const node = drag && editor.getShapePageBounds(drag.node);
 		const from = drag?.from && editor.getShapePageBounds(drag.from);
-		return node && from ? [{ id: 'mind-drag', type: 'mind-drag', props: { node: box(node), from: box(from), onto: drag.onto, color: drag.color, size: drag.size } }] : [];
+		return node && from ? [{ id: 'mind-drag', type: 'mind-drag', props: { node: box(node), from: box(from), onto: drag.onto, color: drag.color, size: drag.size, slot: drag.slot } }] : [];
 	}
 
 	override render(ctx: CanvasRenderingContext2D, overlays: DragOverlay[]): void {
@@ -104,6 +106,18 @@ export class MindDragOverlayUtil extends OverlayUtil<DragOverlay> {
 			ctx.strokeStyle = line;
 			ctx.lineWidth = STROKES[marks.size ?? 's'] ?? 2;
 			curve(ctx, marks.from, marks.node);
+			// The place it will take among its siblings: a bar across the gap, with a dot where its line will meet it.
+			const slot = marks.slot;
+			if (slot) {
+				const thick = 3 * px;
+				ctx.fillStyle = ink;
+				ctx.beginPath();
+				ctx.roundRect(slot.x, slot.y - thick / 2, slot.w, thick, thick / 2);
+				ctx.fill();
+				ctx.beginPath();
+				ctx.arc(slot.x, slot.y, 4.5 * px, 0, Math.PI * 2);
+				ctx.fill();
+			}
 		}
 		ctx.restore();
 	}
