@@ -9,13 +9,16 @@
  * through (Wi-Fi with no internet), and then a request can hang, so each one gives up after a few seconds.
  */
 
-import { createTable, saveTable, tablesSession } from './tables-client';
+import { createTable, nameOnLeave, saveTable, tablesSession } from './tables-client';
 import { keptTable, knownPerson, logSync, mergeCanvases, offlineError, sendLocalTable, sendToLiveCall, sentTable, unsentTables } from './offline-tables';
 import type { Table } from './tables';
 
 /** How long a check or a send waits for Sandtable before taking it as unreachable. */
 export const REACH_TIMEOUT = 5000;
 const RETRY = 30_000;
+
+/** Whether a canvas has anything on it to name the table by. */
+const hasThings = (canvas: unknown) => Object.values((canvas as { store?: Record<string, { typeName?: string }> } | null)?.store ?? {}).some((record) => record?.typeName === 'shape');
 
 class OfflineSync {
 	/** Whether Sandtable answered the last time it was asked; null before it has been. */
@@ -32,6 +35,19 @@ class OfflineSync {
 	/** Whether to treat Sandtable as out of reach right now, without asking (making a table, opening Add). */
 	get offline() {
 		return this.reachable === false || (typeof navigator !== 'undefined' && navigator.onLine === false);
+	}
+
+	#keepers = new Set<() => Promise<void>>();
+
+	/** Something to put on the device before the page is left (a table page's waiting change). Answers the way to stop. */
+	keepBeforeLeaving(keep: () => Promise<void>): () => void {
+		this.#keepers.add(keep);
+		return () => this.#keepers.delete(keep);
+	}
+
+	/** Puts what is waiting on the device, for a page about to be left; a second at most. */
+	async keepAll(): Promise<void> {
+		await Promise.race([Promise.allSettled([...this.#keepers].map((keep) => keep())), new Promise((resolve) => setTimeout(resolve, 1000))]);
 	}
 
 	/** Starts watching, from the root layout. `skip`: the table whose page is open, which sends its own. */
@@ -89,7 +105,12 @@ class OfflineSync {
 		for (const copy of sending) {
 			try {
 				if (copy.local) {
-					if (await sendLocalTable(person.id, copy.table, (name, document, id) => createTable(session, name, document, id))) sent++;
+					const made = await sendLocalTable(person.id, copy.table, (name, document, id) => createTable(session, name, document, id));
+					if (made) {
+						sent++;
+						// Made untitled: Sandtable names it from what is on it, as it does a table left untitled.
+						if (made.count || hasThings(copy.document)) nameOnLeave(session, made);
+					}
 					continue;
 				}
 				const now = await keptTable(person.id, copy.table);
@@ -102,6 +123,7 @@ class OfflineSync {
 				await sentTable(person.id, copy.table, now.document, saved.updated);
 				if (now.base) await sendToLiveCall(copy.table, now.base, now.document);
 				void logSync({ from: 'page', what: 'sent', table: copy.table, detail: `from ${location.pathname}${merged !== now.document ? '; merged with changes made on Sandtable since' : ''} (${saved.updated})` });
+				if (hasThings(merged)) nameOnLeave(session, { id: copy.table, name: saved.name });
 				sent++;
 			} catch (error) {
 				void logSync({ from: 'page', what: offlineError(error) ? 'offline' : 'failed', table: copy.table, detail: `sending from ${location.pathname}: ${String((error as Error)?.message ?? error).slice(0, 200)}` });

@@ -27,9 +27,11 @@
 		if (updated.current) location.href = to.url.href;
 		// Offline, moving within the site can't fetch the next page's data, and SvelteKit would show its
 		// error page. Loading the page whole lets the service worker answer: a kept table, or the offline page.
-		else if (navigator.onLine === false) {
+		else if (navigator.onLine === false || offlineSync.offline) {
 			cancel();
-			location.href = to.url.href;
+			// What a table page has waiting goes on the device first: loading the next page ends this one.
+			const href = to.url.href;
+			void offlineSync.keepAll().then(() => (location.href = href));
 		}
 	});
 	onMount(() => (framed() ? undefined : freshenOnReturn(() => updated.check())));
