@@ -2,7 +2,7 @@ import { historyReader, type HistoryReader, type HistorySegment, type HistoryVer
 import type { TableSearchResult } from './table-search';
 import { isUntitled, UNTITLED } from './table-names';
 import type { Table, TableSummary } from './tables';
-import { knownPerson, rememberPerson } from './offline-tables';
+import { isLocalTable, knownPerson, rememberPerson } from './offline-tables';
 
 /**
  * Who is looking at a table, and where changes go: its `owner` saves to the site; `pass`, a
@@ -146,9 +146,11 @@ export async function nameUntitledTables(session: TablesSession, onnamed: (named
 }
 
 /** A table's page. */
-export const tableHref = (id: string, _mode?: TablesMode) => `/tables/${id}/`;
+/** A table's page; one made on this device and not yet on Sandtable opens from the page the app keeps for those. */
+export const tableHref = (id: string, _mode?: TablesMode) => (isLocalTable(id) ? `/tables/draft?id=${id}` : `/tables/${id}/`);
 
 /** Where a table's picture comes from: drawn by the server from the saved canvas. */
 export function thumbnailUrl(table: TableSummary, _mode?: TablesMode): string | undefined {
+	if (isLocalTable(table.id)) return undefined;
 	return `/api/tables/${table.id}/thumbnail?v=${encodeURIComponent(table.updated)}`;
 }

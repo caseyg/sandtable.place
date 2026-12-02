@@ -43,7 +43,9 @@ const KEPT_AT = 'x-sandtable-kept';
 /** static/offline.html, at the address Cloudflare serves it from (it redirects `.html` away, and a redirected response can't answer a navigation). */
 const OFFLINE = '/offline';
 /** Saved on install: what the offline page and an installed app's launch need. */
-const SHELL_FILES = [OFFLINE, '/offline-status', ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')) || file === '/offline-status.js')];
+/** The page for tables made on this device without a connection (`routes/tables/draft`), the same for each. */
+const DRAFT = '/tables/draft';
+const SHELL_FILES = [OFFLINE, '/offline-status', DRAFT, ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')) || file === '/offline-status.js')];
 /** The build's content-named code and styles. */
 const BUILD = new Set(build.filter((file) => file.startsWith('/_app/immutable/')));
 
@@ -111,11 +113,11 @@ async function page(event: FetchEvent): Promise<Response> {
 		}
 		return response;
 	} catch {
-		const kept = keepable ? await caches.match(pageKey(url), { cacheName: PAGES }) : undefined;
+		const kept = keepable ? ((await caches.match(pageKey(url), { cacheName: PAGES })) ?? (await caches.match(pageKey(url), { cacheName: SHELL }))) : undefined;
 		// A kept page was rendered at its address without the trailing slash, and its links to the
 		// site's code are relative to that: send `/tables/x/` on to `/tables/x`, as Sandtable would.
-		if (kept && url.href !== pageKey(url)) return Response.redirect(pageKey(url), 308);
-		if (url.pathname !== '/offline-status') event.waitUntil(logSync({ from: 'worker', what: kept ? 'served-kept-page' : 'served-offline-page', detail: kept ? `${url.pathname}, kept ${kept.headers.get(KEPT_AT) ?? '?'}` : `${url.pathname} ${keepable ? 'was never kept (open it in the app while online)' : 'is not a page that is kept'}` }));
+		if (kept && url.pathname !== new URL(pageKey(url)).pathname) return Response.redirect(pageKey(url) + url.search, 308);
+		if (url.pathname !== '/offline-status' && url.pathname !== DRAFT) event.waitUntil(logSync({ from: 'worker', what: kept ? 'served-kept-page' : 'served-offline-page', detail: kept ? `${url.pathname}, kept ${kept.headers.get(KEPT_AT) ?? '?'}` : `${url.pathname} ${keepable ? 'was never kept (open it in the app while online)' : 'is not a page that is kept'}` }));
 		if (!kept && url.pathname === '/offline-status') return (await caches.match('/offline-status', { cacheName: SHELL })) ?? Response.error();
 		return kept ?? (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
 	}

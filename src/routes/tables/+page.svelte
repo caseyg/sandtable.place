@@ -10,6 +10,9 @@
 	import { isUntitled } from '$lib/table-names';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 	import { installApp } from '$lib/install-app.svelte';
+	import { knownPerson, localTables, offlineError, sendLocalTable, startLocalTable } from '$lib/offline-tables';
+	import { UNTITLED } from '$lib/table-names';
+	import type { TableSummary } from '$lib/tables';
 
 	let { data }: { data: PageData } = $props();
 
@@ -19,7 +22,9 @@
 	let creating = $state(false);
 	let failure = $state('');
 
-	const mine = $derived(session.tables ?? []);
+	/** Tables made on this device without a connection, not on Sandtable yet. */
+	let madeHere = $state<TableSummary[]>([]);
+	const mine = $derived([...madeHere, ...(session.tables ?? [])]);
 	const published = $derived(session.published ?? data.tables);
 	const signedIn = $derived(!!session.user);
 
@@ -29,8 +34,28 @@
 		if (!fresh.offline && (fresh.user || !data.own)) session = fresh;
 		// A table left a moment ago may be getting its name as this list loads.
 		if (session.tables) session.tables = await withNewNames(session.tables);
+		await showMadeHere(fresh.offline ? null : fresh);
 		keepForOffline();
 	});
+
+	/** Lists the tables made on this device; with a connection, sends them to Sandtable first. */
+	async function showMadeHere(online: TablesSession | null) {
+		const person = session.user?.id ?? knownPerson()?.id;
+		if (!person) return;
+		let local = await localTables(person);
+		if (online?.user?.id === person && online.csrf && local.length) {
+			for (const copy of local) {
+				try {
+					const made = await sendLocalTable(person, copy.table, (name, document) => createTable(online, name, document));
+					if (made) session.tables = [made, ...(session.tables ?? [])];
+				} catch {
+					break; // Gone again: next time.
+				}
+			}
+			local = await localTables(person);
+		}
+		madeHere = local.map((copy) => ({ id: copy.table, owner: person, name: copy.name ?? UNTITLED, created: copy.changed, updated: copy.changed, count: 0, preview: [], published: false }));
+	}
 
 	/** In the installed app, the latest of your own tables are kept on the device, so they open without a connection. */
 	function keepForOffline() {
@@ -68,6 +93,16 @@
 			const table = await createTable(session);
 			await goto(tableHref(table.id));
 		} catch (cause) {
+			// No connection: the table is made on this device, and goes to Sandtable once it can.
+			const person = session.user?.id ?? knownPerson()?.id;
+			if (person && offlineError(cause)) {
+				try {
+					location.assign(tableHref(await startLocalTable(person, UNTITLED)));
+					return;
+				} catch {
+					/* No storage here: say it couldn't be made. */
+				}
+			}
 			failure = cause instanceof Error ? cause.message : 'The table couldn’t be made.';
 			creating = false;
 		}

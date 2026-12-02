@@ -7,7 +7,7 @@
 	import { BlockPicker, MindMapHelp, NewChannelDialog, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
 	import { versionLabel, type HistoryReader } from '$lib/table-history';
 	import { isUntitled, UNTITLED } from '$lib/table-names';
@@ -48,13 +48,16 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
-	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sentTable } from '$lib/offline-tables';
+	import { isLocalTable, keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
 	// The layout gives each table its own page; saves keep to the table this page opened,
 	// even one that lands as the page goes.
-	const id = untrack(() => data.id);
+	// A table made on this device has a `local-` id until Sandtable has it (`flush`), then the one it was given there.
+	let id = $state(untrack(() => data.id));
+	/** The id the page opened with: calls, voice and transcripts, which a table made on this device doesn't have until it is reopened, keep to it. */
+	const openedId = untrack(() => data.id);
 
 	let session = $state<TablesSession | null>(null);
 	// The Add menu finds what the signed-in person linked: their own copy, nobody else's.
@@ -343,7 +346,7 @@
 	 * A finished voice note block, asked of a model: corrected, and placed after the block it follows.
 	 * Nothing to ask (a Worker with no model) answers null and the block stays as heard.
 	 */
-	const refineVoice = voiceRefiner(() => session?.csrf ?? '', `${VOICE_REFINE_PATH}?table=${encodeURIComponent(id)}`);
+	const refineVoice = voiceRefiner(() => session?.csrf ?? '', `${VOICE_REFINE_PATH}?table=${encodeURIComponent(openedId)}`);
 
 	/*
 	 * A call at this table (`$lib/call`): the owner, and guests the owner sent an invitation to.
@@ -355,8 +358,8 @@
 	const turn = inTurn();
 	const callAs = $derived(!data.calls || !data.table || !session ? null : session.mode === 'owner' ? ('owner' as const) : data.pass?.call ? ('guest' as const) : null);
 	const call: Call = new Call({
-		room: callRoom(id),
-		ice: callIce(id),
+		room: callRoom(openedId),
+		ice: callIce(openedId),
 		storage: kept,
 		// Someone new on the call is told whether what they say is being written down.
 		reached: (person) => { if (call.role === 'owner') call.send({ type: 'listening', on: voice.listening }, person.id); }
@@ -441,9 +444,9 @@
 	 * is on it, and a voice note written as one transcript goes into that block, or one of its own.
 	 * Only the owner's page writes them.
 	 */
-	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
+	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: openedId });
 	const ownName = () => session?.user?.name || 'Me';
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(openedId)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
 	// Sound from this computer (a lecture or another call in a tab), written down as one more speaker on the call.
 	const sound = new SharedSound();
 	const soundShareable = typeof window !== 'undefined' && canShareSound();
@@ -531,7 +534,7 @@
 		};
 	});
 
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(openedId)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
 	$effect(() => callVoices.sync());
 	// The call's block, and a voice note's, kept in step with the call and the microphone.
 	$effect(() => {
@@ -555,7 +558,7 @@
 			if (!next) openTranscript = null;
 		});
 	});
-	const summarizeTranscript = transcriptSummarizer(() => session?.csrf ?? '', `${SUMMARY_PATH}?table=${encodeURIComponent(id)}`);
+	const summarizeTranscript = transcriptSummarizer(() => session?.csrf ?? '', `${SUMMARY_PATH}?table=${encodeURIComponent(openedId)}`);
 	function closeTranscript() {
 		openTranscript = null;
 		api?.closeTranscript();
@@ -896,6 +899,25 @@
 			session = found;
 		}
 		status = 'saving';
+		// Made on this device without a connection: Sandtable makes it now, and the page moves to its address there.
+		if (person && isLocalTable(id)) {
+			try {
+				const current = session;
+				const made = await sendLocalTable(person, id, (tableName, canvas) => createTable(current, name || tableName, canvas), doc);
+				const moved = made?.id ?? (await keptTable(person, id))?.movedTo;
+				if (!moved) throw new Error('This table isn’t on this device.');
+				id = moved;
+				replaceState(tableHref(id), page.state);
+				if (made) {
+					catchingUp = false;
+					if (pending === undefined) status = 'saved';
+					else void flush();
+					return;
+				}
+			} catch (error) {
+				return failed(error);
+			}
+		}
 		if (person && catchingUp) {
 			try {
 				doc = await caughtUp(person, doc);

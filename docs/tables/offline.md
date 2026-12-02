@@ -39,3 +39,7 @@ iPhone and iPad, and “File > Add to Dock” in Safari on a Mac. iOS ignores `d
 `background_color`, shortcuts and maskable icons, uses `apple-touch-icon`, and shows launch screens
 only from `apple-touch-startup-image` links with `apple-mobile-web-app-capable` (`static/icons/splash/`).
 The installed app asks for persistent storage (`navigator.storage.persist`) so Safari doesn't clear it.
+
+## New tables offline
+
+Pressing New table without a connection starts the table on the device: a `local-` id, kept in IndexedDB with `local: true` and its name. It opens at `/tables/draft?id=local-…`, a prerendered page (`routes/tables/draft`, no server load) that the service worker keeps with the shell; it renders the ordinary table page from the device copy. Once Sandtable can be reached, the table's page (on its next save, or when the connection comes back) or the list of tables makes it with `POST /api/tables` (name and canvas), moves the device copy to the new id, leaves a `movedTo` note under the old one (so an old `draft?id=` link goes on to the real table), and the page's address changes to `/tables/<id>/` without a reload. Calls, voice and transcripts stay off on such a table until it is reopened at its real address.

@@ -66,7 +66,7 @@
 			navigator.storage?.persisted?.().catch(() => null) ?? null,
 			navigator.storage?.estimate?.().catch(() => null) ?? null
 		]);
-		const tables = await all(database, 'tables');
+		const tables = (await all(database, 'tables')).filter((table) => !table.movedTo);
 		const log = (await all(database, 'log')).slice(-60).reverse();
 		let who = null;
 		try {
@@ -98,7 +98,7 @@
 			<dt>Pages kept</dt><dd>${pages.length ? `<ul>${pages.map((page) => `<li><a href="${esc(page.path)}">${esc(page.path)}</a> <span class="muted">fetched ${when(page.fetched)}</span></li>`).join('')}</ul>` : '<span class="bad">None. Open Tables and a table in the app while online.</span>'}</dd>
 		</dl>
 		<h2>Tables on this device</h2>
-		${tables.length ? `<ul>${tables.map((table) => `<li><a href="/tables/${esc(table.table)}">${esc(table.table)}</a>: ${table.unsent ? '<span class="warn">changes not sent yet</span>' : '<span class="ok">in step</span>'} <span class="muted">· changed here ${when(table.changed)} · last synced ${when(table.synced)}${pages.some((page) => page.path === `/tables/${table.table}`) ? '' : ' · <span class="warn">page not kept</span>'}</span></li>`).join('')}</ul>` : '<p class="muted">No table canvases kept yet. Each table you open (as its owner) is copied here.</p>'}
+		${tables.length ? `<ul>${tables.map((table) => `<li><a href="${table.local ? `/tables/draft?id=${esc(table.table)}` : `/tables/${esc(table.table)}`}">${esc(table.local ? table.name || table.table : table.table)}</a>: ${table.local ? '<span class="warn">made on this device, not on Sandtable yet</span>' : table.unsent ? '<span class="warn">changes not sent yet</span>' : '<span class="ok">in step</span>'} <span class="muted">· changed here ${when(table.changed)} · last synced ${when(table.synced)}${table.local || pages.some((page) => page.path === `/tables/${table.table}`) ? '' : ' · <span class="warn">page not kept</span>'}</span></li>`).join('')}</ul>` : '<p class="muted">No table canvases kept yet. Each table you open (as its owner) is copied here.</p>'}
 		<h2>What happened</h2>
 		${log.length ? `<ul class="log">${log.map((event) => `<li><time>${when(event.at)}</time> · <strong>${esc(event.what)}</strong>${event.table ? ` · ${esc(event.table)}` : ''} <span class="muted">(${esc(event.from)})</span><br>${esc(event.detail)}</li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'}
 		<h2>Browser</h2>
@@ -109,7 +109,7 @@
 			`online=${navigator.onLine} reached=${net.ok} ${net.error || ''} standalone=${standalone} who=${who ? who.id : 'none'} persisted=${persisted} usage=${estimate ? size(estimate.usage) : '?'}`,
 			`sw: version=${sw.version || sw.state} commit=${sw.commit || '?'} branch=${sw.branch || '?'} controlling=${sw.controlling} waiting=${sw.waiting} server=${net.version || '?'} code=${sw.buildKept}/${sw.build} fonts=${sw.fonts} preload=${sw.preload}`,
 			`pages: ${pages.map((page) => page.path).join(', ') || 'none'}`,
-			`tables: ${tables.map((table) => `${table.table}${table.unsent ? '*' : ''} synced=${table.synced}`).join('; ') || 'none'}`,
+			`tables: ${tables.map((table) => `${table.table}${table.local ? '(made here)' : ''}${table.unsent ? '*' : ''} synced=${table.synced}`).join('; ') || 'none'}`,
 			'log:',
 			...log.map((event) => `  ${event.at} ${event.from} ${event.what} ${event.table || ''} ${event.detail || ''}`),
 			navigator.userAgent

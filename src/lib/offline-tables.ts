@@ -35,6 +35,12 @@ export interface KeptTable {
 	base?: unknown;
 	/** Changed here and not yet saved to Sandtable. */
 	unsent: boolean;
+	/** Made on this device without a connection: Sandtable hasn't got it at all yet, and `table` is a `local-` id until it has. */
+	local?: boolean;
+	/** A table made here: its name. */
+	name?: string;
+	/** A table made here that Sandtable has now: the id it was given there. */
+	movedTo?: string;
 }
 
 /** Who was last signed in on this device: enough to open their own tables offline. */
@@ -89,7 +95,7 @@ export async function keepTable(person: string, table: string, document: unknown
 	try {
 		const before = await keptTable(person, table);
 		const inStep = !state.unsent;
-		const copy: KeptTable = { key: keyOf(person, table), person, table, document, changed: new Date().toISOString(), synced: state.synced !== undefined ? state.synced : (before?.synced ?? null), base: inStep ? document : before?.base, unsent: state.unsent };
+		const copy: KeptTable = { ...(before?.local ? { local: true, name: before.name } : {}), key: keyOf(person, table), person, table, document, changed: new Date().toISOString(), synced: state.synced !== undefined ? state.synced : (before?.synced ?? null), base: inStep ? document : before?.base, unsent: state.unsent };
 		await done((await store('readwrite')).put(copy));
 	} catch {
 		/* No database (private browsing, storage full): the table still saves online as before. */
@@ -119,6 +125,49 @@ export function newerCopy(copy: KeptTable | null, given: { updated?: string } | 
 	if (copy.unsent) return copy;
 	if (!given?.updated) return null;
 	return copy.synced && copy.synced > given.updated ? copy : null;
+}
+
+/** A table made on this device without a connection has an id of its own until Sandtable gives it one. */
+export const LOCAL_PREFIX = 'local-';
+export const isLocalTable = (id: string) => id.startsWith(LOCAL_PREFIX);
+
+/** Starts a table on this device, for when Sandtable can't be reached to make one. Returns its id. */
+export async function startLocalTable(person: string, name: string): Promise<string> {
+	const bytes = crypto.getRandomValues(new Uint8Array(8));
+	const table = LOCAL_PREFIX + [...bytes].map((byte) => (byte % 36).toString(36)).join('');
+	const now = new Date().toISOString();
+	const copy: KeptTable = { key: keyOf(person, table), person, table, document: null, changed: now, synced: null, unsent: true, local: true, name };
+	await done((await store('readwrite')).put(copy));
+	void logSync({ from: 'page', what: 'made-here', table, detail: 'new table made on this device; goes to Sandtable when it can be reached' });
+	return table;
+}
+
+/** The tables made on this device that Sandtable hasn't got yet. */
+export async function localTables(person: string): Promise<KeptTable[]> {
+	try {
+		const all = (await done((await store('readonly')).index('person').getAll(person))) as KeptTable[];
+		return all.filter((copy) => copy.local);
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Gives Sandtable a table made on this device: `create` makes it there (with its name and canvas),
+ * and the copy here moves to the id Sandtable gave it. Returns that table, or null when there was no
+ * such copy (sent already, from another page).
+ */
+export async function sendLocalTable<T extends { id: string; updated: string }>(person: string, id: string, create: (name: string, document: unknown) => Promise<T>, document?: unknown): Promise<T | null> {
+	const copy = await keptTable(person, id);
+	if (!copy?.local) return null;
+	const doc = document !== undefined ? document : copy.document;
+	const table = await create(copy.name ?? 'Untitled table', doc);
+	const tables = await store('readwrite');
+	tables.put({ key: keyOf(person, table.id), person, table: table.id, document: doc, changed: copy.changed, synced: table.updated, base: doc, unsent: false } satisfies KeptTable);
+	// What became of it, for a page still open on the old address.
+	tables.put({ ...copy, document: null, base: undefined, unsent: false, local: false, movedTo: table.id });
+	void logSync({ from: 'page', what: 'made-on-sandtable', table: table.id, detail: `table made on this device (${id}) is on Sandtable now` });
+	return table;
 }
 
 /** Remembers who is signed in, for opening their tables offline. */

@@ -3,9 +3,10 @@
 	import { isPublished } from '$lib/tables';
 	import Chip from '../ui/Chip.svelte';
 	import BlockCard from './BlockCard.svelte';
+	import { isLocalTable } from '$lib/offline-tables';
 
 	interface Props {
-		table: Pick<TableSummary, 'name' | 'count' | 'updated' | 'preview' | 'published' | 'ownerName'>;
+		table: Pick<TableSummary, 'name' | 'count' | 'updated' | 'preview' | 'published' | 'ownerName'> & { id?: string };
 		/** Say whose table it is, on a list of everyone's. */
 		byline?: boolean;
 		href: string;
@@ -34,7 +35,7 @@
 		</div>
 	{/if}
 	<h2 class="name">{table.name}</h2>
-	<p class="meta">{#if !isPublished(table)}<Chip variant="soft" title="Only you can see this table">Draft</Chip>{/if}<span>{#if byline && table.ownerName}{table.ownerName} · {/if}{count} · {updated}</span></p>
+	<p class="meta">{#if table.id && isLocalTable(table.id)}<Chip variant="soft" title="Made without a connection: it goes to Sandtable once this device is back online">Only on this device</Chip>{:else if !isPublished(table)}<Chip variant="soft" title="Only you can see this table">Draft</Chip>{/if}<span>{#if byline && table.ownerName}{table.ownerName} · {/if}{count} · {updated}</span></p>
 </a>
 
 <style>
