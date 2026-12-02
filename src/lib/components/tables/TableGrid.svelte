@@ -20,16 +20,35 @@
 		empty?: string;
 		/** A table was right-clicked or long-pressed: opens its menu at that point in the viewport. */
 		onmenu?: (table: TableSummary, point: { x: number; y: number }) => void;
+		/**
+		 * Choosing several tables: a tap (or a long press) picks or drops a table instead of opening
+		 * it, and these are the ones picked.
+		 */
+		selected?: string[] | null;
+		onselect?: (table: TableSummary) => void;
 	}
 
-	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.', onmenu }: Props = $props();
+	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.', onmenu, selected = null, onselect }: Props = $props();
+
+	const choosing = $derived(!!selected && !!onselect);
+
+	function pick(event: MouseEvent, table: TableSummary) {
+		if (!choosing) return;
+		event.preventDefault();
+		onselect?.(table);
+	}
 </script>
 
 {#if tables.length || onNew}
 	<ul class="table-grid">
-		{#if onNew}<li><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
+		{#if onNew && !choosing}<li><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
 		{#each tables as table (table.id)}
-			<li class:pressable={!!onmenu} use:longPress={{ enabled: !!onmenu, onmenu: (point) => onmenu?.(table, point) }}><TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} /></li>
+			{@const picked = choosing && selected!.includes(table.id)}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the card's own link takes the keys, and its click lands here) -->
+			<li class="slot" class:pressable={!!onmenu || choosing} class:choosing class:picked onclick={(event) => pick(event, table)} use:longPress={{ enabled: !!onmenu || choosing, onmenu: (point) => (choosing ? onselect?.(table) : onmenu?.(table, point)) }}>
+				<TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} />
+				{#if choosing}<span class="tick" aria-hidden="true"></span><span class="visually-hidden">{picked ? ', selected' : ', not selected'}</span>{/if}
+			</li>
 		{/each}
 	</ul>
 {:else}
@@ -59,6 +78,39 @@
 		-webkit-touch-callout: none;
 		-webkit-user-select: none;
 		user-select: none;
+	}
+
+	.slot {
+		position: relative;
+	}
+
+	/* Choosing: a round tick in each card's corner, filled on the ones picked. */
+	.tick {
+		position: absolute;
+		top: var(--space-2);
+		left: var(--space-2);
+		width: 1.5rem;
+		height: 1.5rem;
+		box-sizing: border-box;
+		border: 2px solid var(--text-primary);
+		border-radius: 50%;
+		background: var(--bg-primary);
+		pointer-events: none;
+	}
+
+	.picked .tick {
+		background: var(--accent, var(--text-primary)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / 70% no-repeat;
+		border-color: var(--accent, var(--text-primary));
+	}
+
+	.choosing :global(.surface) {
+		transition: scale 120ms var(--ease-out), border-color var(--duration) var(--ease);
+	}
+
+	.picked :global(.surface) {
+		border-color: var(--accent, var(--text-primary));
+		outline: 2px solid var(--accent, var(--text-primary));
+		scale: 0.96;
 	}
 
 	.empty {

@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
-	import { TableCardMenu, TableGrid, TABLES_CRUMB } from '$lib/components/tables';
+	import { TableCardMenu, TableGrid, TableSelectionDock, TABLES_CRUMB } from '$lib/components/tables';
 	import { Notice, Page, PageHeader } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
 	import { createTable, nameUntitledTables, tableHref, tablesSession, thumbnailUrl, withNewNames, type TablesSession } from '$lib/tables-client';
@@ -77,6 +77,13 @@
 		session.published = (session.published ?? data.tables).filter((one) => one.id !== id);
 	};
 
+	// Choosing several of your tables, to delete them together: started from a table's menu.
+	let selected = $state<string[] | null>(null);
+	const toggle = (table: TableSummary) => {
+		if (!selected) return;
+		selected = selected.includes(table.id) ? selected.filter((id) => id !== table.id) : [...selected, table.id];
+	};
+
 	useTablesCommands(() => ({ tables: [...mine, ...published.filter((table) => !mine.some((own) => own.id === table.id))], mode: session.mode, onNew: signedIn ? newTable : undefined, untitled, onNameUntitled: untitled && !naming ? nameUntitled : undefined }));
 </script>
 
@@ -97,7 +104,7 @@
 
 	{#if signedIn}
 		<Section title="Your tables">
-			<TableGrid tables={mine} href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} onNew={newTable} {creating} onmenu={openMenu} />
+			<TableGrid tables={mine} href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} onNew={newTable} {creating} onmenu={openMenu} {selected} onselect={toggle} />
 		</Section>
 	{:else if !data.signedIn}
 		<Notice>
@@ -106,11 +113,14 @@
 	{/if}
 
 	<Section title="Published">
-		<TableGrid tables={published} byline href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} empty="Nobody has published a table yet." onmenu={openMenu} />
+		<TableGrid tables={published} byline href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} empty="Nobody has published a table yet." onmenu={selected ? undefined : openMenu} />
 	</Section>
 </Page>
 
-<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} />
+<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onselect={(table) => (selected = [table.id])} />
+{#if selected}
+	<TableSelectionDock {session} tables={mine.filter((table) => selected!.includes(table.id))} ondeleted={(id) => { deleted(id); selected = selected?.filter((one) => one !== id) ?? null; }} ondone={() => (selected = null)} />
+{/if}
 
 <style>
 	/* Cards want more room than a reading column, so the page always starts below the trail and navigation. */

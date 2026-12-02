@@ -12,9 +12,11 @@
 		/** A table was renamed: its summary as Sandtable has it now. */
 		onrenamed?: (table: TableSummary) => void;
 		ondeleted?: (id: string) => void;
+		/** Starts choosing several tables, with this one chosen. */
+		onselect?: (table: TableSummary) => void;
 	}
 
-	let { session, onrenamed, ondeleted }: Props = $props();
+	let { session, onrenamed, ondeleted, onselect }: Props = $props();
 
 	let menu = $state<ContextMenu>();
 	let table = $state<TableSummary | null>(null);
@@ -50,6 +52,7 @@
 			{ value: 'invite:edit', label: 'Invite to edit', icon: 'link', group: 'Invite', disabled: !online, hint: online ? 'Copies a link to change it with you, for a day' : away },
 			{ value: 'invite:view', label: 'Invite to view', icon: 'eye', group: 'Invite', disabled: !online, hint: online ? 'Copies a link to look and talk, for a day' : away },
 			{ ...copy, group: 'Copy' },
+			...(onselect ? [{ value: 'select', label: 'Select', hint: 'Then tap others to delete them together', icon: 'check-box', group: 'Select' } satisfies ContextMenuItem] : []),
 			{ value: 'delete', label: 'Delete…', icon: 'trash', destructive: true, disabled: !online, hint: online ? undefined : away }
 		];
 	});
@@ -82,6 +85,7 @@
 		if (value === 'markdown') void copy(tableMarkdown(chosen.id), 'Copied as Markdown.');
 		else if (value === 'invite:edit' || value === 'invite:view') void copy(inviteLink(session, chosen.id, value === 'invite:edit'), value === 'invite:edit' ? 'Link to edit copied. It works for a day.' : 'Link to view copied. It works for a day.');
 		// After the menu has closed and given focus back, so the field keeps it.
+		else if (value === 'select') onselect?.(chosen);
 		else if (value === 'rename') setTimeout(() => (renaming = true));
 		else if (value === 'delete') {
 			deleteError = '';
