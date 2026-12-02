@@ -1,8 +1,8 @@
 /**
  * Dragging a node of a mind map, as MindNode draws it: the line from the node it hangs from stays
- * joined to it the whole way, a soft curve that follows the finger, and its siblings move apart to
- * show where it will land. Carried onto another node, the line leaves its old parent and curves
- * from that node instead, to say the node will hang from it once let go.
+ * joined to it the whole way, a soft curve that follows the finger; its siblings stay still until it
+ * is let go. Carried onto another node, the line leaves its old parent and curves from that node
+ * instead, to say the node will hang from it once let go. Carried away from everything, no line.
  *
  * `./mindMap` follows the drag and says what to draw here (`mindDragState`); this draws the line,
  * and keeps the node's real arrow out of sight while the drawn one stands in for it.

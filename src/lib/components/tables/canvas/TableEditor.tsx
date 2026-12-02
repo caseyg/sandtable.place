@@ -74,7 +74,7 @@ import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
 import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
 import type { AreaLayout } from '$lib/table-stack';
-import { TableTextShapeUtil } from './TableTextShapeUtil';
+import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
 import { isMarkdownFile, looksLikeMarkdown, plainOutline } from '$lib/markdown-tree';
 import { cardBlock, linkCard, pastedLinks, pictureLink } from '$lib/link-cards';
 import { copyOutline, writeCopy } from './copyOutline';
@@ -312,7 +312,7 @@ export interface TableEditorProps {
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
-const overlayUtils = [AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil, MindSproutOverlayUtil, MindDragOverlayUtil];
+const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil, MindSproutOverlayUtil, MindDragOverlayUtil];
 /** The dot grid's spacing; blocks snap to it, and are set out a grid step apart. */
 export { GRID };
 const GAP = GRID;
@@ -1289,7 +1289,7 @@ let landing: (() => void) | undefined;
  * staying where it is, whatever they would cover moving down. `middles` counts a block as standing
  * at another height when siblings are put in order.
  */
-function layOutTree(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number>, hold?: Set<string>) {
+function layOutTree(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number>) {
 	landing?.();
 	const shapes = outermost(editor, shapesFor(editor, ids).filter(SOLID));
 	const root = shapeOf(editor, anchor), stood = root && editor.getShapePageBounds(root);
@@ -1299,16 +1299,15 @@ function layOutTree(editor: Editor, ids: string[], anchor: string, middles?: Map
 	if (!lands) return;
 	const by = { x: stood.x - lands.x, y: stood.y - lands.y };
 	// Held blocks (a node being dragged, and what hangs from it) keep their place: the rest make room for them.
-	const placements = plan.placements.filter((spot) => !hold?.has(spot.id)).map((spot) => ({ ...spot, x: spot.x + by.x, y: spot.y + by.y }));
+	const placements = plan.placements.map((spot) => ({ ...spot, x: spot.x + by.x, y: spot.y + by.y }));
 	const parents = new Set(shapes.map((shape) => shape.parentId));
 	const moving = new Map(placements.map((spot) => [spot.id, spot]));
 	const beside = parents.size === 1 ? editor.getSortedChildIdsForParent(shapes[0].parentId).map((id) => editor.getShape(id)!).filter(SOLID) : shapes;
 	// While something is held (a preview mid-drag) nothing else on the table is pushed, and the lines are left to follow.
-	const pushed = hold ? [] : unroomed(editor, tidyLayout(roomOf(editor, beside).map((box) => ({ ...box, ...moving.get(box.id) })), plan.gap, moving.keys()).filter((move) => !moving.has(move.id)));
+	const pushed = unroomed(editor, tidyLayout(roomOf(editor, beside).map((box) => ({ ...box, ...moving.get(box.id) })), plan.gap, moving.keys()).filter((move) => !moving.has(move.id)));
 	const from = new Map(beside.map((shape) => [shape.id, { x: shape.x, y: shape.y }]));
 	editor.run(() => {
 		place(editor, [...placements, ...pushed], false);
-		if (hold) return;
 		editor.updateShapes(plan.arrows.shapes);
 		editor.updateBindings(plan.arrows.bindings);
 		wrapFrames(editor);

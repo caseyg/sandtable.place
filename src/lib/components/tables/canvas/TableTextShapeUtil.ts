@@ -9,7 +9,7 @@
  * A block being written starts as wide as its words, as tldraw's do, but once a line of it reaches
  * `TYPED_WRAP` it wraps there, as it is typed, so a note never runs off in one long line.
  */
-import { TextShapeUtil, getDisplayValues, renderHtmlFromRichTextForMeasurement, type TLTextShape } from 'tldraw';
+import { SelectionForegroundOverlayUtil, TextShapeUtil, getDisplayValues, renderHtmlFromRichTextForMeasurement, type TLTextShape } from 'tldraw';
 import { fittedWidth } from '$lib/table-document';
 
 type Size = { width: number; height: number };
@@ -63,3 +63,15 @@ export class TableTextShapeUtil extends TextShapeUtil {
 		return true;
 	}
 }
+
+/**
+ * tldraw's selection without its rotate handles: blocks on a table are not turned by hand. The
+ * handles are worked out in one private step of tldraw's that every other part reads, so that is
+ * the step changed here.
+ */
+export class TableSelectionOverlayUtil extends SelectionForegroundOverlayUtil {}
+const selectionState = (SelectionForegroundOverlayUtil.prototype as unknown as { _computeSelectionState(): object | null })._computeSelectionState;
+(TableSelectionOverlayUtil.prototype as unknown as { _computeSelectionState(): object | null })._computeSelectionState = function (this: TableSelectionOverlayUtil) {
+	const state = selectionState.call(this);
+	return state && { ...state, showCornerRotateHandles: false, showMobileRotateHandle: false };
+};
