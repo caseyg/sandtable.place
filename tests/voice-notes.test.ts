@@ -746,4 +746,16 @@ describe('mightCommand', () => {
 	test('sends plain notes without them', () => {
 		for (const said of ['planning the workshop', 'the speakers a keynote and a panel', 'I wonder if we can speed that up with a quicker model']) expect(mightCommand(said)).toBe(false);
 	});
+	test('a long passage has to ask, not only use a command word', () => {
+		// Thinking aloud: "add", "below", "square" and "make" are in it, but nothing asks the canvas for anything.
+		expect(mightCommand('I think the main thing that would make this better is if the layout below the topic was a square grid that people could add to over time')).toBe(false);
+		expect(mightCommand('It is quite lacking. We did do a lot of talking about how we calculated the layout and breaking things up more, like in real time')).toBe(false);
+		for (const said of [
+			'okay cool so this is a new block about the venue and the budget can you connect these two',
+			'the venue needs a projector and the room has to hold thirty people, and make it red',
+			'this is all about the workshop that we are planning for the spring. Connect it to the budget note',
+			'the budget is due on Thursday for the whole team and the speakers too, scratch that',
+			'and then the other thing about the workshop is the speakers, please add a sticky for the keynote'
+		]) expect(mightCommand(said)).toBe(true);
+	});
 });

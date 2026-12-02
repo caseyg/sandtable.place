@@ -613,7 +613,31 @@ const NEW_TOPIC = new RegExp(`^${LEAD}(?:(?:start|begin|make)(?: a)? )?new (?:to
  * model reads and so most of how long it takes.
  */
 const COMMANDISH = /\b(?:connect\w*|link\w*|unlink\w*|join|draw\w*|add\w*|put|place|move\w*|arrange\w*|lay(?:ing)? (?:it |them |this |these )?out|align\w*|distribute|colou?r\w*|red|orange|yellow|green|blue|violet|purple|grey|gray|black|white|delete\w*|remove\w*|erase|scratch|forget|never ?mind|undo|redo|rename\w*|reword\w*|call (?:it|that|this)|make (?:it|that|this|them|these|those|a|an|the)|turn (?:it|that|this|them|these|those|the|all|into)|change\w*|replace\w*|select\w*|group\w*|frame\w*|heading\w*|title|sticky|stickies|block\w*|arrows?|lines?|circle\w*|ellipse|box\w*|square\w*|rectangle\w*|shape\w*|flip\w*|reverse\w*|clean ?up|tidy|actually|i meant|instead|strike|drop the|take out|under (?:it|that|this|the)|off of|branch(?:es)? off|bigger|smaller|wider|left of|right of|above|below|next to|beside|between|capitals?|uppercase|lowercase|case)\b/i;
-export const mightCommand = (text: string) => COMMANDISH.test(text);
+/** A clause that starts like a request to the canvas: a command verb first, after any filler, or after "can you", "please", "let's". */
+const LEAD_FILLER = '(?:(?:okay|ok|alright|so|and|now|then|um|uh|oh|yeah|cool|also|just|right|well)\\b[\\s,]*)*';
+const ASKS = '(?:(?:can|could|would|will) you|please|let(?:\'s| us)|go ahead and|i (?:want|need|would like|\'d like) you to)\\s+';
+const VERBS = '(?:connect|link|unlink|join|draw|add|put|place|move|arrange|lay|align|distribute|colou?r|make|turn|change|replace|rename|reword|delete|remove|erase|select|group|frame|flip|reverse|clean|tidy|undo|redo|strike|drop|take|create|label|call|scratch|forget|swap|switch|convert)\\b';
+const ASKED = new RegExp(`^${LEAD_FILLER}(?:${ASKS})?${VERBS}`, 'i');
+const ASKED_INSIDE = new RegExp(`\\b${ASKS}${VERBS}`, 'i');
+const TAKEN_BACK = /\b(?:scratch that|never ?mind|forget (?:that|it)|i meant|actually,? (?:make|call|change|it should|no)|undo|redo)\b/i;
+/** Up to this many words, any command word sends the command instructions; a longer passage has to ask for something. */
+const SHORT_ASK = 12;
+
+/**
+ * Whether a passage could hold a command, as `COMMANDISH` says. A long passage of someone thinking
+ * aloud nearly always has one of its words in it ("add", "make", "below", "square"), and the command
+ * instructions are most of what a model reads: three times the words, twice as long to answer, on
+ * Casey's tables (2026-12-02). So past `SHORT_ASK` words a passage has to ask: a sentence or clause
+ * that starts with a command verb ("connect these two", "and make it red"), a request
+ * ("can you connect these two"), or something taken back.
+ */
+export function mightCommand(text: string): boolean {
+	if (!COMMANDISH.test(text)) return false;
+	const said = spoken_(text).replace(/[‘’]/g, "'");
+	if (said.split(' ').length <= SHORT_ASK) return true;
+	if (TAKEN_BACK.test(said) || ASKED_INSIDE.test(said)) return true;
+	return said.split(/[.?!;:,]+\s*|\s+(?=(?:and|then|so|but)\s)/i).some((clause) => ASKED.test(clause.trim()));
+}
 
 export function steerCommand(text: string): SteerCommand | null {
 	const said = spoken_(text).replace(/[‘’]/g, "'");
