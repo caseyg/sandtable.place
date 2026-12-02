@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, listParts, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -736,6 +736,28 @@ describe('steering a mind map aloud', () => {
 
 	test('leaves notes that only begin with a direction alone', () => {
 		for (const said of ['left the house early', 'up next is the budget', 'the right answer', 'down to the wire', 'next week we ship', 'deeper questions about pricing', 'a new topic for the newsletter']) expect(steerCommand(said)).toBeNull();
+	});
+});
+
+describe('a list said aloud', () => {
+	test('is its items', () => {
+		expect(listParts('Apple, beer, banana, orange')).toEqual({ items: ['Apple', 'Beer', 'Banana', 'Orange'] });
+		expect(listParts('One, two, three, four, triangle, circle, square')?.items).toHaveLength(7);
+		expect(listParts('Fruit: apples, pears and plums')).toEqual({ topic: 'Fruit', items: ['Apples', 'Pears', 'Plums'] });
+		expect(listParts('The tile museum, the tram up the hill, and a day in Sintra')).toEqual({ items: ['The tile museum', 'The tram up the hill', 'A day in Sintra'] });
+	});
+	test('a sentence with commas in it stays whole', () => {
+		expect(listParts('See if the skin or function different')).toBeNull();
+		expect(listParts('Apples and pears')).toBeNull();
+		expect(listParts('Stay in Alfama, near the old town and the river')).toBeNull();
+		expect(listParts('If I wanted to do anything, it was like creating a triangle, and then a square')).toBeNull();
+	});
+	test('a mind map answer lets its lists out, side by side where the list hung', () => {
+		const request = { text: 'what is it apple beer banana orange shapes triangle circle square', correct: true, split: true, map: true, connect: true, items: [{ id: 'abc', text: 'Testing' }] };
+		const reply = JSON.stringify({ map: [{ text: 'What is it', under: 'abc' }, { text: 'Apple, beer, banana, orange', under: 'abc' }, { text: 'Shapes: triangle, circle, square', under: 0 }] });
+		const answer = parseRefine(reply, request);
+		expect([answer.text, ...(answer.more ?? [])]).toEqual(['What is it', 'Apple', 'Beer', 'Banana', 'Orange', 'Shapes', 'Triangle', 'Circle', 'Square']);
+		expect(answer.hangs).toEqual(['abc', 'abc', 'abc', 'abc', 0, 5, 5, 5]);
 	});
 });
 

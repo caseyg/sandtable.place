@@ -1003,7 +1003,7 @@ export function refinePrompt(request: VoiceRefineRequest): { system: string; use
 	const besides = commands ? ' Leave out only the part that is a command (below) and keep everything said besides it, small talk included: of "okay cool so this is a new block can you connect these two" the text is "Okay, cool. So this is a new block." It is "" only when the whole passage is a command.' : '';
 	const fields = [
 		request.map
-			? `"map": the passage as branches of a mind map, a list of {"text","under"}, one entry for each idea in it. "text" is the idea in the speaker’s own words, kept whole: everything they said about it, in their order, so it still reads as what they meant, often a full sentence. Take out only filler and false starts ("um", "like", "you know", "okay so", a sentence started twice) and talk about the talking ("I wonder if", "I feel like", "I want to say"); never boil an idea down to a few key words, and never leave out a reason, example or detail they gave. Sentence case, with no full stop. "I feel like I’m doing classic yak shaving, like doing everything besides the work" is "Doing classic yak shaving, everything besides the work"; "yeah I wonder if we can speed that up maybe by using like a quicker model" is "Speed that up, maybe by using a quicker model". Fix speech-to-text mistakes (judge by the context). Add no idea the speaker did not say. "under" is what the idea hangs from: the id of the listed item that is its topic; or the place in this same list of an earlier entry (0 is the first); or null for a new subject. A passage that names a topic and says things about it is the topic first, then each thing under it: "a couple things I want to do are revise the homepage and publish some posts" is [{"text":"Things I want to do","under":null},{"text":"Revise the homepage","under":0},{"text":"Publish some posts","under":0}]. A passage that is one thought stays one entry, however long. Points about one topic hang side by side from that topic and never in a chain from one another: said next, "I also want to keep my journal updated" is one entry under the listed "Things I want to do". Hang an entry from the note said just before only when it is a detail of that very note; when it is another point of the same kind, it hangs from what that note hangs from (the mind map so far shows what hangs from what). An idea about something already listed is never written again: hang the new point from that item’s id ("Alfama is hilly though", with "Alfama" listed, is the one entry {"text":"Hilly though","under":the id of Alfama}). null is rare after the first passage: a new aspect of what the whole voice note is about ("where to stay", "things to do", when the first note is "Trip to Lisbon") hangs from that first, overall topic, and only an idea that has nothing to do with anything listed is null. One idea is one entry: do not break a phrase into fragments ("planning the trip to Lisbon in March" is the single entry "Trip to Lisbon in March").${request.focus ? ' The item marked "(adding here)" is where the speaker is working: an idea that names no other topic hangs from it when it is a point about it, or from what that item itself hangs from when it is another point of the same kind. A passage that carries on ("I also want to…", "and another thing", "plus", "oh and") is more of the same: its ideas hang there too, never null.' : ''}${besides.replace('It is ""', 'It is []').replace('the text is "Okay, cool. So this is a new block."', 'the map is [{"text":"New block","under":null}]')}`
+			? `"map": the passage as branches of a mind map, a list of {"text","under"}, one entry for each idea in it. "text" is the idea in the speaker’s own words, kept whole: everything they said about it, in their order, so it still reads as what they meant, often a full sentence. Take out only filler and false starts ("um", "like", "you know", "okay so", a sentence started twice) and talk about the talking ("I wonder if", "I feel like", "I want to say"); never boil an idea down to a few key words, and never leave out a reason, example or detail they gave. Sentence case, with no full stop. "I feel like I’m doing classic yak shaving, like doing everything besides the work" is "Doing classic yak shaving, everything besides the work"; "yeah I wonder if we can speed that up maybe by using like a quicker model" is "Speed that up, maybe by using a quicker model". Fix speech-to-text mistakes (judge by the context). Add no idea the speaker did not say. "under" is what the idea hangs from: the id of the listed item that is its topic; or the place in this same list of an earlier entry (0 is the first); or null for a new subject. A passage that names a topic and says things about it is the topic first, then each thing under it: "a couple things I want to do are revise the homepage and publish some posts" is [{"text":"Things I want to do","under":null},{"text":"Revise the homepage","under":0},{"text":"Publish some posts","under":0}]. A passage that is one thought stays one entry, however long. Points about one topic hang side by side from that topic and never in a chain from one another: said next, "I also want to keep my journal updated" is one entry under the listed "Things I want to do". Hang an entry from the note said just before only when it is a detail of that very note; when it is another point of the same kind, it hangs from what that note hangs from (the mind map so far shows what hangs from what). An idea about something already listed is never written again: hang the new point from that item’s id ("Alfama is hilly though", with "Alfama" listed, is the one entry {"text":"Hilly though","under":the id of Alfama}). null is rare after the first passage: a new aspect of what the whole voice note is about ("where to stay", "things to do", when the first note is "Trip to Lisbon") hangs from that first, overall topic, and only an idea that has nothing to do with anything listed is null. One idea is one entry: do not break a phrase into fragments ("planning the trip to Lisbon in March" is the single entry "Trip to Lisbon in March"). A list of things said one after another ("apples, pears, plums", "one, two, three") is an entry for each thing, side by side under what the list is of; a list with its topic named ("things to pack are socks, a charger and a book") is the topic, then each thing under it.${request.focus ? ' The item marked "(adding here)" is where the speaker is working: an idea that names no other topic hangs from it when it is a point about it, or from what that item itself hangs from when it is another point of the same kind. A passage that carries on ("I also want to…", "and another thing", "plus", "oh and") is more of the same: its ideas hang there too, never null.' : ''}${besides.replace('It is ""', 'It is []').replace('the text is "Okay, cool. So this is a new block."', 'the map is [{"text":"New block","under":null}]')}`
 			: request.correct && !request.split
 			? `"text": the passage with speech-to-text mistakes fixed: misheard or split words (judge by the context), punctuation, capitals, and filler (um, uh, a sentence started twice) taken out. Keep the speaker’s own words, order, language and meaning. Do not shorten, summarise, add or rephrase.${besides}`
 			: request.correct
@@ -1127,7 +1127,52 @@ function mapBranches(value: unknown[], request: VoiceRefineRequest): { text: str
 		placed.push(branches.length);
 		branches.push({ text, under });
 	}
-	return branches;
+	return splitLists(branches);
+}
+
+/** Words an item of a spoken list has at most: "apple", "the tile museum". Longer, it is a thought, not an item. */
+const LIST_ITEM_WORDS = 5;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * A branch that is a spoken list, as its items: "Apple, beer, banana, orange" is four, and "Fruit:
+ * apples, pears and plums" is "Fruit" with three under it. Three items or more, each a few words; a
+ * sentence with commas in it is left whole. `null` when it isn't one.
+ */
+export function listParts(text: string): { topic?: string; items: string[] } | null {
+	const intro = /^([^:,]{2,60}):\s*(.+)$/.exec(text);
+	const body = intro ? intro[2] : text;
+	const clean = (part: string) => part.replace(/^(?:and|or)\s+/i, '').replace(/[.!?]+$/, '').trim();
+	const commas = body.split(/\s*[,;]\s*/).map(clean).filter(Boolean);
+	const last = commas.length ? commas[commas.length - 1].split(/\s+(?:and|or|&)\s+/i).map(clean).filter(Boolean) : [];
+	const parts = [...commas.slice(0, -1), ...last];
+	const size = (part: string) => part.split(/\s+/).length;
+	// Three things set off by commas, or two and an "and" when each is a word or two ("apples, pears and plums", not "stay in Alfama, near the old town and the river").
+	const list = commas.length >= 3 ? parts.every((part) => size(part) <= LIST_ITEM_WORDS) : commas.length === 2 && last.length === 2 && parts.every((part) => size(part) <= 2);
+	return list ? { ...(intro ? { topic: intro[1].trim() } : {}), items: parts.map(capital) } : null;
+}
+
+/**
+ * The model's branches with each spoken list let out into its items, side by side where the list
+ * hung (or under its topic). Casey, 2026-12-02: a list said aloud should become its parts, and the
+ * model kept "Apple, beer, banana, orange" as one node. Places among the branches are renumbered.
+ */
+function splitLists(branches: { text: string; under: string | number | null }[]): { text: string; under: string | number | null }[] {
+	const out: { text: string; under: string | number | null }[] = [];
+	// Where each branch went: its first new place, which what hung from it now hangs from.
+	const moved: number[] = [];
+	for (const branch of branches) {
+		const under = typeof branch.under === 'number' ? moved[branch.under] ?? null : branch.under;
+		const list = listParts(branch.text);
+		moved.push(out.length);
+		if (!list) { out.push({ text: branch.text, under }); continue; }
+		if (list.topic) {
+			const topic = out.length;
+			out.push({ text: capital(list.topic), under });
+			for (const item of list.items) out.push({ text: item, under: topic });
+		} else for (const item of list.items) out.push({ text: item, under });
+	}
+	return out.slice(0, 24);
 }
 
 /** A model's reply as an answer. Whatever can't be trusted falls back: the words as heard, no opinion on what it follows, nothing done. */
