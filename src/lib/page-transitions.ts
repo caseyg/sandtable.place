@@ -63,13 +63,14 @@ function unname(...elements: (HTMLElement | null | undefined)[]) {
 }
 
 /** How long an opening table may hold the old page still while its canvas draws (ms). */
-const OPEN_WAIT = 350;
+const OPEN_WAIT = 500;
 
 /** Waits until the board shows its canvas rather than its loading outline, or `limit` ms pass. */
 function boardReady(limit: number) {
 	const done = () => {
 		const board = document.querySelector(BOARD_SELECTOR);
-		return !board || (!board.querySelector('.table-wireframe') && !!board.querySelector('.tl-shapes, .tl-canvas'));
+		// A table new on this device draws its board only once the device's copy is read: wait for it too.
+		return !!board && !board.querySelector('.table-wireframe') && !!board.querySelector('.tl-shapes, .tl-canvas');
 	};
 	const start = performance.now();
 	return new Promise<void>((resolve) => {

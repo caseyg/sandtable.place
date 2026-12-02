@@ -27,6 +27,54 @@
 	background: color-mix(in srgb, var(--bg-primary) 78%, black);
 }
 
+/* The trail in the top corner changes between pages (Tables → Tables, the table's name): it reshapes in place. */
+.corner.trail {
+	view-transition-name: site-trail;
+}
+
+::view-transition-group(site-trail) {
+	animation-duration: 240ms;
+	animation-timing-function: var(--ease-out);
+}
+
+/*
+ * The trail and the navigation change width between pages (the table's name joins the trail; the
+ * navigation folds into one menu on a table). Their pictures keep their own size, held to the corner
+ * they sit in, instead of stretching: stretched, the folder emoji ballooned across the corner.
+ */
+::view-transition-old(site-trail),
+::view-transition-new(site-trail),
+::view-transition-old(site-nav),
+::view-transition-new(site-nav) {
+	width: 100%;
+	height: 100%;
+	object-fit: none;
+	object-position: left center;
+}
+
+::view-transition-old(site-nav),
+::view-transition-new(site-nav) {
+	object-position: right center;
+}
+
+/*
+ * A table's floating controls, and the status pill on other pages, can come after the page is up (the
+ * call button once the call is checked). Each fades and rises into place as it arrives, never just appears.
+ */
+main.stage .table-controls,
+main.stage .dock,
+.sync-region {
+	animation: chrome-in 220ms var(--ease-out) both;
+}
+
+@keyframes chrome-in {
+	from {
+		opacity: 0;
+		translate: 0 6px;
+		scale: 0.98;
+	}
+}
+
 /* The board is opaque, so its picture in a transition is a solid sheet rather than notes floating on nothing. */
 main.stage {
 	background: var(--bg-primary);
@@ -74,7 +122,7 @@ main.stage {
 }
 
 :root[data-page-transition='open']::view-transition-new(root) {
-	animation: page-fade-in 120ms var(--ease-out) calc(var(--board-open) - 120ms) both;
+	animation: page-fade-in 200ms var(--ease-out) calc(var(--board-open) - 200ms) both;
 }
 
 /* Opened with no card to grow from (a link, the command menu): the board comes up from slightly smaller. */
@@ -139,6 +187,12 @@ main.stage {
 
 /* Reduced motion: the script leaves out the zoom; what's left is the cross-fade, a little shorter. */
 @media (prefers-reduced-motion: reduce) {
+	@keyframes chrome-in {
+		from {
+			opacity: 0;
+		}
+	}
+
 	::view-transition-group(*) {
 		animation-duration: 0s;
 	}
