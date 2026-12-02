@@ -14,6 +14,8 @@
  * opens the first one's copy.
  */
 
+import { newTableId } from './tables';
+
 const DB_NAME = 'sandtable-offline';
 const TABLES = 'tables';
 /** What happened with saving and the service worker, newest last, for the offline status page (`static/offline-status.js`). */
@@ -37,8 +39,9 @@ export interface KeptTable {
 	unsent: boolean;
 	/** Made on this device without a connection: Sandtable hasn't got it at all yet, and `table` is a `local-` id until it has. */
 	local?: boolean;
-	/** A table made here: its name. */
+	/** Its name and whether it is published, as last known here: for opening it offline without its page (`routes/tables/draft`). */
 	name?: string;
+	published?: boolean;
 	/** A table made here that Sandtable has now: the id it was given there. */
 	movedTo?: string;
 }
@@ -91,11 +94,11 @@ export async function keptTable(person: string, table: string): Promise<KeptTabl
 }
 
 /** Keeps the canvas as it is now. `unsent` until Sandtable has it. */
-export async function keepTable(person: string, table: string, document: unknown, state: { unsent: boolean; synced?: string | null }): Promise<void> {
+export async function keepTable(person: string, table: string, document: unknown, state: { unsent: boolean; synced?: string | null; name?: string; published?: boolean }): Promise<void> {
 	try {
 		const before = await keptTable(person, table);
 		const inStep = !state.unsent;
-		const copy: KeptTable = { ...(before?.local ? { local: true, name: before.name } : {}), key: keyOf(person, table), person, table, document, changed: new Date().toISOString(), synced: state.synced !== undefined ? state.synced : (before?.synced ?? null), base: inStep ? document : before?.base, unsent: state.unsent };
+		const copy: KeptTable = { ...(before?.local ? { local: true } : {}), name: state.name ?? before?.name, published: state.published ?? before?.published, key: keyOf(person, table), person, table, document, changed: new Date().toISOString(), synced: state.synced !== undefined ? state.synced : (before?.synced ?? null), base: inStep ? document : before?.base, unsent: state.unsent };
 		await done((await store('readwrite')).put(copy));
 	} catch {
 		/* No database (private browsing, storage full): the table still saves online as before. */
@@ -127,18 +130,47 @@ export function newerCopy(copy: KeptTable | null, given: { updated?: string } | 
 	return copy.synced && copy.synced > given.updated ? copy : null;
 }
 
+/** Whether this device has a canvas for a table, anyone's: the service worker opens it from there when its page isn't kept. */
+export async function deviceHasTable(table: string): Promise<boolean> {
+	try {
+		return ((await done((await store('readonly')).getAll())) as KeptTable[]).some((copy) => copy.table === table && !copy.movedTo);
+	} catch {
+		return false;
+	}
+}
+
+/** Every table kept on this device for this person. */
+export async function keptTables(person: string): Promise<KeptTable[]> {
+	try {
+		return ((await done((await store('readonly')).index('person').getAll(person))) as KeptTable[]).filter((copy) => !copy.movedTo);
+	} catch {
+		return [];
+	}
+}
+
+/** The tables on this device with changes Sandtable hasn't got: made here, or changed without a connection. */
+export async function unsentTables(person: string): Promise<KeptTable[]> {
+	try {
+		const all = (await done((await store('readonly')).index('person').getAll(person))) as KeptTable[];
+		return all.filter((copy) => copy.unsent && !copy.movedTo);
+	} catch {
+		return [];
+	}
+}
+
 /** A table made on this device without a connection has an id of its own until Sandtable gives it one. */
 export const LOCAL_PREFIX = 'local-';
 export const isLocalTable = (id: string) => id.startsWith(LOCAL_PREFIX);
 
-/** Starts a table on this device, for when Sandtable can't be reached to make one. Returns its id. */
-export async function startLocalTable(person: string, name: string): Promise<string> {
-	const bytes = crypto.getRandomValues(new Uint8Array(8));
-	const table = LOCAL_PREFIX + [...bytes].map((byte) => (byte % 36).toString(36)).join('');
+/**
+ * Starts a table on this device: local first, so a new table opens at once, with or without a
+ * connection, and reaches Sandtable after (`sendLocalTable`) with the same id. Returns its id.
+ */
+export async function startLocalTable(person: string, name: string, table = newTableId()): Promise<string> {
 	const now = new Date().toISOString();
 	const copy: KeptTable = { key: keyOf(person, table), person, table, document: null, changed: now, synced: null, unsent: true, local: true, name };
 	await done((await store('readwrite')).put(copy));
-	void logSync({ from: 'page', what: 'made-here', table, detail: 'new table made on this device; goes to Sandtable when it can be reached' });
+	void logSync({ from: 'page', what: 'made-here', table, detail: 'new table made on this device; goes to Sandtable as soon as it can be reached' });
 	return table;
 }
 
@@ -153,20 +185,22 @@ export async function localTables(person: string): Promise<KeptTable[]> {
 }
 
 /**
- * Gives Sandtable a table made on this device: `create` makes it there (with its name and canvas),
- * and the copy here moves to the id Sandtable gave it. Returns that table, or null when there was no
- * such copy (sent already, from another page).
+ * Gives Sandtable a table made on this device: `create` makes it there, with its name, canvas and id
+ * (an older `local-` id gets a new one, and the copy here moves to it, leaving a note under the old).
+ * Returns that table, or null when there was no such copy (sent already, from another page).
  */
-export async function sendLocalTable<T extends { id: string; updated: string }>(person: string, id: string, create: (name: string, document: unknown) => Promise<T>, document?: unknown): Promise<T | null> {
+export async function sendLocalTable<T extends { id: string; updated: string }>(person: string, id: string, create: (name: string, document: unknown, id?: string) => Promise<T>, document?: unknown): Promise<T | null> {
 	const copy = await keptTable(person, id);
 	if (!copy?.local) return null;
 	const doc = document !== undefined ? document : copy.document;
-	const table = await create(copy.name ?? 'Untitled table', doc);
+	const table = await create(copy.name ?? 'Untitled table', doc, isLocalTable(id) ? undefined : id);
 	const tables = await store('readwrite');
-	tables.put({ key: keyOf(person, table.id), person, table: table.id, document: doc, changed: copy.changed, synced: table.updated, base: doc, unsent: false } satisfies KeptTable);
-	// What became of it, for a page still open on the old address.
-	tables.put({ ...copy, document: null, base: undefined, unsent: false, local: false, movedTo: table.id });
-	void logSync({ from: 'page', what: 'made-on-sandtable', table: table.id, detail: `table made on this device (${id}) is on Sandtable now` });
+	// Changed again while it was on its way: still to send, as a change to the table Sandtable has now.
+	const latest = (await done(tables.get(keyOf(person, id)))) as KeptTable | undefined;
+	const changedSince = !!latest && latest.document !== copy.document && JSON.stringify(latest.document) !== JSON.stringify(doc);
+	tables.put({ key: keyOf(person, table.id), person, table: table.id, document: changedSince ? latest!.document : doc, changed: latest?.changed ?? copy.changed, synced: table.updated, base: doc, unsent: changedSince } satisfies KeptTable);
+	if (table.id !== id) tables.put({ ...copy, document: null, base: undefined, unsent: false, local: false, movedTo: table.id });
+	void logSync({ from: 'page', what: 'made-on-sandtable', table: table.id, detail: table.id === id ? 'table made on this device is on Sandtable now' : `table made on this device (${id}) is on Sandtable now` });
 	return table;
 }
 

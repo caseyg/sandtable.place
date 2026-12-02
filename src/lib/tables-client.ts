@@ -83,8 +83,8 @@ export async function searchTables(_mode: TablesMode, query: string, signal?: Ab
 }
 
 /** Creates a table and returns it: empty, or starting from a canvas (an old version made a table of its own). */
-export async function createTable(session: TablesSession, name = UNTITLED, document?: unknown): Promise<Table> {
-	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}) })).table;
+export async function createTable(session: TablesSession, name = UNTITLED, document?: unknown, id?: string): Promise<Table> {
+	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}), ...(id ? { id } : {}) })).table;
 }
 
 /**
@@ -147,7 +147,9 @@ export async function nameUntitledTables(session: TablesSession, onnamed: (named
 
 /** A table's page. */
 /** A table's page; one made on this device and not yet on Sandtable opens from the page the app keeps for those. */
-export const tableHref = (id: string, _mode?: TablesMode) => (isLocalTable(id) ? `/tables/draft?id=${id}` : `/tables/${id}/`);
+export const tableHref = (id: string, _mode?: TablesMode) => (isLocalTable(id) ? draftHref(id) : `/tables/${id}/`);
+/** A table made on this device that Sandtable hasn't got yet: it opens from the page the app keeps for those. */
+export const draftHref = (id: string) => `/tables/draft?id=${id}`;
 
 /** Where a table's picture comes from: drawn by the server from the saved canvas. */
 export function thumbnailUrl(table: TableSummary, _mode?: TablesMode): string | undefined {

@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import Nav from '$lib/components/Nav.svelte';
 	import { Heading, Page, PageHeader } from '$lib/components/ui';
-	import { isLocalTable, keptTable, knownPerson } from '$lib/offline-tables';
+	import { keptTable, knownPerson } from '$lib/offline-tables';
 	import { siteLicenseKey } from '$lib/tldraw-license';
 	import type { Table } from '$lib/tables';
 	import type { PageData } from '../[id]/$types';
@@ -19,14 +19,14 @@
 	onMount(async () => {
 		const id = page.url.searchParams.get('id') ?? '';
 		const person = knownPerson();
-		const copy = person && isLocalTable(id) ? await keptTable(person.id, id) : null;
+		const copy = person && id ? await keptTable(person.id, id) : null;
 		// Sandtable has it now: go to it there.
 		if (copy?.movedTo) return location.replace(`/tables/${copy.movedTo}`);
-		if (!person || !copy?.local) {
+		if (!person || !copy) {
 			problem = 'This table isn’t on this device. Tables made without a connection are kept only on the device they were made on, until they reach Sandtable.';
 			return;
 		}
-		const table: Table = { id, owner: person.id, name: copy.name ?? 'Untitled table', created: copy.changed, updated: copy.changed, count: 0, preview: [], document: copy.document, published: false };
+		const table: Table = { id, owner: person.id, name: copy.name ?? 'Untitled table', created: copy.changed, updated: copy.changed, count: 0, preview: [], document: copy.document, published: copy.published ?? false };
 		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: {}, tldrawKey: siteLicenseKey() } as unknown as PageData;
 	});
 </script>

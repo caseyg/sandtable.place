@@ -24,7 +24,7 @@
  */
 
 import { build, files, version } from '$service-worker';
-import { logSync } from '$lib/offline-tables';
+import { deviceHasTable, logSync } from '$lib/offline-tables';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
@@ -100,27 +100,52 @@ async function stamp(response: Response, updated: string | null | undefined): Pr
 	return new Response(await response.blob(), { status: response.status, statusText: response.statusText, headers });
 }
 
-/** A page, from the network; offline, the kept copy if it is one we keep, else the offline page. */
+/**
+ * How long a page we keep may take from the network before the kept copy answers instead: a phone
+ * can have Wi-Fi with no internet behind it, and a request then hangs rather than failing.
+ */
+const PAGE_PATIENCE = 2500;
+
+/** A page, from the network; when that fails or is slow, the kept copy if it is one we keep, else the offline page. */
 async function page(event: FetchEvent): Promise<Response> {
 	const url = new URL(event.request.url);
 	const keepable = KEPT_PAGE.test(url.pathname);
-	try {
+	const kept = keepable ? ((await caches.match(pageKey(url), { cacheName: PAGES })) ?? (await caches.match(pageKey(url), { cacheName: SHELL }))) : undefined;
+	// The page for tables made on this device is the same for each, and part of this build: from the device at once.
+	if (url.pathname === DRAFT && kept) return kept;
+	const network = (async () => {
 		const preloaded = (await event.preloadResponse) as Response | undefined;
 		const response = preloaded ?? (await fetch(event.request));
 		if (keepable && response.ok && !response.redirected && /^text\/html/.test(response.headers.get('content-type') ?? '')) {
 			const copy = response.clone();
-			event.waitUntil(caches.open(PAGES).then(async (pages) => pages.put(pageKey(url), await stamp(copy, (await pages.match(pageKey(url)))?.headers.get(UPDATED)))));
+			await caches.open(PAGES).then(async (pages) => pages.put(pageKey(url), await stamp(copy, (await pages.match(pageKey(url)))?.headers.get(UPDATED))));
 		}
 		return response;
+	})();
+	// The page from the network keeps going (and is kept for next time) when the kept copy answers first.
+	event.waitUntil(network.then(() => undefined, () => undefined));
+	try {
+		const response = kept ? await Promise.race([network, new Promise<null>((resolve) => setTimeout(() => resolve(null), PAGE_PATIENCE))]) : await network;
+		if (response) return response;
+		event.waitUntil(logSync({ from: 'worker', what: 'served-kept-page', detail: `${url.pathname}: Sandtable slow to answer (over ${PAGE_PATIENCE / 1000}s), kept ${kept!.headers.get(KEPT_AT) ?? '?'}` }));
+		return keptAnswer(url, kept!);
 	} catch {
-		const kept = keepable ? ((await caches.match(pageKey(url), { cacheName: PAGES })) ?? (await caches.match(pageKey(url), { cacheName: SHELL }))) : undefined;
-		// A kept page was rendered at its address without the trailing slash, and its links to the
-		// site's code are relative to that: send `/tables/x/` on to `/tables/x`, as Sandtable would.
-		if (kept && url.pathname !== new URL(pageKey(url)).pathname) return Response.redirect(pageKey(url) + url.search, 308);
 		if (url.pathname !== '/offline-status' && url.pathname !== DRAFT) event.waitUntil(logSync({ from: 'worker', what: kept ? 'served-kept-page' : 'served-offline-page', detail: kept ? `${url.pathname}, kept ${kept.headers.get(KEPT_AT) ?? '?'}` : `${url.pathname} ${keepable ? 'was never kept (open it in the app while online)' : 'is not a page that is kept'}` }));
-		if (!kept && url.pathname === '/offline-status') return (await caches.match('/offline-status', { cacheName: SHELL })) ?? Response.error();
-		return kept ?? (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
+		if (kept) return keptAnswer(url, kept);
+		// No page kept for it, but its canvas is on this device (made here, or changed here): open that.
+		const table = /^\/tables\/([a-z0-9-]+)\/?$/.exec(url.pathname)?.[1];
+		if (table && table !== 'draft' && (await deviceHasTable(table))) return Response.redirect(`${DRAFT}?id=${table}`, 302);
+		if (url.pathname === '/offline-status') return (await caches.match('/offline-status', { cacheName: SHELL })) ?? Response.error();
+		return (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
 	}
+}
+
+/**
+ * A kept page, at its own address: it was rendered there without the trailing slash, and its links
+ * to the site's code are relative to that, so `/tables/x/` goes on to `/tables/x`, as Sandtable would.
+ */
+function keptAnswer(url: URL, kept: Response): Response {
+	return url.pathname !== new URL(pageKey(url)).pathname ? Response.redirect(pageKey(url) + url.search, 308) : kept;
 }
 
 /** Typefaces and tldraw's files: from the device once saved, refreshed in the background. */

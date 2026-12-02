@@ -48,7 +48,8 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
-	import { isLocalTable, keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sentTable } from '$lib/offline-tables';
+	import { offlineSync } from '$lib/offline-sync.svelte';
+	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
@@ -340,6 +341,14 @@
 	/** Why the last thing asked of the table (pages of a PDF) couldn't be done. */
 	let postError = $state('');
 	/** Saving is mentioned only while it is under way or has failed. */
+	// What this page finds of the connection goes to the sync status every page shows; Add, which finds things on Sandtable, closes offline.
+	$effect(() => {
+		if (status === 'offline') offlineSync.saw(false);
+		else if (status === 'saved') offlineSync.saw(true);
+	});
+	$effect(() => {
+		if (offlineSync.offline && adding) adding = false;
+	});
 	const statusText = $derived(!editable ? undefined : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'offline' ? (narrow ? 'Offline' : 'Offline: kept on this device') : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
 
 	/**
@@ -824,8 +833,12 @@
 	/** Whose copy of this table this device keeps: its owner's, signed in now or last time. */
 	const keeper = () => (session?.mode === 'owner' && session.user && !guest ? session.user.id : null);
 
-	/** Changes made without a connection are waiting: the next save first takes in what changed on Sandtable meanwhile. */
-	let catchingUp = false;
+	/**
+	 * The next save first reads the table from Sandtable and merges with it if it changed there since
+	 * this page's copy (another device, or a page the app kept): true from the start, so a page opened
+	 * from the device never saves over a newer table.
+	 */
+	let catchingUp = true;
 
 	/**
 	 * The canvas to send after time offline: this device's changes over Sandtable's canvas as it is now,
@@ -861,7 +874,7 @@
 				status = offline ? 'offline' : 'unsaved';
 			}
 		} else if (!kept && data.table?.document) {
-			void keepTable(person, id, data.table.document, { unsent: false, synced: data.table.updated });
+			void keepTable(person, id, data.table.document, { unsent: false, synced: data.table.updated, name, published });
 		}
 		// An installed app's copies should outlast the browser's clear-outs.
 		void keepStorage();
@@ -891,7 +904,7 @@
 			}
 		};
 		// Kept on this device first, so a change made without a connection isn't lost with the page.
-		if (person) await keepTable(person, id, doc, { unsent: true });
+		if (person) await keepTable(person, id, doc, { unsent: true, name, published });
 		// Opened offline: Sandtable gives this page a session (and its CSRF token) once it can be reached.
 		if (session.offline) {
 			const found = await tablesSession(data.table?.owner);
@@ -900,20 +913,22 @@
 		}
 		status = 'saving';
 		// Made on this device without a connection: Sandtable makes it now, and the page moves to its address there.
-		if (person && isLocalTable(id)) {
+		if (person && (await keptTable(person, id))?.local) {
 			try {
 				const current = session;
-				const made = await sendLocalTable(person, id, (tableName, canvas) => createTable(current, name || tableName, canvas), doc);
-				const moved = made?.id ?? (await keptTable(person, id))?.movedTo;
-				if (!moved) throw new Error('This table isn’t on this device.');
-				id = moved;
-				replaceState(tableHref(id), page.state);
+				const made = await sendLocalTable(person, id, (tableName, canvas, proposed) => createTable(current, name || tableName, canvas, proposed), doc);
 				if (made) {
+					id = made.id;
+					replaceState(tableHref(id), page.state);
 					catchingUp = false;
 					if (pending === undefined) status = 'saved';
 					else void flush();
 					return;
 				}
+				// Sent from another page meanwhile: this is a change to the table Sandtable has now.
+				id = (await keptTable(person, id))?.movedTo ?? id;
+				replaceState(tableHref(id), page.state);
+				catchingUp = true;
 			} catch (error) {
 				return failed(error);
 			}
@@ -1413,7 +1428,7 @@
 				onautolayout={(value) => api?.setAutoLayout(value)}
 				onmindmap={(on) => api?.setMindMap(on)}
 				onmindmapkeys={() => (mindKeys = !mindKeys)}
-				onadd={add}
+				onadd={offlineSync.offline ? undefined : add}
 				onorigin={() => { if (origin) window.open(origin.url, '_blank', 'noopener,noreferrer'); }}
 				ondetails={(shown) => api?.setDetails(shown)}
 				oncrop={(on) => api?.setCrop(on)}
@@ -1479,7 +1494,7 @@
 			onundo={() => api?.undo()}
 			onredo={() => api?.redo()}
 			onfit={() => api?.zoomToFit()}
-			onadd={add}
+			onadd={offlineSync.offline ? undefined : add}
 			onscreenshot={canShoot ? (pages) => void screenshot(pages) : undefined}
 			pdf={isPdf(view.selected)}
 			{shooting}
