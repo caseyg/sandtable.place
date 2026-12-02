@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { cleanName, emptyTable, MAX_TABLES, summarizeDocument, validDocument } from '$lib/tables';
-import { countTables, listPublishedTables, listTables, readTable, searchTables, tablesStore, writeTable } from '$lib/server/tables';
+import { countTables, listPublishedTables, listTables, readTable, searchTables, tablesStore, tableWords, writeTable } from '$lib/server/tables';
 import { PRIVATE, signedInWrite, viewerFor } from '$lib/server/tables-api';
 import { publicPerson } from '$lib/server/accounts/session';
 
@@ -12,7 +12,9 @@ const PROPOSED_ID = /^[a-z0-9]{10}$/;
 /**
  * Everyone gets the tables people have published. Someone signed in also gets their own tables,
  * drafts included, who they are, and a CSRF token to change them. `?search=` finds the things on
- * their own tables that hold the words (signed out, nothing).
+ * their own tables that hold the words (signed out, nothing). `?words=<id>,<id>` gives what each of
+ * those tables says (their own, and anyone's published), for the list of tables to search as you
+ * type, with or without a connection.
  */
 export const GET: RequestHandler = async ({ request, platform, url }) => {
 	const env = platform?.env;
@@ -23,6 +25,8 @@ export const GET: RequestHandler = async ({ request, platform, url }) => {
 		const results = !viewer || search.length < 2 ? [] : await searchTables(store, viewer.id, search, true);
 		return Response.json({ results }, { headers: PRIVATE });
 	}
+	const asked = url.searchParams.get('words');
+	if (asked !== null) return Response.json({ words: await tableWords(store, viewer?.id ?? null, asked.split(',')) }, { headers: PRIVATE });
 	const published = await listPublishedTables(store);
 	if (!viewer) return Response.json({ published, user: null }, { headers: { 'cache-control': 'public, max-age=60' } });
 	const tables = await listTables(store, viewer.id, { drafts: true });

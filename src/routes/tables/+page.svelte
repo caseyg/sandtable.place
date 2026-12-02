@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
 	import { TableGrid, TABLES_CRUMB } from '$lib/components/tables';
-	import { Notice, Page, PageHeader } from '$lib/components/ui';
+	import { Notice, Page, PageHeader, TextField } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
 	import { createTable, draftHref, nameUntitledTables, tableHref, tablesSession, thumbnailUrl, withNewNames, type TablesSession } from '$lib/tables-client';
 	import { isUntitled } from '$lib/table-names';
@@ -14,6 +15,8 @@
 	import { offlineSync } from '$lib/offline-sync.svelte';
 	import { UNTITLED } from '$lib/table-names';
 	import { summarizeDocument, type TableSummary } from '$lib/tables';
+	import { itemHash } from '$lib/table-search';
+	import { findInTables, loadWords, type TableFound, type TableWords } from '$lib/table-words';
 
 	let { data }: { data: PageData } = $props();
 
@@ -37,6 +40,7 @@
 		if (session.tables) session.tables = await withNewNames(session.tables);
 		await showMadeHere(fresh.offline ? null : fresh);
 		keepForOffline();
+		void refreshWords();
 	});
 
 	// Tables sent from this device just now (by any page): list them as Sandtable has them.
@@ -46,8 +50,61 @@
 			const fresh = await tablesSession();
 			if (!fresh.offline && fresh.user) session = fresh;
 			await showMadeHere(null);
+			void refreshWords();
 		})();
 	});
+
+	/*
+	 * Search: as you type, the lists keep only the tables holding every word, in their names or
+	 * anywhere on them (blocks, notes, text, areas, transcripts), and say where. The words are kept on
+	 * the device and only changed tables' are fetched (`$lib/table-words`), so it works offline too.
+	 */
+	let query = $state(page.url.searchParams.get('q') ?? '');
+	let words = $state.raw<Map<string, TableWords>>(new Map());
+	const searching = $derived(query.trim().length > 0);
+	const mineFound = $derived(findInTables(mine, query, words));
+	const publishedFound = $derived(findInTables(published, query, words));
+	const foundAt = $derived(new Map([...mineFound, ...publishedFound].flatMap(({ table, found }) => (found ? [[table.id, found] as const] : []))));
+	const shownCount = $derived(new Set([...mineFound, ...publishedFound].map(({ table }) => table.id)).size);
+
+	function refreshWords() {
+		const person = session.user?.id ?? knownPerson()?.id ?? null;
+		return loadWords([...mine, ...published], person, (fresh) => (words = fresh));
+	}
+
+	// The search is in the address, so going back to the list finds it as it was left.
+	let mounted = $state(false);
+	onMount(() => (mounted = true));
+	$effect(() => {
+		const typed = query.trim();
+		if (!mounted) return;
+		const url = new URL(location.href);
+		if (typed === (url.searchParams.get('q') ?? '')) return;
+		if (typed) url.searchParams.set('q', typed);
+		else url.searchParams.delete('q');
+		replaceState(url, page.state);
+	});
+
+	let searchBox = $state<HTMLElement>();
+	function onkeydown(event: KeyboardEvent) {
+		const target = event.target as HTMLElement | null;
+		const typing = !!target?.closest('input, textarea, select, [contenteditable="true"]');
+		// "/" finds, as on many sites; Escape in the box empties it.
+		if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+			event.preventDefault();
+			searchBox?.querySelector('input')?.focus();
+		} else if (event.key === 'Escape' && searchBox?.contains(target) && query) {
+			event.preventDefault();
+			query = '';
+		}
+	}
+
+	/** A table found by its words opens showing the thing that has them. */
+	const openHref = (id: string) => {
+		const at = madeHere.some((table) => table.id === id) ? draftHref(id) : tableHref(id);
+		return searching ? `${at}${itemHash(foundAt.get(id)?.item)}` : at;
+	};
+	const found = (table: TableSummary): TableFound | undefined => (searching ? foundAt.get(table.id) : undefined);
 
 	/** Lists the tables made on this device; with a connection, sends them to Sandtable first. */
 	async function showMadeHere(online: TablesSession | null) {
@@ -142,17 +199,24 @@
 	<meta property="og:type" content="website" />
 </svelte:head>
 
+<svelte:window {onkeydown} />
+
 <Nav currentPage="tables" />
 
 <Page as="main" width="wide" class="tables-page">
 	<PageHeader trail={[{ ...TABLES_CRUMB, current: true }]} title="Tables" description="Links, pictures, posts and bookmarks, set out on tables to see side by side, alone or together on a call." />
+
+	<search class="tables-search" bind:this={searchBox}>
+		<TextField label="Search tables" hideLabel type="search" bind:value={query} placeholder="Search tables: names, notes, blocks, transcripts" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+		<p class="search-count" role="status">{#if searching}{shownCount === 0 ? 'No tables' : shownCount === 1 ? '1 table' : `${shownCount} tables`}{/if}</p>
+	</search>
 
 	{#if failure}<Notice tone="error">{failure}</Notice>{/if}
 	{#if naming}<Notice>Naming untitled tables…</Notice>{:else if named !== null}<Notice>{named === 0 ? 'No untitled table could be named.' : named === 1 ? 'Named 1 table.' : `Named ${named} tables.`}</Notice>{/if}
 
 	{#if signedIn}
 		<Section title="Your tables">
-			<TableGrid tables={mine} href={(id) => (madeHere.some((table) => table.id === id) ? draftHref(id) : tableHref(id))} thumbnail={(table) => (madeHere.some((one) => one.id === table.id) ? undefined : thumbnailUrl(table))} onNew={newTable} {creating} />
+			<TableGrid tables={mineFound.map(({ table }) => table)} href={openHref} thumbnail={(table) => (madeHere.some((one) => one.id === table.id) ? undefined : thumbnailUrl(table))} onNew={searching ? undefined : newTable} {creating} {query} {found} empty={searching ? `None of your tables has “${query.trim()}” on it.` : undefined} />
 		</Section>
 	{:else if !data.signedIn}
 		<Notice>
@@ -161,7 +225,7 @@
 	{/if}
 
 	<Section title="Published">
-		<TableGrid tables={published} byline href={(id) => (madeHere.some((table) => table.id === id) ? draftHref(id) : tableHref(id))} thumbnail={(table) => thumbnailUrl(table)} empty="Nobody has published a table yet." />
+		<TableGrid tables={publishedFound.map(({ table }) => table)} byline href={openHref} thumbnail={(table) => thumbnailUrl(table)} {query} {found} empty={searching ? `No published table has “${query.trim()}” on it.` : 'Nobody has published a table yet.'} />
 	</Section>
 </Page>
 
@@ -170,5 +234,25 @@
 	:global(.tables-page.page--wide) {
 		max-width: var(--content-max-width);
 		padding-top: calc(var(--nav-lane) + var(--space-5));
+	}
+
+	.tables-search {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		max-width: 36rem;
+		margin-bottom: var(--space-4);
+	}
+
+	.tables-search :global(.text-field) {
+		flex: 1;
+		margin: 0;
+	}
+
+	.search-count {
+		margin: 0;
+		color: var(--text-muted);
+		font-size: var(--fs-sm);
+		white-space: nowrap;
 	}
 </style>

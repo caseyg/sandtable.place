@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { TableSummary } from '$lib/tables';
+	import type { TableFound } from '$lib/table-words';
 	import NewTableCard from './NewTableCard.svelte';
 	import TableCard from './TableCard.svelte';
 
@@ -17,16 +18,19 @@
 		byline?: boolean;
 		/** Said when there are none. */
 		empty?: string;
+		/** While the list is searched: what was typed, and where on each table it was found. */
+		query?: string;
+		found?: (table: TableSummary) => TableFound | undefined;
 	}
 
-	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.' }: Props = $props();
+	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.', query = '', found }: Props = $props();
 </script>
 
 {#if tables.length || onNew}
 	<ul class="table-grid">
 		{#if onNew}<li><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
 		{#each tables as table (table.id)}
-			<li><TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} /></li>
+			<li><TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} {query} found={found?.(table)} /></li>
 		{/each}
 	</ul>
 {:else}
