@@ -10,7 +10,9 @@
 
 :root {
 	--ease-board: cubic-bezier(0.32, 0.72, 0, 1);
-	--board-open: 420ms;
+	--board-open: 450ms;
+	/* Lifts the board off the page while it moves: board and page are the same gray. */
+	--board-lift: 0 10px 40px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(0 0 0 / 0.08);
 	--board-close: 360ms;
 }
 
@@ -25,7 +27,56 @@
 	background: color-mix(in srgb, var(--bg-primary) 78%, black);
 }
 
-:root.board-held main.stage {
+/* The trail in the top corner changes between pages (Tables → Tables, the table's name): it reshapes in place. */
+.corner.trail {
+	view-transition-name: site-trail;
+}
+
+::view-transition-group(site-trail) {
+	animation-duration: 240ms;
+	animation-timing-function: var(--ease-out);
+}
+
+/*
+ * The trail and the navigation change width between pages (the table's name joins the trail; the
+ * navigation folds into one menu on a table). Their pictures keep their own size, held to the corner
+ * they sit in, instead of stretching: stretched, the folder emoji ballooned across the corner.
+ */
+::view-transition-old(site-trail),
+::view-transition-new(site-trail),
+::view-transition-old(site-nav),
+::view-transition-new(site-nav) {
+	width: 100%;
+	height: 100%;
+	object-fit: none;
+	object-position: left center;
+}
+
+::view-transition-old(site-nav),
+::view-transition-new(site-nav) {
+	object-position: right center;
+}
+
+/*
+ * A table's floating controls, and the status pill on other pages, can come after the page is up (the
+ * call button once the call is checked). Each fades and rises into place as it arrives, never just appears.
+ */
+main.stage .table-controls,
+main.stage .dock,
+.sync-region {
+	animation: chrome-in 220ms var(--ease-out) both;
+}
+
+@keyframes chrome-in {
+	from {
+		opacity: 0;
+		translate: 0 6px;
+		scale: 0.98;
+	}
+}
+
+/* The board is opaque, so its picture in a transition is a solid sheet rather than notes floating on nothing. */
+main.stage {
 	background: var(--bg-primary);
 }
 
@@ -47,11 +98,6 @@
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-	overflow: clip;
-}
-
-::view-transition-group(table-board) {
-	overflow: clip;
 	border-radius: var(--radius-md);
 }
 
@@ -67,11 +113,16 @@
 
 :root[data-page-transition='open']::view-transition-new(table-board) {
 	animation: page-fade-in 200ms var(--ease-out) both;
+	box-shadow: var(--board-lift);
 }
 
-/* The page behind gives way a little more slowly, so the board isn't left floating over nothing. */
+/* The list stays in view, dimming, for most of the zoom, so the board is seen growing over it. */
 :root[data-page-transition='open']::view-transition-old(root) {
-	animation: page-fade-out 260ms var(--ease-out) both;
+	animation: page-recede var(--board-open) var(--ease-out) both;
+}
+
+:root[data-page-transition='open']::view-transition-new(root) {
+	animation: page-fade-in 200ms var(--ease-out) calc(var(--board-open) - 200ms) both;
 }
 
 /* Opened with no card to grow from (a link, the command menu): the board comes up from slightly smaller. */
@@ -87,11 +138,13 @@
 
 :root[data-page-transition='close']::view-transition-old(table-board) {
 	/* The board stays solid for most of the way, and gives way to the card only as it lands. */
-	animation: page-fade-out 160ms var(--ease-out) 160ms both;
+	animation: page-fade-out 160ms var(--ease-out) 180ms both;
+	box-shadow: var(--board-lift);
 }
 
+/* The card comes in under the board as it lands, not before: early, it showed as a dark slab. */
 :root[data-page-transition='close']::view-transition-new(table-board) {
-	animation: page-fade-in 160ms var(--ease-out) both;
+	animation: page-fade-in 160ms var(--ease-out) 160ms both;
 }
 
 /* Closing with no card in sight: the board sinks away. */
@@ -111,6 +164,13 @@
 	}
 }
 
+@keyframes page-recede {
+	to {
+		opacity: 0;
+		filter: brightness(0.8);
+	}
+}
+
 @keyframes board-in {
 	from {
 		opacity: 0;
@@ -127,6 +187,12 @@
 
 /* Reduced motion: the script leaves out the zoom; what's left is the cross-fade, a little shorter. */
 @media (prefers-reduced-motion: reduce) {
+	@keyframes chrome-in {
+		from {
+			opacity: 0;
+		}
+	}
+
 	::view-transition-group(*) {
 		animation-duration: 0s;
 	}
