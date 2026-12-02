@@ -37,6 +37,8 @@
 			{ "binding": "SCREENSHOTS", "bucket_name": "sandtable-preview" }
 		],
 		"send_email": [{ "name": "EMAIL" }],
+		/** The live Worker, which previews ask who someone is when they sign in through it (src/lib/server/accounts/preview-signin.ts). */
+		"services": [{ "binding": "HOME", "service": "sandtable" }],
 		"ai": { "binding": "AI" },
 		"images": { "binding": "IMAGES" },
 		"ratelimits": [

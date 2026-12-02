@@ -55,6 +55,8 @@
 	/>
 
 	{#if data.expired}<Notice tone="error">That sign-in link has expired or was already used. Ask for a new one below.</Notice>{/if}
+	{#if data.previewProblem === 'cookie'}<Notice tone="error">This browser didn’t keep the note we left before sending you to {data.home ? new URL(data.home).host : 'the live site'}, so we couldn’t finish. Try again in Safari or another full browser, or use an emailed link below.</Notice>
+	{:else if data.previewProblem}<Notice tone="error">Signing in through {data.home ? new URL(data.home).host : 'the live site'} didn’t work this time. Try again, or use an emailed link below.</Notice>{/if}
 	{#if problem}<Notice tone="error" role="alert">{problem}</Notice>{/if}
 
 	{#if data.home && !sent}
