@@ -107,6 +107,11 @@ export class VoiceNotes extends VoiceListening {
 	#commands = $state(true);
 	#meter = $state(false);
 	#shape = $state<VoiceShape>('auto');
+	/**
+	 * Started by joining a call rather than by hand: everything said goes into the call's block
+	 * only, as a transcript, and no notes are made of it. Switching off ends it.
+	 */
+	forCall = $state(false);
 	/** "New topic" was said: the next note starts a tree of its own, whatever a model thinks it follows. */
 	#loose = false;
 	/** How many times "up", "left", "new topic"… have moved the voice note: a note said before a move doesn't move it back once it settles. */
@@ -462,12 +467,13 @@ export class VoiceNotes extends VoiceListening {
 			// Why it couldn't start goes in the log once (a guest on a call is tried again every few seconds).
 			if (this.notice && this.notice !== this.#failed) this.#log('start_failed', { notice: this.notice });
 			this.#failed = this.notice;
+			this.forCall = false;
 			return;
 		}
 		this.#failed = '';
 		// Time listened is counted every few seconds, to whichever source is listening.
 		clearInterval(this.#clock);
-		this.#log('start', { via: this.via, correct: this.#correct, arrange: this.#arrange, commands: this.#commands, shape: this.#shape, call_block: !!this.#options.record?.(), page: typeof location === 'undefined' ? '' : location.pathname });
+		this.#log('start', { via: this.via, correct: this.#correct, arrange: this.#arrange, commands: this.#commands, shape: this.#shape, call_block: !!this.#options.record?.(), for_call: this.forCall, page: typeof location === 'undefined' ? '' : location.pathname });
 		this.#counted = Date.now();
 		this.#clock = setInterval(() => this.#tick(), 5000);
 		this.#steer();
@@ -481,6 +487,7 @@ export class VoiceNotes extends VoiceListening {
 		const starting = this.status === 'starting';
 		// Switching off keeps what was being said as a block (`heard` is told of a last pause).
 		super.stop(reason);
+		this.forCall = false;
 		this.#steer();
 		// Once everything has settled, what this voice note added is selected, to be moved or removed as one.
 		const canvas = this.#options.canvas(), note = this.#note;
@@ -556,8 +563,10 @@ export class VoiceNotes extends VoiceListening {
 
 	#heard(event: VoiceEvent) {
 		// Written as one transcript: every word goes into it, nothing becomes a block of its own.
-		const sink = this.#shape === 'transcript' ? this.#options.transcript?.() : undefined;
+		const sink = this.#shape === 'transcript' ? this.#options.transcript?.() : this.forCall ? this.#options.record?.() : undefined;
 		if (sink) return this.#transcribe(sink, event);
+		// Listening for a call makes no notes, even in the moment before the call's block is there.
+		if (this.forCall) return;
 		const canvas = this.#options.canvas();
 		if (!canvas) return;
 		const { block, done } = hear(this.#block, event);
@@ -761,7 +770,8 @@ export class VoiceNotes extends VoiceListening {
 		sink.live(by, '');
 		if (!text) return;
 		const passage: VoiceLogEntry = { n: this.#passages, heard: text, spoke_ms: Date.now() - said, transcript: true };
-		if (this.#commands && !this.#options.speaker) {
+		// A call is written down as said: what sounds like a command to the voice note is only talk.
+		if (this.#commands && !this.#options.speaker && !this.forCall) {
 			if (endsSession(text)) {
 				this.#log('passage', { ...passage, was: 'that’s all' });
 				return this.stop();

@@ -10,6 +10,7 @@
 	import { page } from '$app/state';
 	import { offlineSync } from '$lib/offline-sync.svelte';
 	import SyncStatus from '$lib/components/offline/SyncStatus.svelte';
+	import { usePageTransitions } from '$lib/page-transitions';
 
 	let { children } = $props();
 
@@ -46,6 +47,8 @@
 		syncing = true;
 		return offlineSync.watch(openTable);
 	});
+	// Opening a table zooms its card into the board; leaving shrinks it back (`$lib/page-transitions`).
+	usePageTransitions();
 </script>
 
 <svelte:head>
