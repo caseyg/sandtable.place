@@ -181,6 +181,16 @@ const SEARCH_REFRESH = 25;
 export async function searchTables(store: TablesStore | null, owner: string, query: string, drafts = false): Promise<TableSearchResult[]> {
 	if (!store) return [];
 	const tables = await listTables(store, owner, { drafts: true });
+	const kept = await ownerIndex(store, owner, tables);
+	const searched = tables.filter((table) => drafts || isPublished(table)).map((table) => ({ table, texts: kept[table.id]?.texts ?? [] }));
+	return searchTableTexts(searched, query);
+}
+
+/**
+ * One person's search index, with the words of tables changed since read again (`want` first, so
+ * the tables asked for are fresh even when many have changed).
+ */
+async function ownerIndex(store: TablesStore, owner: string, tables: TableSummary[], want: Set<string> = new Set()): Promise<SearchIndex> {
 	let kept: SearchIndex = {};
 	try {
 		const object = await store.bucket.get(searchKey(owner));
@@ -189,7 +199,10 @@ export async function searchTables(store: TablesStore | null, owner: string, que
 	} catch (e) {
 		console.error('Tables search index read error:', e);
 	}
-	const stale = tables.filter((table) => kept[table.id]?.updated !== table.updated).slice(0, SEARCH_REFRESH);
+	const stale = tables
+		.filter((table) => kept[table.id]?.updated !== table.updated)
+		.sort((a, b) => Number(want.has(b.id)) - Number(want.has(a.id)))
+		.slice(0, Math.max(SEARCH_REFRESH, [...want].length));
 	const gone = Object.keys(kept).filter((id) => !tables.some((table) => table.id === id));
 	if (stale.length || gone.length) {
 		const read = await Promise.all(stale.map(async (table) => [table, await readTable(store, table.id)] as const));
@@ -199,8 +212,32 @@ export async function searchTables(store: TablesStore | null, owner: string, que
 		kept = next;
 		await store.bucket.put(searchKey(owner), JSON.stringify(next), JSON_TYPE).catch((e) => console.error('Tables search index write error:', e));
 	}
-	const searched = tables.filter((table) => drafts || isPublished(table)).map((table) => ({ table, texts: kept[table.id]?.texts ?? [] }));
-	return searchTableTexts(searched, query);
+	return kept;
+}
+
+/** At most this many tables' words in one answer. */
+export const MAX_WORDS_ASKED = 50;
+
+/**
+ * What each of these tables says, for searching the list of tables in the browser, also without a
+ * connection (`$lib/table-words`): a person's own tables, drafts included, and anyone's published.
+ * Tables this viewer can't see are left out.
+ */
+export async function tableWords(store: TablesStore | null, viewer: string | null, ids: string[]): Promise<Record<string, { updated: string; texts: TableText[] }>> {
+	const asked = [...new Set(ids.filter(validId))].slice(0, MAX_WORDS_ASKED);
+	if (!store || !asked.length) return {};
+	const { results } = await store.db.prepare(`SELECT id, owner, published FROM tables WHERE id IN (${asked.map(() => '?').join(',')})`).bind(...asked).all<{ id: string; owner: string; published: number }>();
+	const visible = results.filter((row) => row.owner === viewer || !!row.published);
+	const owners = new Map<string, Set<string>>();
+	for (const row of visible) owners.set(row.owner, (owners.get(row.owner) ?? new Set()).add(row.id));
+	const words: Record<string, { updated: string; texts: TableText[] }> = {};
+	await Promise.all(
+		[...owners].map(async ([owner, want]) => {
+			const index = await ownerIndex(store, owner, await listTables(store, owner, { drafts: true }), want);
+			for (const id of want) if (index[id]) words[id] = index[id];
+		})
+	);
+	return words;
 }
 
 export { byUpdated };

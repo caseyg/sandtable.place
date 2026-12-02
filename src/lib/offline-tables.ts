@@ -7,7 +7,7 @@
  * the app comes back to the front. iOS has no background sync, so a change only goes up while
  * Sandtable is open.
  *
- * Also kept: who is signed in (name and id, never the session or its CSRF token), so a table opened
+ * Also kept: what each table in the list says, for searching it offline (`$lib/table-words`), and who is signed in (name and id, never the session or its CSRF token), so a table opened
  * offline knows it is its owner's. Signing out empties all of it (`forgetDevice`).
  *
  * Copies are kept per person (`<person>:<table>`), so a second account on the same device never
@@ -21,6 +21,8 @@ const TABLES = 'tables';
 /** What happened with saving and the service worker, newest last, for the offline status page (`static/offline-status.js`). */
 const LOG = 'log';
 const LOG_KEEP = 200;
+/** What each table in the list says, for searching it as you type, also offline (`$lib/table-words`). */
+export const WORDS = 'words';
 const WHO_KEY = 'sandtable-who';
 
 export interface KeptTable {
@@ -55,22 +57,22 @@ export interface KnownPerson {
 
 let opening: Promise<IDBDatabase> | undefined;
 
-function open(): Promise<IDBDatabase> {
+export function open(): Promise<IDBDatabase> {
 	opening ??= new Promise((resolve, reject) => {
-		const request = indexedDB.open(DB_NAME, 2);
+		const request = indexedDB.open(DB_NAME, 3);
 		request.onupgradeneeded = () => {
 			const db = request.result;
 			if (!db.objectStoreNames.contains(TABLES)) db.createObjectStore(TABLES, { keyPath: 'key' }).createIndex('person', 'person');
 			if (!db.objectStoreNames.contains(LOG)) db.createObjectStore(LOG, { autoIncrement: true });
+			if (!db.objectStoreNames.contains(WORDS)) db.createObjectStore(WORDS, { keyPath: 'table' });
 		};
 		request.onsuccess = () => {
-			const db = request.result;
-			// Another page wants the database changed (a newer Sandtable): let it.
-			db.onversionchange = () => {
-				db.close();
+			// A newer build wants to change the database (in another tab): step aside rather than block it.
+			request.result.onversionchange = () => {
+				request.result.close();
 				opening = undefined;
 			};
-			resolve(db);
+			resolve(request.result);
 		};
 		request.onerror = () => reject(request.error);
 		request.onblocked = () => reject(new Error('blocked'));
@@ -93,7 +95,7 @@ if (typeof window !== 'undefined') {
 	});
 }
 
-function done<T>(request: IDBRequest<T>): Promise<T> {
+export function done<T>(request: IDBRequest<T>): Promise<T> {
 	return new Promise((resolve, reject) => {
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);

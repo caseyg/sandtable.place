@@ -53,3 +53,7 @@ Pressing New table without a connection starts the table on the device: a `local
 - **Never over a newer table**: a table's first save in a page reads the table from Sandtable and merges if it changed there since (`catchingUp` starts true).
 - Add is hidden offline.
 - **Calls**: changes made offline also go into a call's live room if one is on at the table (see `docs/tables/calls.md`).
+
+## Searching the list of tables
+
+The box on `/tables` filters both lists as you type, through each table's name and everything on it (blocks' titles and excerpts, notes, text, areas, transcripts), and says under each card where it matched (`$lib/table-words`). What each table says is kept in the same database's `words` store, keyed by table with the `updated` it was read at; opening the list fetches only changed tables' words (`GET /api/tables?words=<ids>`, 50 at a time, your own tables and anyone's published), so it searches offline. Tables changed here and not sent, or made here, are searched from their device copy. Matching is `includes` on folded text (lower case, no accents), every typed word somewhere on the table; no index or library. `/` focuses the box, Escape empties it, and the search is kept in the address (`?q=`).
