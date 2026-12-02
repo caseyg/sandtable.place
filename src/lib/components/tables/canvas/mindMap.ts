@@ -481,17 +481,26 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		if (!drag || !node) return;
 		const at = editor.getShapePageBounds(node);
 		if (!at) return;
-		// A node hangs from another once its near end is carried out beside that node, where its children
-		// go: right of its middle and level with it. Passing over a sibling on the way up or down is reordering.
-		const end = { x: at.minX, y: at.midY }, reach = GRID * 6, level = GRID / 2;
-		let onto: TLShape | undefined, nearest = Infinity;
+		// What it would hang from is the node its near end is carried out beside, as in MindNode: right of
+		// that node's middle and close to it, level with the node or with the column of children it already
+		// has. Its own parent counts too, so that moving it about among its siblings keeps it there.
+		const end = { x: at.minX, y: at.midY }, graph = read(editor, drag.parentId);
+		let best: { shape: TLShape; far: number } | undefined;
 		for (const shape of editor.getSortedChildIdsForParent(drag.parentId).map((id) => editor.getShape(id))) {
-			if (!isNode(shape) || shape.type === 'frame' || drag.held.has(short(shape.id)) || short(shape.id) === drag.parent) continue;
+			if (!isNode(shape) || shape.type === 'frame' || drag.held.has(short(shape.id))) continue;
 			const over = editor.getShapePageBounds(shape);
-			if (!over || end.x <= over.midX || end.x > over.maxX + reach || end.y < over.minY - level || end.y > over.maxY + level) continue;
-			const far = Math.abs(end.y - over.midY);
-			if (far < nearest && canHang(node, shape)) { onto = shape; nearest = far; }
+			if (!over || end.x <= over.midX) continue;
+			let top = over.minY, bottom = over.maxY;
+			for (const child of graph.children(short(shape.id))) {
+				const box = drag.held.has(child) ? undefined : editor.getShapePageBounds(long(child));
+				if (box) { top = Math.min(top, box.minY); bottom = Math.max(bottom, box.maxY); }
+			}
+			const across = Math.max(0, end.x - over.maxX), down = end.y < top ? top - end.y : end.y > bottom ? end.y - bottom : 0;
+			if (across > GRID * 8 || down > GRID * 2) continue;
+			const far = across + down * 2;
+			if ((!best || far < best.far) && (short(shape.id) === drag.parent || canHang(shape, node))) best = { shape, far };
 		}
+		const onto = best && short(best.shape.id) !== drag.parent ? best.shape : undefined;
 		const state = mindDragState(editor).get();
 		if (onto) {
 			if (state) mindDragState(editor).set({ ...state, from: onto.id, onto: true });
@@ -502,7 +511,6 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		if (state?.onto) mindDragState(editor).set({ ...state, from: long(drag.parent), onto: false });
 		// Siblings make room only when the place it would take changes, and only while it is among them:
 		// carried out past them (on its way to hang from something), they stay where they are.
-		const graph = read(editor, drag.parentId);
 		const column = graph.children(drag.parent).filter((id) => !drag.held.has(id)).flatMap((id) => editor.getShapePageBounds(long(id)) ?? []);
 		if (column.length && at.minX > Math.max(...column.map((one) => one.maxX))) return;
 		const order = graph.children(drag.parent).join(' ');
@@ -534,9 +542,30 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 	};
 	editor.on('event', onDragEvent);
 
+	// A line ends right at the node it leads to, and tldraw finds lines before the blocks under them, with
+	// room to spare for a finger: a touch at the near end of a short word took the line instead of the node,
+	// so the node would not drag. In a mind map the lines are the tree's and are not handled on their own,
+	// so a touch that lands inside a node takes the node.
+	const findShape = editor.getShapeAtPoint;
+	editor.getShapeAtPoint = function (point, opts = {}) {
+		const hit = findShape.call(this, point, opts);
+		if (!hit || hit.type !== 'arrow' || !deps.on()) return hit;
+		const margin = editor.getHitTestMargin();
+		let near: TLShape | undefined, nearest = Infinity;
+		for (const shape of editor.getCurrentPageShapes()) {
+			if (!isNode(shape) || shape.type === 'frame' || (opts.filter && !opts.filter(shape))) continue;
+			const box = editor.getShapePageBounds(shape);
+			if (!box || !box.containsPoint(point, margin)) continue;
+			const far = Math.hypot(Math.max(box.minX - point.x, 0, point.x - box.maxX), Math.max(box.minY - point.y, 0, point.y - box.maxY));
+			if (far < nearest) { near = shape; nearest = far; }
+		}
+		return near ?? hit;
+	};
+
 	window.addEventListener('keydown', onKey, true);
 	return () => {
 		editor.off('event', onDragEvent);
+		editor.getShapeAtPoint = findShape;
 		endDrag();
 		offSprout();
 		window.removeEventListener('keydown', onKey, true);
