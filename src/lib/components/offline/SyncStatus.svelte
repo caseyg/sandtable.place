@@ -7,7 +7,9 @@
 	 */
 	const text = $derived(
 		offlineSync.sending
-			? `Sending ${offlineSync.unsent === 1 ? '1 table' : `${offlineSync.unsent} tables`}…`
+			? offlineSync.progress.of > 1
+				? `Sending ${Math.min(offlineSync.progress.done + 1, offlineSync.progress.of)} of ${offlineSync.progress.of} tables…`
+				: 'Sending 1 table…'
 			: offlineSync.offline
 				? `Offline${offlineSync.unsent ? ` · ${offlineSync.unsent === 1 ? '1 table' : `${offlineSync.unsent} tables`} to send` : ' · all kept here'}`
 				: offlineSync.sent
@@ -21,7 +23,7 @@
 <div class="sync-region" role="status">
 	{#if text}
 		<a class="sync-status" class:offline={offlineSync.offline} href="/offline-status" data-sveltekit-reload>
-			<span class="dot" aria-hidden="true"></span>{text}
+			{#if offlineSync.sending}<span class="spinner" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}{text}
 		</a>
 	{/if}
 </div>
@@ -51,6 +53,27 @@
 		block-size: 0.5rem;
 		border-radius: 50%;
 		background: #2a9d4b;
+	}
+
+	.spinner {
+		inline-size: 0.75rem;
+		block-size: 0.75rem;
+		border: 2px solid rgb(0 0 0 / 0.15);
+		border-block-start-color: #1a1a1a;
+		border-radius: 50%;
+		animation: turn 0.8s linear infinite;
+	}
+
+	@keyframes turn {
+		to {
+			rotate: 1turn;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.spinner {
+			animation-duration: 2.4s;
+		}
 	}
 
 	.offline .dot {

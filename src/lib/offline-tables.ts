@@ -63,7 +63,15 @@ function open(): Promise<IDBDatabase> {
 			if (!db.objectStoreNames.contains(TABLES)) db.createObjectStore(TABLES, { keyPath: 'key' }).createIndex('person', 'person');
 			if (!db.objectStoreNames.contains(LOG)) db.createObjectStore(LOG, { autoIncrement: true });
 		};
-		request.onsuccess = () => resolve(request.result);
+		request.onsuccess = () => {
+			const db = request.result;
+			// Another page wants the database changed (a newer Sandtable): let it.
+			db.onversionchange = () => {
+				db.close();
+				opening = undefined;
+			};
+			resolve(db);
+		};
 		request.onerror = () => reject(request.error);
 		request.onblocked = () => reject(new Error('blocked'));
 	});
@@ -71,10 +79,34 @@ function open(): Promise<IDBDatabase> {
 	return opening;
 }
 
+/**
+ * A page being left lets go of the database. iOS keeps a page just left frozen in memory (to go
+ * back to it quickly), and a frozen page's open transaction holds every other page's reads and
+ * writes of the same store until it is thawed, which may be never: a table that wouldn't open,
+ * and sending that never finished.
+ */
+if (typeof window !== 'undefined') {
+	window.addEventListener('pagehide', () => {
+		const was = opening;
+		opening = undefined;
+		void was?.then((db) => db.close()).catch(() => undefined);
+	});
+}
+
 function done<T>(request: IDBRequest<T>): Promise<T> {
 	return new Promise((resolve, reject) => {
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
+	});
+}
+
+/** Writes a copy, and answers once it is on the device for good (the transaction committed), not just asked for: a page left straight after would otherwise lose it. */
+async function put(copy: KeptTable): Promise<void> {
+	const tables = await store('readwrite');
+	tables.put(copy);
+	await new Promise<void>((resolve, reject) => {
+		tables.transaction.oncomplete = () => resolve();
+		tables.transaction.onerror = tables.transaction.onabort = () => reject(tables.transaction.error ?? new Error('Not kept on this device.'));
 	});
 }
 
@@ -99,7 +131,7 @@ export async function keepTable(person: string, table: string, document: unknown
 		const before = await keptTable(person, table);
 		const inStep = !state.unsent;
 		const copy: KeptTable = { ...(before?.local ? { local: true } : {}), name: state.name ?? before?.name, published: state.published ?? before?.published, key: keyOf(person, table), person, table, document, changed: new Date().toISOString(), synced: state.synced !== undefined ? state.synced : (before?.synced ?? null), base: inStep ? document : before?.base, unsent: state.unsent };
-		await done((await store('readwrite')).put(copy));
+		await put(copy);
 	} catch {
 		/* No database (private browsing, storage full): the table still saves online as before. */
 	}
@@ -112,7 +144,7 @@ export async function sentTable(person: string, table: string, document: unknown
 		if (!copy) return;
 		// A newer change was kept while this one was on its way: it is still to send.
 		const unsent = copy.unsent && copy.document !== document && JSON.stringify(copy.document) !== JSON.stringify(document);
-		await done((await store('readwrite')).put({ ...copy, synced: updated, base: document, unsent }));
+		await put({ ...copy, synced: updated, base: document, unsent });
 	} catch {
 		/* As above. */
 	}
@@ -169,7 +201,7 @@ export const isLocalTable = (id: string) => id.startsWith(LOCAL_PREFIX);
 export async function startLocalTable(person: string, name: string, table = newTableId()): Promise<string> {
 	const now = new Date().toISOString();
 	const copy: KeptTable = { key: keyOf(person, table), person, table, document: null, changed: now, synced: null, unsent: true, local: true, name };
-	await done((await store('readwrite')).put(copy));
+	await put(copy);
 	void logSync({ from: 'page', what: 'made-here', table, detail: 'new table made on this device; goes to Sandtable as soon as it can be reached' });
 	return table;
 }
@@ -194,12 +226,17 @@ export async function sendLocalTable<T extends { id: string; updated: string }>(
 	if (!copy?.local) return null;
 	const doc = document !== undefined ? document : copy.document;
 	const table = await create(copy.name ?? 'Untitled table', doc, isLocalTable(id) ? undefined : id);
-	const tables = await store('readwrite');
 	// Changed again while it was on its way: still to send, as a change to the table Sandtable has now.
-	const latest = (await done(tables.get(keyOf(person, id)))) as KeptTable | undefined;
+	const latest = await keptTable(person, id);
 	const changedSince = !!latest && latest.document !== copy.document && JSON.stringify(latest.document) !== JSON.stringify(doc);
+	// Both writes in one transaction made with nothing awaited between them (Safari ends a transaction that waits).
+	const tables = await store('readwrite');
 	tables.put({ key: keyOf(person, table.id), person, table: table.id, document: changedSince ? latest!.document : doc, changed: latest?.changed ?? copy.changed, synced: table.updated, base: doc, unsent: changedSince } satisfies KeptTable);
 	if (table.id !== id) tables.put({ ...copy, document: null, base: undefined, unsent: false, local: false, movedTo: table.id });
+	await new Promise<void>((resolve, reject) => {
+		tables.transaction.oncomplete = () => resolve();
+		tables.transaction.onerror = tables.transaction.onabort = () => reject(tables.transaction.error ?? new Error('The copy on this device couldn’t be updated.'));
+	});
 	void logSync({ from: 'page', what: 'made-on-sandtable', table: table.id, detail: table.id === id ? 'table made on this device is on Sandtable now' : `table made on this device (${id}) is on Sandtable now` });
 	return table;
 }
