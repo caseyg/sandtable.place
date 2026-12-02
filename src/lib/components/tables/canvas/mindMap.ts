@@ -8,10 +8,11 @@
  * keeps every key but Enter, which ends the editing (Shift+Enter is still a new line, and a list
  * keeps Enter for its next item). With the mode off nothing here listens.
  */
-import { createShapeId, getArrowBindings, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowShape, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
+import { createShapeId, getArrowBindings, type TLEventInfo, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowShape, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import { GRID, type Box } from '$lib/table-layout';
 import { steerState } from './voiceSteer';
 import { provideSprout } from './mindSprout';
+import { mindDragState } from './mindDrag';
 import { descendantsOf } from './dropLinks';
 import { MIND_WRAP } from './TableTextShapeUtil';
 import { afterSibling, lastChild, mindGraph, mindMove, mindRemoval, mindStep, type MindDirection, type MindGraph, type MindLink } from '$lib/table-mindmap';
@@ -24,7 +25,7 @@ export interface MindMapDeps {
 	 * Sets these blocks out as an outline, `anchor` staying where it is. `middles` says where a
 	 * block's middle counts as standing when siblings are put in order (see `MindMove.middle`).
 	 */
-	layOut(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number>): void;
+	layOut(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number>, hold?: Set<string>): void;
 	/** An arrow from one block to another, tied to both; returns the arrow. */
 	tie(editor: Editor, from: TLShapeId, to: TLShapeId): TLShapeId | undefined;
 	openSpot(editor: Editor, size: { w: number; h: number }): { x: number; y: number };
@@ -458,8 +459,85 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		isNode: (shape) => isNode(shape) && shape.type !== 'frame'
 	});
 
+	// A node dragged by hand, as MindNode draws it (`./mindDrag`): the line from its parent follows it, its
+	// siblings move apart where it would land, and let go it takes that place. Let go on another node, it
+	// hangs from that one instead (`./dropLinks` does that part).
+	let dragging: { node: TLShapeId; parentId: TLShape['parentId']; parent?: string; anchor?: string; held: Set<string>; order: string } | undefined;
+	const endDrag = () => {
+		dragging = undefined;
+		mindDragState(editor).set(undefined);
+	};
+	const startDrag = (node: TLShape) => {
+		const graph = read(editor, node.parentId), id = short(node.id);
+		const parent = graph.parents(id)[0];
+		const arrows = editor.getBindingsToShape(node.id, 'arrow').filter((binding) => (binding.props as { terminal?: string }).terminal === 'end').map((binding) => binding.fromId);
+		const arrow = arrows.map((one) => editor.getShape(one)).find((one): one is TLArrowShape => one?.type === 'arrow');
+		dragging = { node: node.id, parentId: node.parentId, parent, anchor: graph.roots(id)[0], held: new Set([id, ...descendantsOf(editor, [node.id]).map(short)]), order: '' };
+		mindDragState(editor).set(parent ? { node: node.id, from: long(parent), onto: false, hidden: arrows, color: arrow?.props.color, size: arrow?.props.size } : undefined);
+	};
+	/** Where the dragged node would go now: onto the node under the finger, or back among its siblings, in the order their middles stand. */
+	const followDrag = () => {
+		const drag = dragging, node = drag && editor.getShape(drag.node);
+		if (!drag || !node) return;
+		const at = editor.getShapePageBounds(node);
+		if (!at) return;
+		// A node hangs from another once its near end is carried out beside that node, where its children
+		// go: right of its middle and level with it. Passing over a sibling on the way up or down is reordering.
+		const end = { x: at.minX, y: at.midY }, reach = GRID * 6, level = GRID / 2;
+		let onto: TLShape | undefined, nearest = Infinity;
+		for (const shape of editor.getSortedChildIdsForParent(drag.parentId).map((id) => editor.getShape(id))) {
+			if (!isNode(shape) || shape.type === 'frame' || drag.held.has(short(shape.id)) || short(shape.id) === drag.parent) continue;
+			const over = editor.getShapePageBounds(shape);
+			if (!over || end.x <= over.midX || end.x > over.maxX + reach || end.y < over.minY - level || end.y > over.maxY + level) continue;
+			const far = Math.abs(end.y - over.midY);
+			if (far < nearest && canHang(node, shape)) { onto = shape; nearest = far; }
+		}
+		const state = mindDragState(editor).get();
+		if (onto) {
+			if (state) mindDragState(editor).set({ ...state, from: onto.id, onto: true });
+			else mindDragState(editor).set({ node: node.id, from: onto.id, onto: true, hidden: [] });
+			return;
+		}
+		if (!drag.parent) return mindDragState(editor).set(undefined);
+		if (state?.onto) mindDragState(editor).set({ ...state, from: long(drag.parent), onto: false });
+		// Siblings make room only when the place it would take changes, and only while it is among them:
+		// carried out past them (on its way to hang from something), they stay where they are.
+		const graph = read(editor, drag.parentId);
+		const column = graph.children(drag.parent).filter((id) => !drag.held.has(id)).flatMap((id) => editor.getShapePageBounds(long(id)) ?? []);
+		if (column.length && at.minX > Math.max(...column.map((one) => one.maxX))) return;
+		const order = graph.children(drag.parent).join(' ');
+		if (order === drag.order) return;
+		const first = !drag.order;
+		drag.order = order;
+		if (!first) deps.layOut(editor, graph.tree(drag.parent), drag.anchor && graph.has(drag.anchor) ? drag.anchor : graph.roots(drag.parent)[0], undefined, drag.held);
+	};
+	const onDragEvent = (info: TLEventInfo) => {
+		if (info.type === 'misc' && (info.name === 'cancel' || info.name === 'interrupt')) return endDrag();
+		if (info.type !== 'pointer') return;
+		if (info.name === 'pointer_move') {
+			if (!deps.on() || !editor.isIn('select.translating')) { if (dragging) endDrag(); return; }
+			const ids = editor.getSelectedShapeIds(), node = ids.length === 1 ? editor.getShape(ids[0]) : undefined;
+			if (!isNode(node) || node.type === 'frame' || editor.isShapeOrAncestorLocked(node)) return;
+			if (dragging?.node !== node.id) startDrag(node);
+			followDrag();
+		} else if (info.name === 'pointer_up' && dragging) {
+			const drag = dragging, onto = mindDragState(editor).get()?.onto;
+			dragging = undefined;
+			// `./dropLinks` reads where it was let go from the same state, after this.
+			queueMicrotask(() => { if (!dragging) mindDragState(editor).set(undefined); });
+			// Let go among its siblings: it takes the place it was shown, in the same step to undo as the drag.
+			if (!onto && drag.parent && editor.getShape(drag.node) && editor.getShape(long(drag.parent))) {
+				const graph = read(editor, drag.parentId);
+				layOut(graph, drag.parent, drag.anchor);
+			}
+		}
+	};
+	editor.on('event', onDragEvent);
+
 	window.addEventListener('keydown', onKey, true);
 	return () => {
+		editor.off('event', onDragEvent);
+		endDrag();
 		offSprout();
 		window.removeEventListener('keydown', onKey, true);
 		offEdit();
