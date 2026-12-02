@@ -5,7 +5,7 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="theme-color" content="#808080" />
 		<meta name="robots" content="noindex" />
-		<title>Offline and sync · Sandtable</title>
+		<title>Offline · Sandtable</title>
 		<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
 		<style>
 			:root { color-scheme: dark; }
@@ -21,7 +21,8 @@
 				font-feature-settings: 'calt' 0;
 			}
 			h1 { margin: 0.5rem 0 0.25rem; font-size: 1.75rem; font-weight: 500; letter-spacing: -0.015em; }
-			h2 { margin: 1.75rem 0 0.5rem; font-size: 1.1rem; font-weight: 500; border-top: 1px solid rgb(255 255 255 / 0.22); padding-top: 1rem; }
+			h2 { margin: 1.75rem 0 0.5rem; font-size: 1.25rem; font-weight: 500; }
+			.technical h2 { font-size: 1.1rem; border-top: 1px solid rgb(255 255 255 / 0.22); padding-top: 1rem; }
 			p, li, dd { color: rgb(255 255 255 / 0.86); }
 			a { color: white; }
 			dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
@@ -51,19 +52,57 @@
 				cursor: pointer;
 			}
 			button:hover { background: rgb(73, 73, 255); }
+			.lede { font-size: 1.05rem; margin-top: 0; }
+			.notice { border: 1px solid #ffe08a; background: rgb(255 224 138 / 0.12); color: #ffe08a; border-radius: 6px; padding: 0.75rem 1rem; }
+			h3 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 500; }
+			section { border-top: 1px solid rgb(255 255 255 / 0.22); padding-top: 1rem; margin-top: 1.5rem; }
+			section:has(> h2) { border-top: 0; padding-top: 0; }
+			.tables li:last-child { border-bottom: 0; }
+			.row { display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+			.row > div { flex: 1 1 16rem; }
+			.row p { margin: 0; }
+			button.danger { background: transparent; color: #ffb4b4; border: 1px solid rgb(255 180 180 / 0.6); }
+			button.danger:hover { background: rgb(255 180 180 / 0.12); }
+			button.quiet { background: transparent; border: 1px solid rgb(255 255 255 / 0.5); }
+			dialog { background: #5a5a5a; color: white; border: 0; border-radius: 8px; max-width: min(28rem, calc(100vw - 2rem)); padding: 1.25rem; }
+			dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+			dialog .actions { justify-content: flex-end; }
+			.outbox-empty { color: rgb(255 255 255 / 0.86); }
 			button:focus-visible, a:focus-visible { outline: 2px solid white; outline-offset: 2px; }
 		</style>
 	</head>
 	<body>
 		<p><a href="/tables">← Tables</a></p>
-		<h1>Offline and sync</h1>
-		<p>What this device keeps for using Sandtable without a connection, and how saving has gone. On iPhone, the Home Screen app keeps its own copies, apart from Safari.</p>
-		<div class="actions">
-			<button type="button" id="copy">Copy these details</button>
-			<button type="button" id="refresh">Check again</button>
-			<span id="copied" class="muted" role="status"></span>
-		</div>
+		<h1>Offline</h1>
+		<p class="lede">Open, change and start tables on this device without a connection.</p>
+		<p class="notice" role="note"><span aria-hidden="true">⚠︎</span> Anyone who can use this browser can open the tables kept here. On a computer you share, remove them when you’re done.</p>
 		<div id="out"><p class="muted">Looking…</p></div>
+		<section class="row" aria-labelledby="remove-heading">
+			<div>
+				<h3 id="remove-heading">Remove everything from this device</h3>
+				<p class="muted">For when you give this device away or stop using it. Your tables on Sandtable stay.</p>
+			</div>
+			<button type="button" class="danger" id="remove">Remove everything…</button>
+		</section>
+		<dialog id="confirm" aria-labelledby="confirm-heading">
+			<form method="dialog">
+				<h3 id="confirm-heading">Remove everything from this device?</h3>
+				<p id="confirm-text">The tables, pages and sign-in kept here go. Your tables on Sandtable stay.</p>
+				<div class="actions">
+					<button value="cancel" class="quiet">Cancel</button>
+					<button value="remove" class="danger">Remove everything</button>
+				</div>
+			</form>
+		</dialog>
+		<details class="technical">
+			<summary>Technical details</summary>
+			<div class="actions">
+				<button type="button" id="copy">Copy these details</button>
+				<button type="button" id="refresh">Check again</button>
+				<span id="copied" class="muted" role="status"></span>
+			</div>
+			<div id="technical"></div>
+		</details>
 		<script src="/offline-status.js"></script>
 	</body>
 </html>

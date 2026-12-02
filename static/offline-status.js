@@ -78,26 +78,35 @@
 		return '';
 	};
 
-	/** Each table on the device, by name: waiting, or in step, and how its last send went. */
-	const friendly = (tables, log) => {
-		if (!tables.length) return '<h2>Your tables on this device</h2><p class="muted">None yet. Tables you open in the app are kept here, so they open without a connection.</p>';
+	const hrefOf = (table) => (table.local ? `/tables/draft?id=${esc(table.table)}` : `/tables/${esc(table.table)}`);
+	const nameOf = (table) => esc(table.name || `Table ${table.table}`);
+
+	/** What's waiting to send, each with how its last try went. */
+	const outbox = (waiting, log) => {
 		const latest = (table) => log.find((event) => event.table === table && ['sent', 'made-on-sandtable', 'merged', 'offline', 'failed', 'changed', 'made-here'].includes(event.what));
-		const rows = [...tables]
-			.sort((a, b) => Number(b.unsent) - Number(a.unsent) || String(b.changed).localeCompare(String(a.changed)))
+		const rows = waiting
+			.sort((a, b) => String(b.changed).localeCompare(String(a.changed)))
 			.map((table) => {
-				const name = esc(table.name || `Table ${table.table}`);
-				const href = table.local ? `/tables/draft?id=${esc(table.table)}` : `/tables/${esc(table.table)}`;
-				const state = table.local
-					? '<span class="warn">Made here, waiting to send</span>'
-					: table.unsent
-						? '<span class="warn">Changed here, waiting to send</span>'
-						: `<span class="ok">Up to date</span>${table.synced ? ` <span class="muted">· last synced ${ago(table.synced)}</span>` : ''}`;
-				const note = table.unsent ? lastTry(latest(table.table)) : '';
-				return `<li><a href="${href}">${name}</a><br>${state}${note ? `<br><span class="muted">${esc(note)}</span>` : ''}</li>`;
+				const note = lastTry(latest(table.table));
+				return `<li><a href="${hrefOf(table)}">${nameOf(table)}</a><br><span class="warn">${table.local ? 'New table, made here' : 'Changed here'}</span>${note ? ` <span class="muted">· ${esc(note)}</span>` : ''}</li>`;
 			})
 			.join('');
-		return `<h2>Your tables on this device</h2><ul class="tables">${rows}</ul>`;
+		return `<section aria-labelledby="outbox-heading"><h2 id="outbox-heading">Outbox</h2>
+			<p class="muted">Tables you made or changed without a connection. Sandtable sends them from any page once this device is online again.</p>
+			${rows ? `<ul class="tables">${rows}</ul>` : '<p class="outbox-empty">Nothing is waiting to be sent.</p>'}</section>`;
 	};
+
+	/** Tables kept here and up to date, for opening offline. */
+	const kept = (tables) => {
+		const rows = tables
+			.sort((a, b) => String(b.synced).localeCompare(String(a.synced)))
+			.map((table) => `<li><a href="${hrefOf(table)}">${nameOf(table)}</a><br><span class="ok">Up to date</span>${table.synced ? ` <span class="muted">· synced ${ago(table.synced)}</span>` : ''}</li>`)
+			.join('');
+		return `<section aria-labelledby="kept-heading"><h2 id="kept-heading">Ready to open offline</h2>
+			${rows ? `<ul class="tables">${rows}</ul>` : '<p class="muted">None yet. Each table you open while online is kept here.</p>'}</section>`;
+	};
+
+	let unsentCount = 0;
 
 	let text = '';
 
@@ -125,12 +134,17 @@
 			? `<p class="status warn"><strong>Offline.</strong> ${unsent.length ? `${unsent.length === 1 ? '1 table is' : `${unsent.length} tables are`} saved on this device and will send when you’re back online.` : 'Everything is saved on this device, and nothing is waiting to send.'}</p>`
 			: unsent.length
 				? `<p class="status warn"><strong>Online, ${unsent.length === 1 ? '1 table' : `${unsent.length} tables`} waiting to send.</strong> Sandtable sends ${unsent.length === 1 ? 'it' : 'them'} from any page within half a minute; if not, each one below says why.</p>`
-				: '<p class="status ok"><strong>All synced.</strong> Everything on this device is on Sandtable.</p>';
+				: '<p class="status ok"><strong>All synced.</strong> Everything kept here is also on Sandtable.</p>';
 
-		out.innerHTML = `${summary}
-		${friendly(tables, log)}
-		<details class="technical"><summary>Technical details</summary>
-		<h2>This device</h2>
+		unsentCount = unsent.length;
+		out.innerHTML = `<section aria-labelledby="keep-heading">
+			<h3 id="keep-heading">Kept on this device</h3>
+			<p class="muted">Sandtable keeps the tables you open as their owner on this device, with the pages to open them. Offline you can open and change them and start new ones, and what you change waits in the outbox. Signing out removes all of it.</p>
+			${summary}
+		</section>
+		${outbox(unsent, log)}
+		${kept(tables.filter((table) => !table.unsent))}`;
+		document.getElementById('technical').innerHTML = `<h2>This device</h2>
 		<dl>
 			<dt>Connection</dt><dd>${navigator.onLine ? 'Browser says online' : '<span class="warn">Browser says offline</span>'}; Sandtable ${net.ok ? `<span class="ok">reached</span> in ${net.ms} ms` : `<span class="bad">not reached</span> (${esc(net.error || 'error')})`}</dd>
 			<dt>Running as</dt><dd>${standalone ? 'Installed app' : 'Browser tab'}</dd>
@@ -149,8 +163,8 @@
 		<h2>What happened</h2>
 		${log.length ? `<ul class="log">${log.map((event) => `<li><time>${when(event.at)}</time> · <strong>${esc(event.what)}</strong>${event.table ? ` · ${esc(event.table)}` : ''} <span class="muted">(${esc(event.from)})</span><br>${esc(event.detail)}</li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'}
 		<h2>Browser</h2>
-		<p class="muted">${esc(navigator.userAgent)}</p>
-		</details>`;
+		<p class="muted">${esc(navigator.userAgent)}</p>`;
+		database?.close();
 
 		text = [
 			`Sandtable offline status, ${new Date().toISOString()}`,
@@ -173,6 +187,30 @@
 		} catch {
 			said.textContent = 'Couldn’t copy here.';
 		}
+	});
+	// Removing everything: the canvases and log, the kept pages and who was signed in. Sandtable's own
+	// code stays, so the site still opens. Same as signing out (`forgetDevice` in src/lib/offline-tables.ts).
+	const dialog = document.getElementById('confirm');
+	document.getElementById('remove').addEventListener('click', () => {
+		document.getElementById('confirm-text').textContent = unsentCount
+			? `${unsentCount === 1 ? '1 table has' : `${unsentCount} tables have`} changes that haven’t reached Sandtable yet, and ${unsentCount === 1 ? 'it' : 'they'} will be lost. The tables, pages and sign-in kept here go; your tables on Sandtable stay.`
+			: 'The tables, pages and sign-in kept here go. Your tables on Sandtable stay.';
+		dialog.showModal();
+	});
+	dialog.addEventListener('close', async () => {
+		if (dialog.returnValue !== 'remove') return;
+		try {
+			localStorage.removeItem('sandtable-who');
+		} catch {}
+		await new Promise((resolve) => {
+			const request = indexedDB.deleteDatabase('sandtable-offline');
+			request.onsuccess = request.onerror = request.onblocked = resolve;
+		});
+		try {
+			for (const key of await caches.keys()) if (key.startsWith('sandtable-pages')) await caches.delete(key);
+		} catch {}
+		await render();
+		out.insertAdjacentHTML('afterbegin', '<p class="status ok" role="status"><strong>Removed.</strong> Nothing of yours is kept on this device now.</p>');
 	});
 	addEventListener('online', () => void render());
 	addEventListener('offline', () => void render());
