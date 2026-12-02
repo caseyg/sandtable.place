@@ -2,6 +2,7 @@ import { historyReader, type HistoryReader, type HistorySegment, type HistoryVer
 import type { TableSearchResult } from './table-search';
 import { isUntitled, UNTITLED } from './table-names';
 import type { Table, TableSummary } from './tables';
+import { documentMarkdown } from './table-markdown';
 import { isLocalTable, knownPerson, rememberPerson } from './offline-tables';
 
 /**
@@ -107,6 +108,45 @@ export async function tableHistory(_session: TablesSession, id: string): Promise
  */
 export async function saveTable(session: TablesSession, id: string, change: { name?: string; document?: unknown; published?: boolean; keep?: boolean }): Promise<TableSummary> {
 	return (await send<{ table: TableSummary }>(session, 'PUT', `/api/tables/${id}`, change)).table;
+}
+
+/** Deletes a table, its canvas and its history, for its owner. */
+export async function deleteTable(session: TablesSession, id: string): Promise<void> {
+	await send<{ deleted: boolean }>(session, 'DELETE', `/api/tables/${id}`, {});
+}
+
+/**
+ * A link to send someone, to the table and its call: whoever opens it within a day can join, to
+ * change the table with everyone on it (`edit`) or only to talk and watch.
+ */
+export async function inviteLink(session: TablesSession, id: string, edit: boolean): Promise<string> {
+	return (await send<{ url: string }>(session, 'POST', `/api/tables/${id}/invite`, { edit })).url;
+}
+
+/** Everything on a table as Markdown, under its name, read from what Sandtable has saved. */
+export async function tableMarkdown(id: string): Promise<string> {
+	const response = await fetch(`/api/tables/${id}`, { credentials: 'same-origin' });
+	const data = (await response.json().catch(() => ({}))) as { table?: Table; error?: string };
+	if (!response.ok || !data.table) throw new Error(data.error || 'The table couldn’t be read.');
+	return documentMarkdown(data.table.name, data.table.document, location.origin);
+}
+
+/**
+ * Puts words on the clipboard that are still being fetched. Safari only lets a page write to the
+ * clipboard during the tap that asked, so the write starts then and waits for the words.
+ */
+export async function copyLater(text: Promise<string>): Promise<void> {
+	if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((words) => new Blob([words], { type: 'text/plain' })) })]);
+			return;
+		} catch (cause) {
+			// The words themselves failed: say why, rather than trying again.
+			await text;
+			if (!(cause instanceof DOMException)) throw cause;
+		}
+	}
+	await navigator.clipboard.writeText(await text);
 }
 
 /* Names being found for tables just left, so the list of tables can show them when they come. */

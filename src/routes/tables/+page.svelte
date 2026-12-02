@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
-	import { TableGrid, TABLES_CRUMB } from '$lib/components/tables';
+	import { TableCardMenu, TableGrid, TableSelectionDock, TABLES_CRUMB } from '$lib/components/tables';
 	import { Notice, Page, PageHeader, TextField } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
 	import { createTable, draftHref, nameUntitledTables, tableHref, tablesSession, thumbnailUrl, withNewNames, type TablesSession } from '$lib/tables-client';
@@ -190,6 +190,35 @@
 		}
 	}
 
+	// Choosing several of your tables, to delete them together: started by a long press on one.
+	let selected = $state<string[] | null>(null);
+	// Long-press or right-click a table: rename, invite, copy as Markdown, delete.
+	let cardMenu = $state<TableCardMenu>();
+	const openMenu = (table: TableSummary, point: { x: number; y: number; touch: boolean }) => {
+		// A long press on one of your own tables selects it, and the others show ticks to tap; its own
+		// actions are then on the bar's ⋯. A right-click, or a long press on someone else's, opens the menu.
+		// A table made on this device and not yet on Sandtable has nothing to rename or delete there yet.
+		if (madeHere.some((one) => one.id === table.id)) return;
+		if (point.touch && table.owner === session.user?.id && session.tables?.some((one) => one.id === table.id)) {
+			selected = [table.id];
+			return;
+		}
+		cardMenu?.openFor(table, point);
+	};
+	const renamed = (table: TableSummary) => {
+		const swap = (list?: TableSummary[]) => list?.map((one) => (one.id === table.id ? { ...one, name: table.name, updated: table.updated } : one));
+		session.tables = swap(session.tables);
+		if (session.published) session.published = swap(session.published);
+	};
+	const deleted = (id: string) => {
+		session.tables = session.tables?.filter((one) => one.id !== id);
+		session.published = (session.published ?? data.tables).filter((one) => one.id !== id);
+	};
+
+	const toggle = (table: TableSummary) => {
+		if (!selected) return;
+		selected = selected.includes(table.id) ? selected.filter((id) => id !== table.id) : [...selected, table.id];
+	};
 
 	useTablesCommands(() => ({ tables: [...mine, ...published.filter((table) => !mine.some((own) => own.id === table.id))], mode: session.mode, onNew: signedIn ? newTable : undefined, untitled, onNameUntitled: untitled && !naming ? nameUntitled : undefined }));
 </script>
@@ -218,7 +247,7 @@
 
 	{#if signedIn}
 		<Section title="Your tables">
-			<TableGrid tables={mineFound.map(({ table }) => table)} href={openHref} thumbnail={(table) => (madeHere.some((one) => one.id === table.id) ? undefined : thumbnailUrl(table))} onNew={searching ? undefined : newTable} {creating} {query} {found} empty={searching ? `None of your tables has “${query.trim()}” on it.` : undefined} />
+			<TableGrid tables={mineFound.map(({ table }) => table)} href={openHref} thumbnail={(table) => (madeHere.some((one) => one.id === table.id) ? undefined : thumbnailUrl(table))} onNew={searching ? undefined : newTable} {creating} {query} {found} empty={searching ? `None of your tables has “${query.trim()}” on it.` : undefined} onmenu={openMenu} {selected} onselect={toggle} />
 		</Section>
 	{:else if !data.signedIn}
 		<Notice>
@@ -227,9 +256,14 @@
 	{/if}
 
 	<Section title="Published">
-		<TableGrid tables={publishedFound.map(({ table }) => table)} byline href={openHref} thumbnail={(table) => thumbnailUrl(table)} {query} {found} empty={searching ? `No published table has “${query.trim()}” on it.` : 'Nobody has published a table yet.'} />
+		<TableGrid tables={publishedFound.map(({ table }) => table)} byline href={openHref} thumbnail={(table) => thumbnailUrl(table)} {query} {found} empty={searching ? `No published table has “${query.trim()}” on it.` : 'Nobody has published a table yet.'} onmenu={selected ? undefined : openMenu} />
 	</Section>
 </Page>
+
+<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onaction={() => (selected = null)} />
+{#if selected}
+	<TableSelectionDock {session} tables={mine.filter((table) => selected!.includes(table.id))} ondeleted={(id) => { deleted(id); selected = selected?.filter((one) => one !== id) ?? null; }} ondone={() => (selected = null)} onmore={(table, point) => cardMenu?.openFor(table as TableSummary, point)} />
+{/if}
 
 <style>
 	/* Cards want more room than a reading column, so the page always starts below the trail and navigation. */
