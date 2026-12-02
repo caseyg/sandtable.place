@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { rememberLicenseKey } from '$lib/tldraw-license';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { watchKeyboardGhost } from '$lib/keyboard-ghost';
 	import { blockOrigin } from '$lib/block-origin';
@@ -745,6 +746,8 @@
 	let fresh = !!data.table && !data.table.document && !seed;
 
 	onMount(() => watchKeyboardGhost());
+	// Pages the server doesn't render (a table made on this device) find the key here (`deviceLicenseKey`).
+	$effect(() => rememberLicenseKey(data.tldrawKey));
 
 	onMount(() => {
 		// A clipping's words are chosen again from its page's paragraphs, read as the Add menu reads a page.

@@ -4,7 +4,7 @@
 	import Nav from '$lib/components/Nav.svelte';
 	import { Heading, Page, PageHeader } from '$lib/components/ui';
 	import { keptTable, knownPerson } from '$lib/offline-tables';
-	import { siteLicenseKey } from '$lib/tldraw-license';
+	import { deviceLicenseKey } from '$lib/tldraw-license';
 	import type { Table } from '$lib/tables';
 	import { cleanAiChoice, type AiChoice } from '$lib/ai-features';
 	import type { PageData } from '../[id]/$types';
@@ -55,7 +55,7 @@
 			return;
 		}
 		const table: Table = { id, owner: person.id, name: copy.name ?? 'Untitled table', created: copy.changed, updated: copy.changed, count: 0, preview: [], document: copy.document, published: copy.published ?? false };
-		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: keptAi(), tldrawKey: siteLicenseKey() } as unknown as PageData;
+		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: keptAi(), tldrawKey: await deviceLicenseKey() } as unknown as PageData;
 		const fresh = await freshAi();
 		// In place: a new `data` would open the page afresh.
 		if (fresh && data) data.ai = fresh;

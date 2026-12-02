@@ -9,6 +9,7 @@
 	import { installApp } from '$lib/install-app.svelte';
 	import { page } from '$app/state';
 	import { offlineSync } from '$lib/offline-sync.svelte';
+	import { deviceLicenseKey } from '$lib/tldraw-license';
 	import SyncStatus from '$lib/components/offline/SyncStatus.svelte';
 	import { usePageTransitions } from '$lib/page-transitions';
 
@@ -45,6 +46,8 @@
 	onMount(() => {
 		if (framed()) return;
 		syncing = true;
+		// A table made on this device opens without the server, so keep tldraw's key here ahead of time.
+		void deviceLicenseKey();
 		return offlineSync.watch(openTable);
 	});
 	// Opening a table zooms its card into the board; leaving shrinks it back (`$lib/page-transitions`).
