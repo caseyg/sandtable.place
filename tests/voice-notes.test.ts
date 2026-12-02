@@ -74,6 +74,18 @@ describe('a long turn, a few sentences at a time', () => {
 		expect(afterHead(said, 'We did do a lot of talking. It is quite lacking right now.')).toBe('And if I wanted to do anything, it was like creating a triangle');
 	});
 
+	test('a run-on sentence goes at a clause once it is long', () => {
+		const runOn = 'And if I wanted to do anything it was like creating a triangle create a square and create a separate angle, and create a circle';
+		expect(finishedSentences(runOn)).toBe('And if I wanted to do anything it was like creating a triangle create a square and create a separate angle');
+		// Short, or a comma with no joining word after it: not yet.
+		expect(finishedSentences('I wanted a triangle, and a square')).toBeNull();
+		expect(finishedSentences('And if I wanted to do anything it was like creating a triangle create a square and create a separate angle, a circle')).toBeNull();
+		// A finished sentence long enough still goes first, at its full stop.
+		expect(finishedSentences(`We did do a lot of talking about the layout of the map today. ${runOn}`)).toBe('We did do a lot of talking about the layout of the map today.');
+		// Counted from the last full stop: a short sentence before the run-on doesn't count toward it.
+		expect(finishedSentences('It is lacking. I wanted to do anything it was like creating a triangle create a square and a separate angle, and then')).toBeNull();
+	});
+
 	test('sentences seen twice go as a passage, and the rest of the turn carries on without them', () => {
 		const cutter = new TurnCutter();
 		expect(cutter.feed(turn('We did do a lot of talking.'))).toEqual([turn('We did do a lot of talking.')]);

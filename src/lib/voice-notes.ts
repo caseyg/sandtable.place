@@ -101,17 +101,31 @@ export function afterHead(text: string, head: string): string {
 	return all.slice(Math.min(taken.length, all.length)).join(' ');
 }
 
+/** Words a run-on sentence has to reach before it is let go at a clause instead (`finishedSentences`). */
+export const VOICE_CLAUSE_WORDS = 20;
+const CLAUSE_JOIN = /^(?:and|but|so|then|because|which|or)$/i;
+
 /**
  * The finished sentences at the start of a turn still being spoken, when they are long enough to be
- * a passage (`VOICE_CUT_WORDS`) and something has been said after them: a full stop at the very end
- * may yet be taken back, one with words after it rarely is. `null` while there are none.
+ * a passage (`least` words) and something has been said after them: a full stop at the very end
+ * may yet be taken back, one with words after it rarely is. Speech runs on, and a sentence can go
+ * for fifteen seconds before Flux gives it a full stop, so without one a clause will do once there
+ * are `clause` words: up to a comma that "and", "but", "so" and the like follow. `null` while there is neither.
  */
-export function finishedSentences(text: string, least = VOICE_CUT_WORDS): string | null {
+export function finishedSentences(text: string, least = VOICE_CUT_WORDS, clause = VOICE_CLAUSE_WORDS): string | null {
 	const all = words_(text);
 	// The last word that ends a sentence and has another word after it.
+	let ended = -1;
 	for (let at = all.length - 2; at >= 0; at--) {
 		if (!/[.?!]["”’)]?$/.test(all[at]) || /^(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e)\.$/i.test(all[at])) continue;
-		return at + 1 >= least ? all.slice(0, at + 1).join(' ') : null;
+		if (at + 1 >= least) return all.slice(0, at + 1).join(' ');
+		ended = at;
+		break;
+	}
+	// The last comma before a joining word, in the sentence still going, with a word after the join.
+	for (let at = all.length - 3; at > ended; at--) {
+		if (!/,$/.test(all[at]) || !CLAUSE_JOIN.test(all[at + 1].replace(/[^\p{L}]/gu, ''))) continue;
+		return at - ended >= clause ? all.slice(0, at + 1).join(' ').replace(/,$/, '') : null;
 	}
 	return null;
 }
