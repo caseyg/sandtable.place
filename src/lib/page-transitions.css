@@ -1,0 +1,138 @@
+/*
+ * Page transitions (see page-transitions.ts). Only transform and opacity move.
+ * Curves: --ease-out for small moves; the iOS sheet curve for the board, which fills the screen.
+ */
+
+/* A whole-page load within the site (offline, signing in) cross-fades too, where the browser can. */
+@view-transition {
+	navigation: auto;
+}
+
+:root {
+	--ease-board: cubic-bezier(0.32, 0.72, 0, 1);
+	--board-open: 420ms;
+	--board-close: 360ms;
+}
+
+/* The site navigation is in the same place on every page: it stays put, above the moving board. */
+.site-nav {
+	view-transition-name: site-nav;
+}
+
+/* While a swipe holds the board, the ground around it darkens so the board reads as a card being put away. */
+:root.board-held,
+:root.board-held body {
+	background: color-mix(in srgb, var(--bg-primary) 78%, black);
+}
+
+:root.board-held main.stage {
+	background: var(--bg-primary);
+}
+
+/* Every other move: a quick cross-fade. */
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: 180ms;
+	animation-timing-function: var(--ease-out);
+}
+
+::view-transition-group(site-nav) {
+	animation-duration: 200ms;
+	animation-timing-function: var(--ease-out);
+}
+
+/* The card's picture and the board are different shapes: each fills the box as it grows or shrinks. */
+::view-transition-old(table-board),
+::view-transition-new(table-board) {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	overflow: clip;
+}
+
+::view-transition-group(table-board) {
+	overflow: clip;
+	border-radius: var(--radius-md);
+}
+
+/* Opening: the card grows into the board. The card's picture gives way early; the board comes up under it. */
+:root[data-page-transition='open']::view-transition-group(table-board) {
+	animation-duration: var(--board-open);
+	animation-timing-function: var(--ease-board);
+}
+
+:root[data-page-transition='open']::view-transition-old(table-board) {
+	animation: page-fade-out 140ms var(--ease-out) both;
+}
+
+:root[data-page-transition='open']::view-transition-new(table-board) {
+	animation: page-fade-in 200ms var(--ease-out) both;
+}
+
+/* The page behind gives way a little more slowly, so the board isn't left floating over nothing. */
+:root[data-page-transition='open']::view-transition-old(root) {
+	animation: page-fade-out 260ms var(--ease-out) both;
+}
+
+/* Opened with no card to grow from (a link, the command menu): the board comes up from slightly smaller. */
+:root[data-page-transition='open']::view-transition-new(table-board):only-child {
+	animation: board-in var(--board-open) var(--ease-board) both;
+}
+
+/* Closing: the board shrinks back into its card, which fades in as the board lands. */
+:root[data-page-transition='close']::view-transition-group(table-board) {
+	animation-duration: var(--board-close);
+	animation-timing-function: var(--ease-board);
+}
+
+:root[data-page-transition='close']::view-transition-old(table-board) {
+	/* The board stays solid for most of the way, and gives way to the card only as it lands. */
+	animation: page-fade-out 160ms var(--ease-out) 160ms both;
+}
+
+:root[data-page-transition='close']::view-transition-new(table-board) {
+	animation: page-fade-in 160ms var(--ease-out) both;
+}
+
+/* Closing with no card in sight: the board sinks away. */
+:root[data-page-transition='close']::view-transition-old(table-board):only-child {
+	animation: board-out 260ms var(--ease-out) both;
+}
+
+@keyframes page-fade-out {
+	to {
+		opacity: 0;
+	}
+}
+
+@keyframes page-fade-in {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes board-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+
+@keyframes board-out {
+	to {
+		opacity: 0;
+		transform: scale(0.94);
+	}
+}
+
+/* Reduced motion: the script leaves out the zoom; what's left is the cross-fade, a little shorter. */
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*) {
+		animation-duration: 0s;
+	}
+
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation-duration: 120ms;
+	}
+}

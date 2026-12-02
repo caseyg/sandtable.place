@@ -49,6 +49,27 @@ export class TableRoom extends DurableObject {
 			return Response.json({ closed });
 		}
 
+		// Changes the owner made without a connection, sent from another device while a call is on at the
+		// table: they go into the room, so everyone sees them and the hosting page saves them with the rest.
+		if (request.method === 'PATCH') {
+			if (role !== 'owner') return new Response('Forbidden', { status: 403 });
+			const room = this.#room;
+			if (!room || room.isClosed() || !this.#owners()) return Response.json({ live: false }, { status: 404 });
+			const asked = (await request.json().catch(() => null)) as { puts?: unknown; deletes?: unknown } | null;
+			const puts = Array.isArray(asked?.puts) ? asked.puts.filter((one): one is TLRecord => !!one && typeof one === 'object' && typeof (one as TLRecord).id === 'string') : [];
+			const deletes = Array.isArray(asked?.deletes) ? asked.deletes.filter((one): one is string => typeof one === 'string') : [];
+			try {
+				await room.updateStore((store) => {
+					for (const record of puts) store.put(record);
+					for (const id of deletes) store.delete(id);
+				});
+			} catch (error) {
+				console.error('Table sync: changes made offline couldn’t be taken:', error);
+				return new Response('Bad changes', { status: 400 });
+			}
+			return Response.json({ live: true, puts: puts.length, deletes: deletes.length });
+		}
+
 		if (request.method === 'POST') {
 			if (role !== 'owner') return new Response('Forbidden', { status: 403 });
 			// A room the owner is already in (another tab, or a line that dropped for a moment) holds the newer table.

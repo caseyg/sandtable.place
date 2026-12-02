@@ -2,6 +2,8 @@ import { historyReader, type HistoryReader, type HistorySegment, type HistoryVer
 import type { TableSearchResult } from './table-search';
 import { isUntitled, UNTITLED } from './table-names';
 import type { Table, TableSummary } from './tables';
+import { documentMarkdown } from './table-markdown';
+import { isLocalTable, knownPerson, rememberPerson } from './offline-tables';
 
 /**
  * Who is looking at a table, and where changes go: its `owner` saves to the site; `pass`, a
@@ -21,6 +23,8 @@ export interface TablesSession {
 	tables?: TableSummary[];
 	/** Everyone's published tables. */
 	published?: TableSummary[];
+	/** Sandtable couldn't be reached: who is here is who was last signed in on this device, and there is no CSRF token until it can be. */
+	offline?: boolean;
 }
 
 /**
@@ -31,10 +35,19 @@ export async function tablesSession(owner?: string): Promise<TablesSession> {
 	try {
 		const response = await fetch('/api/tables', { credentials: 'same-origin', cache: 'no-store' });
 		const data = (await response.json()) as { user?: TablesPerson | null; csrf?: string; tables?: TableSummary[]; published?: TableSummary[] };
-		if (response.ok && data.user && data.csrf) return { mode: owner === undefined || owner === data.user.id ? 'owner' : 'visitor', csrf: data.csrf, user: data.user, tables: data.tables, published: data.published };
-		if (response.ok) return { mode: 'visitor', user: null, published: data.published };
+		if (response.ok && data.user && data.csrf) {
+			rememberPerson(data.user);
+			return { mode: owner === undefined || owner === data.user.id ? 'owner' : 'visitor', csrf: data.csrf, user: data.user, tables: data.tables, published: data.published };
+		}
+		if (response.ok) {
+			rememberPerson(null);
+			return { mode: 'visitor', user: null, published: data.published };
+		}
 	} catch {
-		/* Fall through: without a session the page is read-only. */
+		// No connection: whoever was last signed in here still owns their tables, to change on this device until it's back.
+		const person = knownPerson();
+		if (person) return { mode: owner === undefined || owner === person.id ? 'owner' : 'visitor', csrf: '', user: { id: person.id, name: person.name, handle: person.handle ?? '' }, offline: true };
+		return { mode: 'visitor', user: null, offline: true };
 	}
 	return { mode: 'visitor', user: null };
 }
@@ -71,8 +84,8 @@ export async function searchTables(_mode: TablesMode, query: string, signal?: Ab
 }
 
 /** Creates a table and returns it: empty, or starting from a canvas (an old version made a table of its own). */
-export async function createTable(session: TablesSession, name = UNTITLED, document?: unknown): Promise<Table> {
-	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}) })).table;
+export async function createTable(session: TablesSession, name = UNTITLED, document?: unknown, id?: string): Promise<Table> {
+	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}), ...(id ? { id } : {}) })).table;
 }
 
 /**
@@ -95,6 +108,45 @@ export async function tableHistory(_session: TablesSession, id: string): Promise
  */
 export async function saveTable(session: TablesSession, id: string, change: { name?: string; document?: unknown; published?: boolean; keep?: boolean }): Promise<TableSummary> {
 	return (await send<{ table: TableSummary }>(session, 'PUT', `/api/tables/${id}`, change)).table;
+}
+
+/** Deletes a table, its canvas and its history, for its owner. */
+export async function deleteTable(session: TablesSession, id: string): Promise<void> {
+	await send<{ deleted: boolean }>(session, 'DELETE', `/api/tables/${id}`, {});
+}
+
+/**
+ * A link to send someone, to the table and its call: whoever opens it within a day can join, to
+ * change the table with everyone on it (`edit`) or only to talk and watch.
+ */
+export async function inviteLink(session: TablesSession, id: string, edit: boolean): Promise<string> {
+	return (await send<{ url: string }>(session, 'POST', `/api/tables/${id}/invite`, { edit })).url;
+}
+
+/** Everything on a table as Markdown, under its name, read from what Sandtable has saved. */
+export async function tableMarkdown(id: string): Promise<string> {
+	const response = await fetch(`/api/tables/${id}`, { credentials: 'same-origin' });
+	const data = (await response.json().catch(() => ({}))) as { table?: Table; error?: string };
+	if (!response.ok || !data.table) throw new Error(data.error || 'The table couldn’t be read.');
+	return documentMarkdown(data.table.name, data.table.document, location.origin);
+}
+
+/**
+ * Puts words on the clipboard that are still being fetched. Safari only lets a page write to the
+ * clipboard during the tap that asked, so the write starts then and waits for the words.
+ */
+export async function copyLater(text: Promise<string>): Promise<void> {
+	if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((words) => new Blob([words], { type: 'text/plain' })) })]);
+			return;
+		} catch (cause) {
+			// The words themselves failed: say why, rather than trying again.
+			await text;
+			if (!(cause instanceof DOMException)) throw cause;
+		}
+	}
+	await navigator.clipboard.writeText(await text);
 }
 
 /* Names being found for tables just left, so the list of tables can show them when they come. */
@@ -134,9 +186,13 @@ export async function nameUntitledTables(session: TablesSession, onnamed: (named
 }
 
 /** A table's page. */
-export const tableHref = (id: string, _mode?: TablesMode) => `/tables/${id}/`;
+/** A table's page; one made on this device and not yet on Sandtable opens from the page the app keeps for those. */
+export const tableHref = (id: string, _mode?: TablesMode) => (isLocalTable(id) ? draftHref(id) : `/tables/${id}/`);
+/** A table made on this device that Sandtable hasn't got yet: it opens from the page the app keeps for those. */
+export const draftHref = (id: string) => `/tables/draft?id=${id}`;
 
 /** Where a table's picture comes from: drawn by the server from the saved canvas. */
 export function thumbnailUrl(table: TableSummary, _mode?: TablesMode): string | undefined {
+	if (isLocalTable(table.id)) return undefined;
 	return `/api/tables/${table.id}/thumbnail?v=${encodeURIComponent(table.updated)}`;
 }

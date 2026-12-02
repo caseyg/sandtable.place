@@ -7,7 +7,7 @@
 	import { BlockPicker, MindMapHelp, NewChannelDialog, RenameTable, TableCanvas, TableContextMenu, TableControls, TableDocumentMenu, TableHistoryBar, TableWireframe, TABLES_CRUMB, type HistoryMoment, type TableApi, type TableState } from '$lib/components/tables';
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
 	import { versionLabel, type HistoryReader } from '$lib/table-history';
 	import { isUntitled, UNTITLED } from '$lib/table-names';
@@ -30,7 +30,7 @@
 	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage } from '$lib/table-render';
 	/** Sandtable has no wiki: no block's page is read through one. */
 	const wikiHref = () => null;
-	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type TableSummary } from '$lib/tables';
+	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type Table, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { canShareSound, SharedSound } from '$lib/shared-sound.svelte';
 	import { Call } from '$lib/call.svelte';
@@ -48,12 +48,17 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
+	import { offlineSync } from '$lib/offline-sync.svelte';
+	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sendToLiveCall, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
 	// The layout gives each table its own page; saves keep to the table this page opened,
 	// even one that lands as the page goes.
-	const id = untrack(() => data.id);
+	// A table made on this device has a `local-` id until Sandtable has it (`flush`), then the one it was given there.
+	let id = $state(untrack(() => data.id));
+	/** The id the page opened with: calls, voice and transcripts, which a table made on this device doesn't have until it is reopened, keep to it. */
+	const openedId = untrack(() => data.id);
 
 	let session = $state<TablesSession | null>(null);
 	// The Add menu finds what the signed-in person linked: their own copy, nobody else's.
@@ -324,7 +329,8 @@
 	};
 	let renaming = $state(false);
 	let renameAnchor = $state<HTMLElement | null>(null);
-	let status = $state<'saved' | 'unsaved' | 'saving' | 'failed'>('saved');
+	/** `offline`: changes are kept on this device and go up once Sandtable can be reached. */
+	let status = $state<'saved' | 'unsaved' | 'saving' | 'failed' | 'offline'>('saved');
 
 	/** A guest on the call, changing the table with everyone else. */
 	let guest = $state(false);
@@ -335,13 +341,21 @@
 	/** Why the last thing asked of the table (pages of a PDF) couldn't be done. */
 	let postError = $state('');
 	/** Saving is mentioned only while it is under way or has failed. */
-	const statusText = $derived(!editable ? undefined : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
+	// What this page finds of the connection goes to the sync status every page shows; Add, which finds things on Sandtable, closes offline.
+	$effect(() => {
+		if (status === 'offline') offlineSync.saw(false);
+		else if (status === 'saved') offlineSync.saw(true);
+	});
+	$effect(() => {
+		if (offlineSync.offline && adding) adding = false;
+	});
+	const statusText = $derived(!editable ? undefined : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'offline' ? (narrow ? 'Offline' : 'Offline: kept on this device') : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
 
 	/**
 	 * A finished voice note block, asked of a model: corrected, and placed after the block it follows.
 	 * Nothing to ask (a Worker with no model) answers null and the block stays as heard.
 	 */
-	const refineVoice = voiceRefiner(() => session?.csrf ?? '', `${VOICE_REFINE_PATH}?table=${encodeURIComponent(id)}`);
+	const refineVoice = voiceRefiner(() => session?.csrf ?? '', `${VOICE_REFINE_PATH}?table=${encodeURIComponent(openedId)}`);
 
 	/*
 	 * A call at this table (`$lib/call`): the owner, and guests the owner sent an invitation to.
@@ -353,8 +367,8 @@
 	const turn = inTurn();
 	const callAs = $derived(!data.calls || !data.table || !session ? null : session.mode === 'owner' ? ('owner' as const) : data.pass?.call ? ('guest' as const) : null);
 	const call: Call = new Call({
-		room: callRoom(id),
-		ice: callIce(id),
+		room: callRoom(openedId),
+		ice: callIce(openedId),
 		storage: kept,
 		// Someone new on the call is told whether what they say is being written down.
 		reached: (person) => { if (call.role === 'owner') call.send({ type: 'listening', on: voice.listening }, person.id); }
@@ -439,9 +453,9 @@
 	 * is on it, and a voice note written as one transcript goes into that block, or one of its own.
 	 * Only the owner's page writes them.
 	 */
-	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: id });
+	const transcripts = new TranscriptKeeper({ canvas: () => api?.transcript, table: openedId });
 	const ownName = () => session?.user?.name || 'Me';
-	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
+	const voice: VoiceNotes = new VoiceNotes({ drawer: () => (editable ? drawer : undefined), canvas: () => api?.voice, sources: () => [workerSource(`${VOICE_LISTEN_PATH}?table=${encodeURIComponent(openedId)}`, () => voice.words, () => (call.joined ? call.stream : undefined)), browserSource()], refine: refineVoice, turn, log: logVoice, wordsStore: voiceWords(() => session?.csrf ?? ''), storage: typeof localStorage === 'undefined' ? undefined : localStorage, transcript: () => (!limited ? transcripts.sink() : undefined), record: () => (!limited ? transcripts.callSink() : undefined), name: ownName });
 	// Sound from this computer (a lecture or another call in a tab), written down as one more speaker on the call.
 	const sound = new SharedSound();
 	const soundShareable = typeof window !== 'undefined' && canShareSound();
@@ -554,7 +568,7 @@
 		};
 	});
 
-	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(id)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
+	const callVoices = new CallVoices({ call, voice, canvas: () => api?.voice, source: (who) => streamSource(() => who()?.stream, `${VOICE_LISTEN_PATH}?table=${encodeURIComponent(openedId)}`), refine: refineVoice, log: logVoice, turn, storage: kept, transcript: () => transcripts.sink(), record: () => transcripts.callSink(), extra: () => (sound.stream ? [{ id: 'shared-sound', name: sound.name, role: 'viewer', audio: true, video: false, stream: sound.stream, state: 'connected' }] : []) });
 	$effect(() => callVoices.sync());
 	// The call's block, and a voice note's, kept in step with the call and the microphone.
 	$effect(() => {
@@ -578,7 +592,7 @@
 			if (!next) openTranscript = null;
 		});
 	});
-	const summarizeTranscript = transcriptSummarizer(() => session?.csrf ?? '', `${SUMMARY_PATH}?table=${encodeURIComponent(id)}`);
+	const summarizeTranscript = transcriptSummarizer(() => session?.csrf ?? '', `${SUMMARY_PATH}?table=${encodeURIComponent(openedId)}`);
 	function closeTranscript() {
 		openTranscript = null;
 		api?.closeTranscript();
@@ -737,8 +751,13 @@
 		useClipContext((block) => pagePieces(block, wikiHref).then((pieces) => pieces.filter((piece) => piece.kind === 'quote' && piece.excerpt).map((piece) => piece.excerpt!)));
 		void (async () => {
 			const found = await tablesSession(data.table?.owner);
+			// The owner's table opens with the copy on this device when that is ahead of what the page was given:
+			// changes made offline and not yet sent, or a page kept for offline use from before the last save.
+			if (found.mode === 'owner' && found.user && data.table) await openKept(found.user.id, found.offline);
+			else void logSync({ from: 'page', what: 'opened', table: id, detail: `${found.offline ? 'offline' : 'online'}; ${found.user ? 'signed in as someone else' : 'nobody known as signed in on this device'}: read-only, nothing kept` });
 			// Opened from an invitation that lets it change this table: it saves, but isn't the owner.
 			session = found.mode === 'visitor' && data.pass?.edit && data.pass.csrf ? { mode: 'pass', csrf: data.pass.csrf } : found;
+			if (pending !== undefined && !found.offline) void flush();
 			void listTables(session).then((list) => (tables = list));
 			if (!data.table) missing = true;
 		})();
@@ -756,6 +775,16 @@
 			// No storage: the menu, as before.
 		}
 
+		// Back online, or back to the app: what was kept on this device goes up.
+		const reconnected = () => {
+			if (window.document.visibilityState !== 'hidden' && (status === 'offline' || session?.offline)) void flush();
+		};
+		window.addEventListener('online', reconnected);
+		// The browser may think it's online when Sandtable can't be reached (Wi-Fi without internet): try again now and then.
+		const retry = setInterval(() => {
+			if (status === 'offline') void flush();
+		}, 30_000);
+		window.document.addEventListener('visibilitychange', reconnected);
 		const warn = (event: BeforeUnloadEvent) => {
 			if (status === 'unsaved' || status === 'saving') event.preventDefault();
 		};
@@ -765,11 +794,24 @@
 		const nameIfLeft = () => {
 			if (session && !view.empty) nameOnLeave(session, { id, name });
 		};
-		const leaving = () => void flush().then(nameIfLeft);
+		const leaving = () => {
+			void keepNow();
+			void flush().then(nameIfLeft);
+		};
+		const stopKeeping = offlineSync.keepBeforeLeaving(keepNow);
+		const hidden = () => {
+			if (window.document.visibilityState === 'hidden') void keepNow();
+		};
+		window.document.addEventListener('visibilitychange', hidden);
 		window.addEventListener('pagehide', leaving);
 		return () => {
+			clearInterval(retry);
+			window.removeEventListener('online', reconnected);
+			window.document.removeEventListener('visibilitychange', reconnected);
 			window.removeEventListener('beforeunload', warn);
 			window.removeEventListener('pagehide', leaving);
+			window.document.removeEventListener('visibilitychange', hidden);
+			stopKeeping();
 			voice.stop();
 			callVoices.stop();
 			sound.stop();
@@ -821,6 +863,80 @@
 		status = 'unsaved';
 		clearTimeout(timer);
 		timer = setTimeout(flush, 1200);
+		// Local first: each change is on this device a moment after it is made, before Sandtable is tried,
+		// so leaving the page (which on a phone can end it before a save starts) loses nothing.
+		clearTimeout(keepTimer);
+		keepTimer = setTimeout(keepNow, 250);
+	}
+
+	let keepTimer: ReturnType<typeof setTimeout> | undefined;
+	let keptOnce = false;
+	/** Puts the change waiting to be saved on this device now. */
+	async function keepNow() {
+		clearTimeout(keepTimer);
+		const person = keeper();
+		if (pending === undefined) return;
+		if (!keptOnce) {
+			keptOnce = true;
+			void logSync({ from: 'page', what: 'changed', table: id, detail: person ? 'kept on this device as it is made' : `not kept on this device (${session ? `looking as ${session.mode}` : 'no session yet'})` });
+		}
+		if (person) await keepTable(person, id, pending(), { unsent: true, name, published });
+	}
+
+	/** Whose copy of this table this device keeps: its owner's, signed in now or last time. */
+	const keeper = () => (session?.mode === 'owner' && session.user && !guest ? session.user.id : null);
+
+	/**
+	 * The next save first reads the table from Sandtable and merges with it if it changed there since
+	 * this page's copy (another device, or a page the app kept): true from the start, so a page opened
+	 * from the device never saves over a newer table.
+	 */
+	let catchingUp = true;
+	/** Changes here were made without a connection: once saved, they also go into a call on at this table from another device (`sendToLiveCall`). */
+	let madeOffline = false;
+	/** The canvas those changes were made over. */
+	let callBase: unknown;
+
+	/**
+	 * The canvas to send after time offline: this device's changes over Sandtable's canvas as it is now,
+	 * where that has changed since this copy was last in step with it. Shown on the canvas when it adds anything.
+	 */
+	async function caughtUp(person: string, doc: unknown): Promise<unknown> {
+		const copy = await keptTable(person, id);
+		callBase = madeOffline ? copy?.base : undefined;
+		const response = await fetch(`/api/tables/${id}`, { credentials: 'same-origin', cache: 'no-store' });
+		if (!response.ok) throw new Error('The table couldn’t be read.');
+		const { table } = (await response.json()) as { table: Table };
+		if (!copy?.base || !copy.synced || table.updated === copy.synced) {
+			void logSync({ from: 'page', what: 'caught-up', table: id, detail: !copy?.base ? 'no base copy: sending this device’s canvas whole' : 'unchanged on Sandtable since last sync' });
+			return doc;
+		}
+		const merged = mergeCanvases(copy.base, doc, table.document);
+		void logSync({ from: 'page', what: 'merged', table: id, detail: `changed on Sandtable since ${copy.synced} (now ${table.updated}); merged by record` });
+		if (merged !== doc && JSON.stringify(merged) !== JSON.stringify(doc)) api?.adoptVersion(merged);
+		return merged;
+	}
+
+	/** Opens the copy on this device if it is ahead of the page's; keeps one if there is none. */
+	async function openKept(person: string, offline?: boolean) {
+		const kept = await keptTable(person, id);
+		const copy = newerCopy(kept, data.table);
+		void logSync({ from: 'page', what: 'opened', table: id, detail: `${offline ? 'offline' : 'online'}; page from ${data.table?.updated ?? '?'}; device copy: ${!kept ? 'none' : copy ? (copy.unsent ? 'has unsent changes, used' : 'newer, used') : 'not newer'}` });
+		if (copy) {
+			document = copy.document;
+			if (copy.unsent) {
+				madeOffline = true;
+				pending = () => copy.document;
+				catchingUp = true;
+				// What it replaces on Sandtable is kept in the table's history, so nothing made elsewhere is lost.
+				keepReplaced = true;
+				status = offline ? 'offline' : 'unsaved';
+			}
+		} else if (!kept && data.table?.document) {
+			void keepTable(person, id, data.table.document, { unsent: false, synced: data.table.updated, name, published });
+		}
+		// An installed app's copies should outlast the browser's clear-outs.
+		void keepStorage();
 	}
 
 	async function flush() {
@@ -830,21 +946,74 @@
 		if (pending === undefined) return;
 		const next = pending;
 		pending = undefined;
-		status = 'saving';
+		let doc = next();
+		const person = keeper();
 		const keep = keepReplaced;
 		keepReplaced = false;
-		saving = saveTable(session, id, { document: next(), ...(keep ? { keep } : {}) })
+		const failed = (error: unknown) => {
+			pending ??= () => doc;
+			if (person && offlineError(error)) catchingUp = madeOffline = true;
+			keepReplaced ||= keep || !!person;
+			void logSync({ from: 'page', what: person && offlineError(error) ? 'offline' : 'failed', table: id, detail: `${person ? 'kept on device; ' : 'not kept (not the owner); '}${String((error as Error)?.message ?? error).slice(0, 200)}` });
+			if (person && offlineError(error)) {
+				status = 'offline';
+			} else {
+				console.error(error);
+				status = 'failed';
+			}
+		};
+		// Kept on this device first, so a change made without a connection isn't lost with the page.
+		if (person) await keepTable(person, id, doc, { unsent: true, name, published });
+		// Opened offline: Sandtable gives this page a session (and its CSRF token) once it can be reached.
+		if (session.offline) {
+			const found = await tablesSession(data.table?.owner);
+			if (found.offline) return failed(new TypeError('offline'));
+			session = found;
+		}
+		status = 'saving';
+		// Made on this device without a connection: Sandtable makes it now, and the page moves to its address there.
+		if (person && (await keptTable(person, id))?.local) {
+			try {
+				const current = session;
+				const made = await sendLocalTable(person, id, (tableName, canvas, proposed) => createTable(current, name || tableName, canvas, proposed), doc);
+				if (made) {
+					id = made.id;
+					// Named from what is on it straight away, as one left untitled is: the next save brings the name here.
+					if (isUntitled({ name }) && !view.empty) nameOnLeave(current, made);
+					replaceState(tableHref(id), page.state);
+					catchingUp = false;
+					if (pending === undefined) status = 'saved';
+					else void flush();
+					return;
+				}
+				// Sent from another page meanwhile: this is a change to the table Sandtable has now.
+				id = (await keptTable(person, id))?.movedTo ?? id;
+				replaceState(tableHref(id), page.state);
+				catchingUp = true;
+			} catch (error) {
+				return failed(error);
+			}
+		}
+		if (person && catchingUp) {
+			try {
+				doc = await caughtUp(person, doc);
+			} catch (error) {
+				return failed(error);
+			}
+		}
+		saving = saveTable(session, id, { document: doc, ...(keep ? { keep } : {}) })
 			.then((saved) => {
+				if (catchingUp) void logSync({ from: 'page', what: 'sent', table: id, detail: `changes kept on the device are on Sandtable (${saved.updated})` });
+				catchingUp = false;
 				// The site may have named the table while it sat open.
 				if (isUntitled({ name }) && !isUntitled(saved)) name = saved.name;
+				if (person) void sentTable(person, id, doc, saved.updated);
+				if (callBase !== undefined && !call.joined) void sendToLiveCall(id, callBase, doc);
+				callBase = undefined;
+				madeOffline = false;
 				if (pending === undefined) status = 'saved';
 			})
-			.catch((error) => {
-				console.error(error);
-				pending ??= next;
-				keepReplaced ||= keep;
-				status = 'failed';
-			});
+			.catch(failed);
 		await saving;
 	}
 
@@ -1270,6 +1439,8 @@
 			onpublish={limited ? undefined : publish}
 			onhistory={limited ? undefined : () => (history ? closeHistory() : void openHistory())}
 			status={statusText}
+			urgent={status === 'offline' || status === 'failed'}
+			onsync={limited ? undefined : () => location.assign('/offline-status')}
 		/>
 	{/if}
 {/snippet}
@@ -1321,7 +1492,7 @@
 				onautolayout={(value) => api?.setAutoLayout(value)}
 				onmindmap={(on) => api?.setMindMap(on)}
 				onmindmapkeys={() => (mindKeys = !mindKeys)}
-				onadd={add}
+				onadd={offlineSync.offline ? undefined : add}
 				onorigin={() => { if (origin) window.open(origin.url, '_blank', 'noopener,noreferrer'); }}
 				ondetails={(shown) => api?.setDetails(shown)}
 				oncrop={(on) => api?.setCrop(on)}
@@ -1387,7 +1558,7 @@
 			onundo={() => api?.undo()}
 			onredo={() => api?.redo()}
 			onfit={() => api?.zoomToFit()}
-			onadd={add}
+			onadd={offlineSync.offline ? undefined : add}
 			onscreenshot={canShoot ? (pages) => void screenshot(pages) : undefined}
 			pdf={isPdf(view.selected)}
 			{shooting}

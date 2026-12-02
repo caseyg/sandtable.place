@@ -85,4 +85,28 @@ describe('table sync', () => {
 		b.client.close();
 		room.close();
 	});
+
+	test('changes made offline on another device go into the room, and everyone on the call sees them', async () => {
+		const owner = canvasStore();
+		owner.put([block('one', 'On the table'), block('gone', 'Removed offline')]);
+		const room = new TLSocketRoom<TLRecord, { owner: boolean }>({ schema: tableSchema(), initialSnapshot: owner.getStoreSnapshot() });
+		const a = connect(room, owner, 'owner-1', true);
+		const guest = canvasStore();
+		const b = connect(room, guest, 'guest-1', false);
+		await settle();
+		// What `PATCH` on the room does with `canvasChanges` from the device that was offline.
+		await room.updateStore((store) => {
+			store.put(block('offline', 'Made offline') as never);
+			store.delete('shape:gone');
+		});
+		await settle();
+		for (const store of [owner, guest]) {
+			expect((store.get('shape:offline' as never) as unknown as { props: { title: string } }).props.title).toBe('Made offline');
+			expect(store.has('shape:gone' as never)).toBe(false);
+			expect(store.has('shape:one' as never)).toBe(true);
+		}
+		a.client.close();
+		b.client.close();
+		room.close();
+	});
 });

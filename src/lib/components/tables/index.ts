@@ -14,6 +14,8 @@ export { default as TableCanvas, BLOCK_DRAG_TYPE, BLOCK_LINK_TYPE } from './Tabl
 export { default as TableCard } from './TableCard.svelte';
 export { default as NewTableCard } from './NewTableCard.svelte';
 export { default as TableGrid } from './TableGrid.svelte';
+export { default as TableCardMenu } from './TableCardMenu.svelte';
+export { default as TableSelectionDock } from './TableSelectionDock.svelte';
 export { default as RenameTable } from './RenameTable.svelte';
 export { default as TableContextMenu } from './TableContextMenu.svelte';
 export { default as MindMapHelp } from './MindMapHelp.svelte';
