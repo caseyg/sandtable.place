@@ -34,6 +34,8 @@
 				cursor: pointer;
 			}
 			button:hover { background: rgb(73, 73, 255); }
+			.actions { display: flex; gap: 1rem; justify-content: center; align-items: center; }
+			a { color: white; }
 			button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
 		</style>
 	</head>
@@ -41,8 +43,8 @@
 		<main>
 			<img src="/icons/icon-192.png" alt="" />
 			<h1>You’re offline</h1>
-			<p>Sandtable needs the internet to open your tables and keep them in sync. This page will reload by itself once you’re back online.</p>
-			<button type="button" id="retry">Try again</button>
+			<p>This page isn’t kept on this device. Tables you’ve opened in the app are, and you can change them offline. This page reloads by itself once you’re back online.</p>
+			<p class="actions"><a href="/tables">Your tables</a> <button type="button" id="retry">Try again</button></p>
 		</main>
 		<script>
 			document.getElementById('retry').addEventListener('click', () => location.reload());

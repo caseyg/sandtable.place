@@ -108,6 +108,9 @@ async function page(event: FetchEvent): Promise<Response> {
 		return response;
 	} catch {
 		const kept = keepable ? await caches.match(pageKey(url), { cacheName: PAGES }) : undefined;
+		// A kept page was rendered at its address without the trailing slash, and its links to the
+		// site's code are relative to that: send `/tables/x/` on to `/tables/x`, as Sandtable would.
+		if (kept && url.href !== pageKey(url)) return Response.redirect(pageKey(url), 308);
 		return kept ?? (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
 	}
 }

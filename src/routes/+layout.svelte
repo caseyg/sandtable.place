@@ -19,8 +19,15 @@
 	};
 	// A tab open since before a deploy runs the code it loaded then. Coming back to it loads the page
 	// again, and so does following a link from it, so nobody is left on an old version of the site.
-	beforeNavigate(({ willUnload, to }) => {
-		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
+	beforeNavigate(({ willUnload, to, cancel }) => {
+		if (willUnload || !to?.url || to.url.origin !== location.origin) return;
+		if (updated.current) location.href = to.url.href;
+		// Offline, moving within the site can't fetch the next page's data, and SvelteKit would show its
+		// error page. Loading the page whole lets the service worker answer: a kept table, or the offline page.
+		else if (navigator.onLine === false) {
+			cancel();
+			location.href = to.url.href;
+		}
 	});
 	onMount(() => (framed() ? undefined : freshenOnReturn(() => updated.check())));
 	// The browser's offer to install Sandtable can come on any page; the account page shows it.
