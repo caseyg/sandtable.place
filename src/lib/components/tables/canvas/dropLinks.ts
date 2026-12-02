@@ -11,6 +11,7 @@ import { BLOCK_SHAPE } from '$lib/tables';
 import { besideSpot, type Box } from '$lib/table-layout';
 import { areaLayoutOf, stackDropOnto } from '$lib/table-stack';
 import { nestInArea, stacks } from './areaStacks';
+import { mindDragState } from './mindDrag';
 
 export interface DropLinkDeps {
 	/** Ties two things with an arrow. */
@@ -164,10 +165,13 @@ export function installDropLinks(editor: Editor, deps: DropLinkDeps): () => void
 			if (!moving.length) return clear();
 			carried = moving.map((shape) => shape.id);
 			const over = dropTarget(editor, editor.inputs.getCurrentPagePoint(), carried, deps)?.id;
-			if (over !== target) editor.setHintingShapes(over ? [over] : []);
+			// In mind map mode the line to the node it will hang from shows that (`./mindDrag`), not tldraw's outline.
+			if (over !== target && !deps.joins?.(editor)) editor.setHintingShapes(over ? [over] : []);
 			target = over;
 		} else if (info.type === 'pointer' && info.name === 'pointer_up') {
-			const ids = carried, onto = target;
+			// In mind map mode the drag decides what it hangs from (`./mindMap`, drawn by `./mindDrag`): only a node it was carried out beside.
+			const mind = deps.joins?.(editor) ? mindDragState(editor).get() : undefined;
+			const ids = carried, onto = deps.joins?.(editor) ? (mind?.onto ? mind.from : undefined) : target;
 			clear();
 			if (ids.length && onto) dropOnto(editor, ids, onto, deps);
 		} else if (info.type === 'misc' && (info.name === 'cancel' || info.name === 'interrupt')) clear();
