@@ -580,9 +580,7 @@ Each morning starts with a short demo, then people work on their own sites.
 
 <!--
 	Text blocks are as wide as their words until they reach the width they wrap at. A selected block
-	has a handle on its right edge: drag it to set where the lines wrap (a dashed line shows the wrap
-	when it is past the end of the words), and double-click it to take the wrap away, so the block is
-	as wide as its text.
+	has no handles: text is not resized by dragging.
 -->
 <Story asChild name="Text blocks">
 	<div class="frame">

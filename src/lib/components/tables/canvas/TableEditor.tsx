@@ -74,7 +74,7 @@ import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
 import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
 import type { AreaLayout } from '$lib/table-stack';
-import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
+import { TableTextShapeUtil } from './TableTextShapeUtil';
 import { isMarkdownFile, looksLikeMarkdown, plainOutline } from '$lib/markdown-tree';
 import { cardBlock, linkCard, pastedLinks, pictureLink } from '$lib/link-cards';
 import { copyOutline, writeCopy } from './copyOutline';
@@ -312,7 +312,7 @@ export interface TableEditorProps {
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
-const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil, MindSproutOverlayUtil, MindDragOverlayUtil];
+const overlayUtils = [AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil, MindSproutOverlayUtil, MindDragOverlayUtil];
 /** The dot grid's spacing; blocks snap to it, and are set out a grid step apart. */
 export { GRID };
 const GAP = GRID;
