@@ -6,35 +6,19 @@
  */
 import lz from 'lz-string';
 import { marked } from 'marked';
-import type { Editor, TLArrowBinding, TLContent, TLFrameShape, TLImageShape, TLShape, TLShapeId } from 'tldraw';
-import { BLOCK_SHAPE } from '$lib/tables';
+import type { Editor, TLArrowBinding, TLContent, TLImageShape, TLShape, TLShapeId } from 'tldraw';
 import { outlineMarkdown, type OutlineNode } from '$lib/table-outline';
-import { richMarkdownLines } from '$lib/markdown-tree';
-import type { RichNode } from '$lib/voice-notes';
-import { parseTranscript, transcriptMarkdown } from '$lib/transcript';
+import { shapeLines, type ShapeRecord } from '$lib/table-markdown';
 
 const short = (id: string) => id.replace(/^shape:/, '');
 
 /** A shape's words as Markdown lines, or none for what has no words (a drawing, a line). */
 function linesOf(editor: Editor, shape: TLShape, assets: TLContent['assets']): string[] {
-	if (shape.type === 'frame') return [(shape as TLFrameShape).props.name?.trim() || 'Area'];
-	if (shape.type === BLOCK_SHAPE) {
-		const props = shape.props as { kind?: string; title?: string; url?: string; excerpt?: string; quote?: string };
-		// A transcript is copied whole: every passage, with who said it and when.
-		if (props.kind === 'transcript') return transcriptMarkdown((props.title ?? '').replace(/\s+/g, ' ').trim() || 'Transcript', parseTranscript(props.excerpt ?? '')).split('\n').filter(Boolean);
-		const title = (props.title ?? '').replace(/\s+/g, ' ').trim() || props.url || '';
-		const url = props.url ? (props.url.startsWith('/') ? new URL(props.url, location.origin).href : props.url) : '';
-		const said = (props.quote || '').replace(/\s+/g, ' ').trim();
-		return title ? [url && /^https?:/.test(url) ? `[${title}](${url})` : title, ...(said ? [`> ${said}`] : [])] : [];
-	}
-	if (shape.type === 'image') {
-		const asset = assets.find((one) => one.id === (shape as TLImageShape).props.assetId) ?? (editor.getAsset((shape as TLImageShape).props.assetId!) as TLContent['assets'][number] | undefined);
-		const src = (asset?.props as { src?: string } | undefined)?.src ?? '';
-		const address = src.startsWith('/') ? new URL(src, location.origin).href : src;
-		return /^https?:/.test(address) ? [`![${(asset?.props as { name?: string } | undefined)?.name ?? ''}](${address})`] : ['(picture)'];
-	}
-	const rich = (shape.props as { richText?: { content?: RichNode[] } }).richText;
-	return rich ? richMarkdownLines(rich) : [];
+	const asset = (id: string) => {
+		const found = assets.find((one) => one.id === id) ?? (editor.getAsset(id as NonNullable<TLImageShape['props']['assetId']>) as TLContent['assets'][number] | undefined);
+		return found?.props as { src?: string; name?: string } | undefined;
+	};
+	return shapeLines(shape as unknown as ShapeRecord, asset, location.origin);
 }
 
 /** What is copied as an outline: its things, the arrows between them and the areas they are in. */

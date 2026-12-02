@@ -3,11 +3,12 @@
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
-	import { TableGrid, TABLES_CRUMB } from '$lib/components/tables';
+	import { TableCardMenu, TableGrid, TABLES_CRUMB } from '$lib/components/tables';
 	import { Notice, Page, PageHeader } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
 	import { createTable, nameUntitledTables, tableHref, tablesSession, thumbnailUrl, withNewNames, type TablesSession } from '$lib/tables-client';
 	import { isUntitled } from '$lib/table-names';
+	import type { TableSummary } from '$lib/tables';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 
 	let { data }: { data: PageData } = $props();
@@ -63,6 +64,19 @@
 		}
 	}
 
+	// Long-press or right-click a table: rename, invite, copy as Markdown, delete.
+	let cardMenu = $state<TableCardMenu>();
+	const openMenu = (table: TableSummary, point: { x: number; y: number }) => cardMenu?.openFor(table, point);
+	const renamed = (table: TableSummary) => {
+		const swap = (list?: TableSummary[]) => list?.map((one) => (one.id === table.id ? { ...one, name: table.name, updated: table.updated } : one));
+		session.tables = swap(session.tables);
+		if (session.published) session.published = swap(session.published);
+	};
+	const deleted = (id: string) => {
+		session.tables = session.tables?.filter((one) => one.id !== id);
+		session.published = (session.published ?? data.tables).filter((one) => one.id !== id);
+	};
+
 	useTablesCommands(() => ({ tables: [...mine, ...published.filter((table) => !mine.some((own) => own.id === table.id))], mode: session.mode, onNew: signedIn ? newTable : undefined, untitled, onNameUntitled: untitled && !naming ? nameUntitled : undefined }));
 </script>
 
@@ -83,7 +97,7 @@
 
 	{#if signedIn}
 		<Section title="Your tables">
-			<TableGrid tables={mine} href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} onNew={newTable} {creating} />
+			<TableGrid tables={mine} href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} onNew={newTable} {creating} onmenu={openMenu} />
 		</Section>
 	{:else if !data.signedIn}
 		<Notice>
@@ -92,9 +106,11 @@
 	{/if}
 
 	<Section title="Published">
-		<TableGrid tables={published} byline href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} empty="Nobody has published a table yet." />
+		<TableGrid tables={published} byline href={(id) => tableHref(id)} thumbnail={(table) => thumbnailUrl(table)} empty="Nobody has published a table yet." onmenu={openMenu} />
 	</Section>
 </Page>
+
+<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} />
 
 <style>
 	/* Cards want more room than a reading column, so the page always starts below the trail and navigation. */

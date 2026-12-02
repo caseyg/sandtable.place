@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { TableSummary } from '$lib/tables';
+	import { longPress } from '$lib/long-press';
 	import NewTableCard from './NewTableCard.svelte';
 	import TableCard from './TableCard.svelte';
 
@@ -17,16 +18,18 @@
 		byline?: boolean;
 		/** Said when there are none. */
 		empty?: string;
+		/** A table was right-clicked or long-pressed: opens its menu at that point in the viewport. */
+		onmenu?: (table: TableSummary, point: { x: number; y: number }) => void;
 	}
 
-	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.' }: Props = $props();
+	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.', onmenu }: Props = $props();
 </script>
 
 {#if tables.length || onNew}
 	<ul class="table-grid">
 		{#if onNew}<li><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
 		{#each tables as table (table.id)}
-			<li><TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} /></li>
+			<li class:pressable={!!onmenu} use:longPress={{ enabled: !!onmenu, onmenu: (point) => onmenu?.(table, point) }}><TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} /></li>
 		{/each}
 	</ul>
 {:else}
@@ -49,6 +52,13 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 			gap: var(--space-5) var(--space-3);
 		}
+	}
+
+	/* A long press opens the table's menu, not the phone's own preview of the link or a text selection. */
+	.pressable {
+		-webkit-touch-callout: none;
+		-webkit-user-select: none;
+		user-select: none;
 	}
 
 	.empty {
