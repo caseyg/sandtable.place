@@ -92,6 +92,21 @@
 		onvoiceready(ready);
 		lecturing = true;
 	}
+	// Joining a call with the microphone on: it is written down straight away, in the call's block only, with no notes made of it.
+	const joinRecord = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
+	let joined = $state(false);
+	const joinHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['okay we are recording now', 'first the budget for the spring', 'then who books the room'], 260)], refine: scriptedRefine, turn, record: () => joinRecord.callSink(), name: () => 'Casey Gollan' });
+	$effect(() => {
+		if (!joined) return;
+		const writing = joinHost.listening;
+		untrack(() => joinRecord.sync({ call: true, people: ['Casey Gollan'], writing }));
+	});
+	function onjoinready(ready: TableApi) {
+		onvoiceready(ready);
+		joined = true;
+		joinHost.forCall = true;
+		void joinHost.start();
+	}
 	// The same, with requests among the thoughts: an arrow, an edit, a shape and a colour, asked for aloud.
 	const commanding = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(COMMANDS)], refine: scriptedRefine });
 	// A ramble, as Todoist's Ramble takes one: several things at once, some taken back, ended by saying so.
@@ -711,6 +726,22 @@ Each morning starts with a short demo, then people work on their own sites.
 		/>
 		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
 			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={lectureHost.listening} sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: lectureHost.listening }} onsound={() => {}} />
+		</div>
+	</div>
+</Story>
+
+<!-- Joining a call as its owner, microphone on: the toolbar's microphone comes on by itself and the call's block fills, without making notes. -->
+<Story asChild name="Joining a call writes it down">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onjoinready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: joinHost.status, level: joinHost.level, notice: joinHost.notice, correct: joinHost.correct, arrange: joinHost.arrange, commands: joinHost.commands, did: joinHost.did, thinking: joinHost.thinking > 0 }}
+			onvoice={joinHost.toggle}
+		/>
+		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
+			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={joinHost.listening} />
 		</div>
 	</div>
 </Story>

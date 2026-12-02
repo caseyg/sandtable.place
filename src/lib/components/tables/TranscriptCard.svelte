@@ -56,7 +56,7 @@
 			</li>
 		{/each}
 		{#if !shown.length && !arriving.length}
-			<li class="empty">{live ? (standing?.listening ? 'Words will appear here as they’re said.' : 'Turn on the microphone to write this down.') : 'Nothing was written down.'}</li>
+			<li class="empty">{live ? (standing?.listening ? 'Words will appear here as they’re said.' : 'Turn on the microphone in the toolbar to write this down.') : 'Nothing was written down.'}</li>
 		{/if}
 	</ol>
 	{#if lines.length > shown.length}
