@@ -6,6 +6,7 @@
 	import { freshenOnReturn } from '$lib/fresh-page';
 	import CursorPresence from '$lib/components/cursors/CursorPresence.svelte';
 	import { onMount } from 'svelte';
+	import { installApp } from '$lib/install-app.svelte';
 
 	let { children } = $props();
 
@@ -22,10 +23,14 @@
 		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
 	onMount(() => (framed() ? undefined : freshenOnReturn(() => updated.check())));
+	// The browser's offer to install Sandtable can come on any page; the account page shows it.
+	onMount(() => installApp.watch());
 </script>
 
 <svelte:head>
 	<link rel="icon" type="image/png" sizes="128x128" href={favicon} />
+	<link rel="manifest" href="/manifest.webmanifest" />
+	<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 </svelte:head>
 
 {@render children?.()}

@@ -4,6 +4,7 @@
 	import Nav from '$lib/components/Nav.svelte';
 	import SourceCard, { type LinkGiven, type Survey } from '$lib/components/account/SourceCard.svelte';
 	import AiSettings from '$lib/components/account/AiSettings.svelte';
+	import InstallApp from '$lib/components/account/InstallApp.svelte';
 	import type { AiChoice } from '$lib/ai-features';
 	import { Button, ConfirmDialog, Notice, Page, PageHeader, ProgressBar, TextField } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
@@ -336,6 +337,8 @@
 			<Button variant="quiet" onclick={leave}>Sign out</Button>
 		</div>
 	</Section>
+
+	<InstallApp />
 
 	{#if data.user.admin}
 		<p class="muted"><a href="/admin/">Invites and people</a></p>
