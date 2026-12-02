@@ -911,7 +911,9 @@ export class VoiceNotes extends VoiceListening {
 			// A sticky when stickies were asked for, or when it is added from one.
 			const from = (how.arrange ? follows : undefined) ?? took.anchor ?? before?.id;
 			block = { ...block, id: this.#cast(canvas, block.id, from === block.id ? undefined : from) };
-			await canvas.settle(block.id, { follows, arrange: how.arrange, session: [...session, ...this.#made] });
+			// Split into several (a list, a ramble), the map is set out once when all are down, not once for the first and again for the rest.
+			const several = how.arrange && rewritten && !!answer?.more?.length;
+			await canvas.settle(block.id, { follows, arrange: how.arrange, session: [...session, ...this.#made], ...(several ? { quiet: true } : {}) });
 			if (!ops.length) {
 				this.#recent.push(recentLine(block.text, [], { id: block.id, follows: how.arrange ? follows : undefined }));
 				// The topic stays where the voice note is working; a note that began a new subject is the topic now.

@@ -1165,7 +1165,8 @@ function splitLists(branches: { text: string; under: string | number | null }[])
 		const under = typeof branch.under === 'number' ? moved[branch.under] ?? null : branch.under;
 		const list = listParts(branch.text);
 		moved.push(out.length);
-		if (!list) { out.push({ text: branch.text, under }); continue; }
+		// A list that hangs from nothing would be its items loose on the table: it stays one note.
+		if (!list || (!list.topic && under === null)) { out.push({ text: branch.text, under }); continue; }
 		if (list.topic) {
 			const topic = out.length;
 			out.push({ text: capital(list.topic), under });

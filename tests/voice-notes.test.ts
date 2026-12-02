@@ -759,6 +759,12 @@ describe('a list said aloud', () => {
 		expect([answer.text, ...(answer.more ?? [])]).toEqual(['What is it', 'Apple', 'Beer', 'Banana', 'Orange', 'Shapes', 'Triangle', 'Circle', 'Square']);
 		expect(answer.hangs).toEqual(['abc', 'abc', 'abc', 'abc', 0, 5, 5, 5]);
 	});
+	test('a list that hangs from nothing stays one note, so its items aren\'t left loose', () => {
+		const request = { text: 'apple banana bear orange', correct: true, split: true, map: true, connect: true, items: [{ id: 'abc', text: 'Testing' }] };
+		const answer = parseRefine(JSON.stringify({ map: [{ text: 'Apple, banana, bear, orange', under: null }] }), request);
+		expect(answer.text).toBe('Apple, banana, bear, orange');
+		expect(answer.more).toBeUndefined();
+	});
 });
 
 describe('mightCommand', () => {
