@@ -62,6 +62,26 @@ function unname(...elements: (HTMLElement | null | undefined)[]) {
 	for (const element of elements) if (element?.style.viewTransitionName === BOARD) element.style.viewTransitionName = '';
 }
 
+/** How long an opening table may hold the old page still while its canvas draws (ms). */
+const OPEN_WAIT = 350;
+
+/** Waits until the board shows its canvas rather than its loading outline, or `limit` ms pass. */
+function boardReady(limit: number) {
+	const done = () => {
+		const board = document.querySelector(BOARD_SELECTOR);
+		return !board || (!board.querySelector('.table-wireframe') && !!board.querySelector('.tl-shapes, .tl-canvas'));
+	};
+	const start = performance.now();
+	return new Promise<void>((resolve) => {
+		// Timers, not animation frames: the browser doesn't run those while a transition waits on its update.
+		const check = () => {
+			if (done() || performance.now() - start > limit) resolve();
+			else setTimeout(check, 16);
+		};
+		check();
+	});
+}
+
 /** The last card pressed, and when: a new table opens after a moment, from the card that started it. */
 let pressed: { source: Element; at: number } | null = null;
 /** Set when the browser is animating a back or forward swipe of its own. */
@@ -123,7 +143,12 @@ export function usePageTransitions() {
 				root.classList.remove('board-held');
 				unname(before);
 				// After: the part of the new page it became.
-				if (kind === 'open') after = name(document.querySelector<HTMLElement>(BOARD_SELECTOR));
+				if (kind === 'open') {
+					// The board grows in with what's on it, not its loading outline: on a phone the canvas
+					// came up a beat after the zoom ended, and the notes popped in on their own.
+					await boardReady(OPEN_WAIT);
+					after = name(document.querySelector<HTMLElement>(BOARD_SELECTOR));
+				}
 				else if (kind === 'close' && from) after = name(cardFor(from));
 			});
 			// A transition cut short (the page loading whole, as offline) rejects; that's not an error.

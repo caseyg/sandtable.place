@@ -10,7 +10,9 @@
 
 :root {
 	--ease-board: cubic-bezier(0.32, 0.72, 0, 1);
-	--board-open: 420ms;
+	--board-open: 450ms;
+	/* Lifts the board off the page while it moves: board and page are the same gray. */
+	--board-lift: 0 10px 40px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(0 0 0 / 0.08);
 	--board-close: 360ms;
 }
 
@@ -25,7 +27,8 @@
 	background: color-mix(in srgb, var(--bg-primary) 78%, black);
 }
 
-:root.board-held main.stage {
+/* The board is opaque, so its picture in a transition is a solid sheet rather than notes floating on nothing. */
+main.stage {
 	background: var(--bg-primary);
 }
 
@@ -47,11 +50,6 @@
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-	overflow: clip;
-}
-
-::view-transition-group(table-board) {
-	overflow: clip;
 	border-radius: var(--radius-md);
 }
 
@@ -67,11 +65,16 @@
 
 :root[data-page-transition='open']::view-transition-new(table-board) {
 	animation: page-fade-in 200ms var(--ease-out) both;
+	box-shadow: var(--board-lift);
 }
 
-/* The page behind gives way a little more slowly, so the board isn't left floating over nothing. */
+/* The list stays in view, dimming, for most of the zoom, so the board is seen growing over it. */
 :root[data-page-transition='open']::view-transition-old(root) {
-	animation: page-fade-out 260ms var(--ease-out) both;
+	animation: page-recede var(--board-open) var(--ease-out) both;
+}
+
+:root[data-page-transition='open']::view-transition-new(root) {
+	animation: page-fade-in 120ms var(--ease-out) calc(var(--board-open) - 120ms) both;
 }
 
 /* Opened with no card to grow from (a link, the command menu): the board comes up from slightly smaller. */
@@ -87,11 +90,13 @@
 
 :root[data-page-transition='close']::view-transition-old(table-board) {
 	/* The board stays solid for most of the way, and gives way to the card only as it lands. */
-	animation: page-fade-out 160ms var(--ease-out) 160ms both;
+	animation: page-fade-out 160ms var(--ease-out) 180ms both;
+	box-shadow: var(--board-lift);
 }
 
+/* The card comes in under the board as it lands, not before: early, it showed as a dark slab. */
 :root[data-page-transition='close']::view-transition-new(table-board) {
-	animation: page-fade-in 160ms var(--ease-out) both;
+	animation: page-fade-in 160ms var(--ease-out) 160ms both;
 }
 
 /* Closing with no card in sight: the board sinks away. */
@@ -108,6 +113,13 @@
 @keyframes page-fade-in {
 	from {
 		opacity: 0;
+	}
+}
+
+@keyframes page-recede {
+	to {
+		opacity: 0;
+		filter: brightness(0.8);
 	}
 }
 
