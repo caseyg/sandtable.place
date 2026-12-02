@@ -126,10 +126,14 @@ export function usePageTransitions() {
 				if (kind === 'open') after = name(document.querySelector<HTMLElement>(BOARD_SELECTOR));
 				else if (kind === 'close' && from) after = name(cardFor(from));
 			});
-			transition.finished.finally(() => {
-				unname(before, after);
-				if (root.dataset.pageTransition === kind) delete root.dataset.pageTransition;
-			});
+			// A transition cut short (the page loading whole, as offline) rejects; that's not an error.
+			transition.ready.catch(() => {});
+			transition.finished
+				.finally(() => {
+					unname(before, after);
+					if (root.dataset.pageTransition === kind) delete root.dataset.pageTransition;
+				})
+				.catch(() => {});
 		});
 	});
 }
