@@ -234,6 +234,7 @@ export function mindMapKeys(mac = true): MindKey[] {
 		{ keys: [shift, '↑ ↓ ← →'], label: 'Select more', group: 'Move around' },
 		{ keys: ['Enter'], label: 'Add a sibling, or start a node with nothing selected', group: 'Build' },
 		{ keys: ['Tab'], label: 'Add a child', group: 'Build' },
+		{ keys: ['+'], label: 'Tap for a child; drag to place one, or onto a node to hang it here', group: 'Build' },
 		{ keys: [command, 'Enter'], label: 'Edit the node (Enter or Esc ends the edit)', group: 'Build' },
 		{ keys: [shift, 'Tab'], label: 'Add a parent (over all the siblings selected)', group: 'Build' },
 		{ keys: [option, shift, '→'], label: 'Insert a node before its children', group: 'Build' },
