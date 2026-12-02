@@ -45,7 +45,8 @@
 
 {#if tables.length || onNew}
 	<ul class="table-grid">
-		{#if onNew && !choosing}<li><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
+		<!-- Kept in its place while choosing, so nothing moves; it rests until choosing ends. -->
+		{#if onNew}<li class:resting={choosing} inert={choosing}><NewTableCard onclick={onNew} busy={creating} /></li>{/if}
 		{#each tables as table (table.id)}
 			{@const picked = choosing && selected!.includes(table.id)}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the card's own link takes the keys, and its click lands here) -->
@@ -86,6 +87,11 @@
 
 	.slot {
 		position: relative;
+	}
+
+	.resting {
+		opacity: 0.4;
+		transition: opacity var(--duration) var(--ease);
 	}
 
 	/* Choosing: a round tick in each card's corner, filled on the ones picked. */
