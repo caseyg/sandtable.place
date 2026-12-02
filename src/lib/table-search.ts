@@ -58,11 +58,11 @@ export function tableTexts(document: unknown): TableText[] {
 }
 
 /** Lower case and without accents, the same length as the text, so "cafe" finds "Café". */
-const fold = (text: string) => text.toLowerCase().replace(/[À-ɏ]/g, (letter) => letter.normalize('NFD')[0]);
+export const fold = (text: string) => text.toLowerCase().replace(/[À-ɏ]/g, (letter) => letter.normalize('NFD')[0]);
 export const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean).slice(0, 8);
 
 /** The words around the first typed word found, for a result's second line. */
-function around(text: string, words: string[], length = 140): string {
+export function around(text: string, words: string[], length = 140): string {
 	const folded = fold(text);
 	const at = Math.min(...words.map((word) => folded.indexOf(word)).filter((index) => index >= 0), text.length);
 	if (text.length <= length) return text;

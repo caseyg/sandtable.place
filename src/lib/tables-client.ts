@@ -3,6 +3,7 @@ import type { TableSearchResult } from './table-search';
 import { isUntitled, UNTITLED } from './table-names';
 import type { Table, TableSummary } from './tables';
 import { documentMarkdown } from './table-markdown';
+import { isLocalTable, knownPerson, rememberPerson } from './offline-tables';
 
 /**
  * Who is looking at a table, and where changes go: its `owner` saves to the site; `pass`, a
@@ -22,6 +23,8 @@ export interface TablesSession {
 	tables?: TableSummary[];
 	/** Everyone's published tables. */
 	published?: TableSummary[];
+	/** Sandtable couldn't be reached: who is here is who was last signed in on this device, and there is no CSRF token until it can be. */
+	offline?: boolean;
 }
 
 /**
@@ -32,10 +35,19 @@ export async function tablesSession(owner?: string): Promise<TablesSession> {
 	try {
 		const response = await fetch('/api/tables', { credentials: 'same-origin', cache: 'no-store' });
 		const data = (await response.json()) as { user?: TablesPerson | null; csrf?: string; tables?: TableSummary[]; published?: TableSummary[] };
-		if (response.ok && data.user && data.csrf) return { mode: owner === undefined || owner === data.user.id ? 'owner' : 'visitor', csrf: data.csrf, user: data.user, tables: data.tables, published: data.published };
-		if (response.ok) return { mode: 'visitor', user: null, published: data.published };
+		if (response.ok && data.user && data.csrf) {
+			rememberPerson(data.user);
+			return { mode: owner === undefined || owner === data.user.id ? 'owner' : 'visitor', csrf: data.csrf, user: data.user, tables: data.tables, published: data.published };
+		}
+		if (response.ok) {
+			rememberPerson(null);
+			return { mode: 'visitor', user: null, published: data.published };
+		}
 	} catch {
-		/* Fall through: without a session the page is read-only. */
+		// No connection: whoever was last signed in here still owns their tables, to change on this device until it's back.
+		const person = knownPerson();
+		if (person) return { mode: owner === undefined || owner === person.id ? 'owner' : 'visitor', csrf: '', user: { id: person.id, name: person.name, handle: person.handle ?? '' }, offline: true };
+		return { mode: 'visitor', user: null, offline: true };
 	}
 	return { mode: 'visitor', user: null };
 }
@@ -72,8 +84,8 @@ export async function searchTables(_mode: TablesMode, query: string, signal?: Ab
 }
 
 /** Creates a table and returns it: empty, or starting from a canvas (an old version made a table of its own). */
-export async function createTable(session: TablesSession, name = UNTITLED, document?: unknown): Promise<Table> {
-	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}) })).table;
+export async function createTable(session: TablesSession, name = UNTITLED, document?: unknown, id?: string): Promise<Table> {
+	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}), ...(id ? { id } : {}) })).table;
 }
 
 /**
@@ -174,9 +186,13 @@ export async function nameUntitledTables(session: TablesSession, onnamed: (named
 }
 
 /** A table's page. */
-export const tableHref = (id: string, _mode?: TablesMode) => `/tables/${id}/`;
+/** A table's page; one made on this device and not yet on Sandtable opens from the page the app keeps for those. */
+export const tableHref = (id: string, _mode?: TablesMode) => (isLocalTable(id) ? draftHref(id) : `/tables/${id}/`);
+/** A table made on this device that Sandtable hasn't got yet: it opens from the page the app keeps for those. */
+export const draftHref = (id: string) => `/tables/draft?id=${id}`;
 
 /** Where a table's picture comes from: drawn by the server from the saved canvas. */
 export function thumbnailUrl(table: TableSummary, _mode?: TablesMode): string | undefined {
+	if (isLocalTable(table.id)) return undefined;
 	return `/api/tables/${table.id}/thumbnail?v=${encodeURIComponent(table.updated)}`;
 }

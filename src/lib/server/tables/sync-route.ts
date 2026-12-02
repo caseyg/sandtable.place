@@ -10,7 +10,7 @@ const notFound = () => new Response('Not found', { status: 404 });
 
 /**
  * Sends `/parties/table-sync/<table>` to that table's `TableRoom`: the owner's page giving it the
- * table (`POST`), and WebSockets from the owner and from guests invited to a call at the table.
+ * table (`POST`), the owner's changes made offline on another device (`PATCH`), and WebSockets from the owner and from guests invited to a call at the table.
  * Only this site's own pages may ask (a browser sends `Origin` on a WebSocket and on a POST), and
  * the room is told who is asking in a header set here, whatever the browser sent.
  */
@@ -29,5 +29,5 @@ export async function tableSyncRequest(request: Request, env: SyncEnv, owner: (t
 	const passes = await callPasses(request, env, table, role);
 	if (passes.length) headers.set(SYNC_PASSES_HEADER, passes.join(','));
 	const room = env.TABLE_SYNC.get(env.TABLE_SYNC.idFromName(table));
-	return room.fetch(new Request(request.url, { method: request.method, headers, body: request.method === 'POST' || request.method === 'DELETE' ? request.body : undefined }));
+	return room.fetch(new Request(request.url, { method: request.method, headers, body: request.method === 'POST' || request.method === 'DELETE' || request.method === 'PATCH' ? request.body : undefined }));
 }

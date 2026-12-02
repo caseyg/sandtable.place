@@ -1,0 +1,51 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import Nav from '$lib/components/Nav.svelte';
+	import { Heading, Page, PageHeader } from '$lib/components/ui';
+	import { keptTable, knownPerson } from '$lib/offline-tables';
+	import { siteLicenseKey } from '$lib/tldraw-license';
+	import type { Table } from '$lib/tables';
+	import type { PageData } from '../[id]/$types';
+	import TablePage from '../[id]/+page.svelte';
+
+	/*
+	 * A table made on this device while Sandtable couldn't be reached. It opens as any table does, from
+	 * its copy here; the table's page sends it to Sandtable once it can, and moves to its real address.
+	 */
+	let data = $state<PageData | null>(null);
+	let problem = $state('');
+
+	onMount(async () => {
+		const id = page.url.searchParams.get('id') ?? '';
+		const person = knownPerson();
+		// The device's database can be held by a page left a moment ago: wait a little, then say so.
+		const read = person && id ? keptTable(person.id, id) : Promise.resolve(null);
+		const copy = await Promise.race([read, new Promise<'slow'>((resolve) => setTimeout(() => resolve('slow'), 4000))]);
+		if (copy === 'slow') {
+			problem = 'This device’s storage didn’t answer. Close Sandtable and open it again to get to this table.';
+			return;
+		}
+		// Sandtable has it now: go to it there.
+		if (copy?.movedTo) return location.replace(`/tables/${copy.movedTo}`);
+		if (!person || !copy) {
+			problem = 'This table isn’t on this device. Tables made without a connection are kept only on the device they were made on, until they reach Sandtable.';
+			return;
+		}
+		const table: Table = { id, owner: person.id, name: copy.name ?? 'Untitled table', created: copy.changed, updated: copy.changed, count: 0, preview: [], document: copy.document, published: copy.published ?? false };
+		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: {}, tldrawKey: siteLicenseKey() } as unknown as PageData;
+	});
+</script>
+
+{#if data}
+	<TablePage {data} />
+{:else if problem}
+	<Nav />
+	<Page as="main">
+		<PageHeader trail={[{ label: 'Tables', href: '/tables', icon: '🗂️' }]} tight>
+			<Heading level={1} size="display">{problem.startsWith('This device’s storage') ? 'Couldn’t open this table' : 'Not on this device'}</Heading>
+		</PageHeader>
+		<p>{problem}</p>
+		<p><a href="/tables">Your tables</a></p>
+	</Page>
+{/if}

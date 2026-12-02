@@ -66,3 +66,28 @@ test('the server keeps what tables say, reads changed tables again, and hides dr
 	const kept = [...objects.keys()].find((key) => key.includes('search'))!;
 	expect(Object.keys(JSON.parse(objects.get(kept)!))).toEqual(['open1']);
 });
+
+test('the list of tables gets the words of tables the viewer can see: their own, and anyone\'s published', async () => {
+	const { tableWords, writeTable } = await import('../src/lib/server/tables');
+	const { memoryD1, person } = await import('./helpers/d1');
+	const objects = new Map<string, string>();
+	const bucket = {
+		get: async (key: string) => { const body = objects.get(key); return body === undefined ? null : { json: async () => JSON.parse(body) }; },
+		put: async (key: string, body: string) => void objects.set(key, body)
+	} as unknown as R2Bucket;
+	const db = memoryD1();
+	const store = { db, bucket };
+	const owner = await person(db, 'u1');
+	await person(db, 'u2', 'u2@example.com');
+	const table = (id: string, published: boolean, doc: unknown) => ({ id, owner, name: id, created: '2026-01-01', updated: '2026-01-01', count: 1, preview: [], published, document: doc }) as never;
+	await writeTable(store, table('open1', true, document));
+	await writeTable(store, table('draft1', false, { schema: {}, store: { n: shape('n', 'text', { richText: rich('Secret notes') }) } }));
+
+	const mine = await tableWords(store, owner, ['open1', 'draft1', 'nope1']);
+	expect(Object.keys(mine).sort()).toEqual(['draft1', 'open1']);
+	expect(mine.draft1).toEqual({ updated: '2026-01-01', texts: [{ id: 'n', icon: '🔤', title: '', text: 'Secret notes' }] });
+	// Someone else, or nobody signed in: published only.
+	expect(Object.keys(await tableWords(store, 'u2', ['open1', 'draft1']))).toEqual(['open1']);
+	expect(Object.keys(await tableWords(store, null, ['open1', 'draft1']))).toEqual(['open1']);
+	expect(await tableWords(store, null, ['../x', ''])).toEqual({});
+});

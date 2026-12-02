@@ -2,8 +2,11 @@
  * The browser's side of accounts: who is signed in (one check per page load, shared), the emailed
  * link, passkeys and signing out. The session cookie is HttpOnly; this only asks the server.
  */
+import { forgetDevice, knownPerson } from './offline-tables';
+
 export interface SignedIn { id: string; name: string; handle: string | null; email: string; admin: boolean }
-export interface AccountSession { user: SignedIn | null; csrf?: string }
+/** `offline`: Sandtable couldn't be reached, and `user` is whoever was last signed in on this device. */
+export interface AccountSession { user: SignedIn | null; csrf?: string; offline?: boolean }
 
 let check: Promise<AccountSession> | undefined;
 
@@ -15,7 +18,12 @@ export function accountSession(fresh = false): Promise<AccountSession> {
 			const body = (await response.json().catch(() => ({}))) as { authenticated?: boolean; user?: SignedIn; csrf?: string };
 			return body.authenticated && body.user ? { user: body.user, csrf: body.csrf } : { user: null };
 		})
-		.catch(() => ({ user: null }));
+		.catch(() => {
+			// No connection: the page still shows whoever was signed in here last, and asks again next time.
+			check = undefined;
+			const person = knownPerson();
+			return person ? { user: { id: person.id, name: person.name, handle: person.handle ?? null, email: '', admin: false }, offline: true } : { user: null, offline: true };
+		});
 	return check;
 }
 
@@ -37,6 +45,8 @@ export const emailSignIn = (email: string, invite?: string | null, returnTo?: st
 export async function signOut(): Promise<void> {
 	await post('/api/auth/signout', {});
 	check = undefined;
+	// Tables and pages kept for offline use go with the session.
+	await forgetDevice();
 }
 
 /** Whether this browser can use passkeys with the platform's own JSON methods. */

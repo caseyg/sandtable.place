@@ -9,19 +9,25 @@
 		onhistory?: () => void;
 		/** Something about saving worth saying: “Saving…”, “Couldn’t save”. Nothing while all is saved. */
 		status?: string;
+		/** Saving can't reach Sandtable: the status shows on a phone too. */
+		urgent?: boolean;
+		/** With `onsync`, the menu opens the offline status page: what this device keeps, and how saving went. */
+		onsync?: () => void;
 		align?: 'start' | 'end';
 	}
 
-	let { published = false, onpublish, onhistory, status, align = 'start' }: Props = $props();
+	let { published = false, onpublish, onhistory, status, urgent = false, onsync, align = 'start' }: Props = $props();
 
 	const items = $derived<ActionItem[]>([
 		...(onpublish ? [{ value: 'publish', label: published ? 'Unpublish' : 'Publish', icon: 'globe' as const }] : []),
-		...(onhistory ? [{ value: 'history', label: 'History', icon: 'history' as const }] : [])
+		...(onhistory ? [{ value: 'history', label: 'History', icon: 'history' as const }] : []),
+		...(onsync ? [{ value: 'sync', label: 'Offline and sync', icon: 'status' as const }] : [])
 	]);
 
 	function act(value: string) {
 		if (value === 'publish') onpublish?.(!published);
 		else if (value === 'history') onhistory?.();
+		else if (value === 'sync') onsync?.();
 	}
 </script>
 
@@ -36,7 +42,7 @@
 			{published ? 'Published' : 'Draft'}
 		</ActionMenu>
 	{/if}
-	{#if status}<span class="status" role="status">{status}</span>{/if}
+	{#if status}<span class="status" class:urgent role="status">{status}</span>{/if}
 </span>
 
 <style>
@@ -76,7 +82,7 @@
 
 	/* On a phone the corner has room for the name and the menu, no more. */
 	@media (max-width: 600px) {
-		.status {
+		.status:not(.urgent) {
 			display: none;
 		}
 
