@@ -50,6 +50,8 @@
 			const fresh = await tablesSession();
 			if (!fresh.offline && fresh.user) session = fresh;
 			await showMadeHere(null);
+			// Untitled ones are being named from what is on them: show the names as they come.
+			if (session.tables) session.tables = await withNewNames(session.tables);
 			void refreshWords();
 		})();
 	});

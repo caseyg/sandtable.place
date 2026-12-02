@@ -769,7 +769,15 @@
 		const nameIfLeft = () => {
 			if (session && !view.empty) nameOnLeave(session, { id, name });
 		};
-		const leaving = () => void flush().then(nameIfLeft);
+		const leaving = () => {
+			void keepNow();
+			void flush().then(nameIfLeft);
+		};
+		const stopKeeping = offlineSync.keepBeforeLeaving(keepNow);
+		const hidden = () => {
+			if (window.document.visibilityState === 'hidden') void keepNow();
+		};
+		window.document.addEventListener('visibilitychange', hidden);
 		window.addEventListener('pagehide', leaving);
 		return () => {
 			clearInterval(retry);
@@ -777,6 +785,8 @@
 			window.document.removeEventListener('visibilitychange', reconnected);
 			window.removeEventListener('beforeunload', warn);
 			window.removeEventListener('pagehide', leaving);
+			window.document.removeEventListener('visibilitychange', hidden);
+			stopKeeping();
 			voice.stop();
 			callVoices.stop();
 			sound.stop();
@@ -828,6 +838,24 @@
 		status = 'unsaved';
 		clearTimeout(timer);
 		timer = setTimeout(flush, 1200);
+		// Local first: each change is on this device a moment after it is made, before Sandtable is tried,
+		// so leaving the page (which on a phone can end it before a save starts) loses nothing.
+		clearTimeout(keepTimer);
+		keepTimer = setTimeout(keepNow, 250);
+	}
+
+	let keepTimer: ReturnType<typeof setTimeout> | undefined;
+	let keptOnce = false;
+	/** Puts the change waiting to be saved on this device now. */
+	async function keepNow() {
+		clearTimeout(keepTimer);
+		const person = keeper();
+		if (pending === undefined) return;
+		if (!keptOnce) {
+			keptOnce = true;
+			void logSync({ from: 'page', what: 'changed', table: id, detail: person ? 'kept on this device as it is made' : `not kept on this device (${session ? `looking as ${session.mode}` : 'no session yet'})` });
+		}
+		if (person) await keepTable(person, id, pending(), { unsent: true, name, published });
 	}
 
 	/** Whose copy of this table this device keeps: its owner's, signed in now or last time. */
@@ -925,6 +953,8 @@
 				const made = await sendLocalTable(person, id, (tableName, canvas, proposed) => createTable(current, name || tableName, canvas, proposed), doc);
 				if (made) {
 					id = made.id;
+					// Named from what is on it straight away, as one left untitled is: the next save brings the name here.
+					if (isUntitled({ name }) && !view.empty) nameOnLeave(current, made);
 					replaceState(tableHref(id), page.state);
 					catchingUp = false;
 					if (pending === undefined) status = 'saved';
