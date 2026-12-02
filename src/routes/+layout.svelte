@@ -6,6 +6,7 @@
 	import { freshenOnReturn } from '$lib/fresh-page';
 	import CursorPresence from '$lib/components/cursors/CursorPresence.svelte';
 	import { onMount } from 'svelte';
+	import { usePageTransitions } from '$lib/page-transitions';
 
 	let { children } = $props();
 
@@ -22,6 +23,8 @@
 		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
 	onMount(() => (framed() ? undefined : freshenOnReturn(() => updated.check())));
+	// Opening a table zooms its card into the board; leaving shrinks it back (`$lib/page-transitions`).
+	usePageTransitions();
 </script>
 
 <svelte:head>
