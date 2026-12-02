@@ -84,6 +84,11 @@ export interface TextBlockDeps {
 	 * curved lines, `root` staying where it is.
 	 */
 	layOutTree?(editor: Editor, ids: string[], root: string): void;
+	/**
+	 * Joins blocks by arrows at once, without the chat's wait for the table to settle, so a block's
+	 * line and the layout that curves it land in the same step and the line is never seen straight first.
+	 */
+	join?(editor: Editor, links: { from: string; to: string }[]): void;
 	/** `quiet`: no step to undo of its own, so a note and the arrow and layout it brings undo as one. */
 	perform(op: VoiceOp | Extract<TableOp, { op: 'read' }>, quiet?: boolean): Promise<unknown>;
 }
@@ -304,7 +309,10 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		write(id, words, after, by, under) {
 			const current = id ? text(id) : undefined;
 			if (current) {
-				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', props: { richText: toRichText(words) } });
+				// Still where the next note goes: the tree may have grown there since (a passage let go mid-turn, set down after the draft began).
+				const slot = under ? childSlot(editor, under, { w: current.props.w, h: SLOT.h }) : undefined;
+				const moved = slot && (Math.round(slot.x) !== Math.round(current.x) || Math.round(slot.y) !== Math.round(current.y)) ? { x: Math.round(slot.x), y: Math.round(slot.y) } : {};
+				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', ...moved, props: { richText: toRichText(words) } });
 				return short(current.id);
 			}
 			const made = createShapeId();
@@ -358,11 +366,22 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				const ends = getArrowBindings(editor, editor.getShape(binding.fromId) as TLArrowShape);
 				return ends.start?.toId === parent.id && ends.end?.toId === shape.id;
 			});
-			if (parent && !hung) await deps.perform({ op: 'connect', links: [{ from: short(parent.id), to: id }] }, true);
-			// Several set down at once (a passage split up) are set out together, once, by `map`.
-			if (quiet) return;
+			const link = parent && !hung ? { from: short(parent.id), to: id } : undefined;
+			// Several set down at once (a passage split up) are set out together, once, by `map`: joined now, in the same step as the rest.
+			if (quiet) {
+				if (link) await (deps.join ? deps.join(editor, [link]) : deps.perform({ op: 'connect', links: [link] }, true));
+				return;
+			}
 			// What the block hangs from is part of its map, whether or not this voice note made it.
-			const tied = tiedTo(editor, shape.id, new Set([...session, ...(parent ? [short(parent.id)] : [])].map(long)));
+			const tiedAfter = () => tiedTo(editor, shape.id, new Set([...session, ...(parent ? [short(parent.id)] : [])].map(long)));
+			// Joined and set out in one step: the line is drawn already curved, where the block lands.
+			if (link && deps.join && mindMapOf(editor.getDocumentSettings().meta) && deps.layOutTree) {
+				const join = deps.join;
+				let tied: TLShapeId[] = [];
+				editor.run(() => { join(editor, [link]); tied = tiedAfter(); if (tied.length > 1) void setOut(tied); });
+				if (tied.length > 1) return revealAll(editor, tied);
+			} else if (link) await (deps.join ? deps.join(editor, [link]) : deps.perform({ op: 'connect', links: [link] }, true));
+			const tied = tiedAfter();
 			if (tied.length > 1) {
 				await setOut(tied);
 				return revealAll(editor, tied);

@@ -9,7 +9,7 @@
  * (`voice-source.ts`), the canvas (`VoiceCanvas`) and the model are handed in, so Storybook and
  * the tests run the same session with scripted ones.
  */
-import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
+import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, TurnCutter, listSplit, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
 import { VoiceListening, keepChoices, keptChoices } from './voice-listening.svelte';
 import type { VoiceSource, VoiceWordsStore } from './voice-source';
 import type { VoiceCanvas } from './components/tables/canvas/textBlocks';
@@ -137,6 +137,10 @@ export class VoiceNotes extends VoiceListening {
 	#passages = 0;
 	#spoke = 0;
 	#likely = 0;
+	/** Lets a long turn go a few sentences at a time (`TurnCutter`). */
+	#cutter = new TurnCutter();
+	/** The words of the draft as last written. */
+	#drafted = '';
 	#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
 	#counted = 0;
 	/** A sticky a command made with nothing in it: what is said next is written there. */
@@ -447,6 +451,7 @@ export class VoiceNotes extends VoiceListening {
 		this.#trace = Math.random().toString(36).slice(2, 10);
 		this.#began = Date.now();
 		this.#passages = this.#spoke = this.#likely = 0;
+		this.#cutter = new TurnCutter();
 		this.#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
 	}
 
@@ -562,6 +567,12 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	#heard(event: VoiceEvent) {
+		// A transcript or a call's record keeps a turn whole; notes on the canvas take a long one a few sentences at a time.
+		if (this.#shape === 'transcript' || this.forCall) return this.#onePassage(event);
+		for (const one of this.#cutter.feed(event)) this.#onePassage(one);
+	}
+
+	#onePassage(event: VoiceEvent) {
 		// Written as one transcript: every word goes into it, nothing becomes a block of its own.
 		const sink = this.#shape === 'transcript' ? this.#options.transcript?.() : this.forCall ? this.#options.record?.() : undefined;
 		if (sink) return this.#transcribe(sink, event);
@@ -583,7 +594,8 @@ export class VoiceNotes extends VoiceListening {
 			const fresh = !this.#writing;
 			// The ring is wherever the selection is: picked another node mid-sentence, the draft has moved there (`installVoiceFollow`).
 			if (fresh || this.#under(canvas, this.#writing)) this.#draftFrom = this.#under(canvas, this.#writing);
-			this.#writing = canvas.write(this.#writing, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, fresh ? this.#draftFrom : undefined);
+			this.#writing = canvas.write(this.#writing, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, this.#draftFrom);
+			this.#drafted = text;
 			// Words still arriving are drawn faint: they are a draft until the pause settles them.
 			if (fresh) { canvas.pending(this.#writing, true); this.#passages++; this.#spoke = Date.now(); this.#likely = 0; }
 			if (this.#quick(canvas, text, this.#writing, false) && event.type === 'likely') return;
@@ -630,7 +642,7 @@ export class VoiceNotes extends VoiceListening {
 		const drafted = this.#draftFrom;
 		this.#draftFrom = undefined;
 		// For the log: which passage this is, how long it was spoken for, and how long before the pause the model was asked.
-		const passage: VoiceLogEntry = { n: this.#passages, heard: text, spoke_ms: this.#spoke ? paused - this.#spoke : 0, ...(this.#likely ? { head_start_ms: paused - this.#likely } : {}), ...(event.type === 'break' && !this.listening ? { cut_off: true } : {}) };
+		const passage: VoiceLogEntry = { n: this.#passages, heard: text, spoke_ms: this.#spoke ? paused - this.#spoke : 0, ...(this.#likely ? { head_start_ms: paused - this.#likely } : {}), ...(event.type === 'break' && !this.listening ? { cut_off: true } : {}), ...(event.type === 'break' && event.midTurn ? { mid_turn: true } : {}) };
 		// "That's all": the voice note is over, and those words aren't part of it.
 		if (this.#commands && endsSession(text)) {
 			canvas.remove(id);
@@ -855,8 +867,13 @@ export class VoiceNotes extends VoiceListening {
 
 	/** A finished block, once a model has answered: corrected, any command in it carried out, then set in its place. */
 	async #finish(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, asked: Promise<VoiceRefineAnswer | null>, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } = { ms: 0, failed: '' }): Promise<VoiceLogEntry> {
-		const answer = await asked;
+		let answer = await asked;
 		await took.placing;
+		// A list said aloud is its parts even when the model wasn't asked to map it (cleanup off) or didn't answer.
+		let listed = how.arrange && !answer?.more?.length && !answer?.ops?.length && !answer?.none ? listSplit(answer?.text || block.text) : null;
+		// Items with nothing to hang beside would be loose on the table: such a list stays one note.
+		if (listed?.siblings && !(took.anchor || answer?.follows || before)) listed = null;
+		if (listed) answer = { ...(answer ?? {}), text: listed.text, more: listed.more, hangs: listed.siblings ? undefined : listed.more.map(() => 0) };
 		// What this follows may have been made a sticky since the model was asked.
 		if (before) before = { ...before, id: this.#now(before.id) };
 		if (took.anchor) took.anchor = this.#now(took.anchor);
@@ -889,7 +906,7 @@ export class VoiceNotes extends VoiceListening {
 			made.text = answer?.text || block.text;
 			took.words = [answer?.text || block.text, ...(answer?.more ?? [])].join(' ');
 		} else {
-			const rewritten = !!answer && (answer.text === block.text || ((how.correct || ops.length > 0) && canvas.rewrite(block.id, answer.text, block.text)));
+			const rewritten = !!answer && (answer.text === block.text || ((how.correct || ops.length > 0 || !!listed) && canvas.rewrite(block.id, answer.text, block.text)));
 			if (rewritten && this.#last?.id === block.id) this.#last = { id: block.id, text: answer!.text };
 			made.was = ops.length ? 'note and command' : !answer ? 'note, as heard (no answer)' : rewritten ? 'note' : 'note, as heard (the block had changed)';
 			if (rewritten) made.text = answer!.text;
@@ -902,7 +919,9 @@ export class VoiceNotes extends VoiceListening {
 			// A sticky when stickies were asked for, or when it is added from one.
 			const from = (how.arrange ? follows : undefined) ?? took.anchor ?? before?.id;
 			block = { ...block, id: this.#cast(canvas, block.id, from === block.id ? undefined : from) };
-			await canvas.settle(block.id, { follows, arrange: how.arrange, session: [...session, ...this.#made] });
+			// Split into several (a list, a ramble), the map is set out once when all are down, not once for the first and again for the rest.
+			const several = how.arrange && rewritten && !!answer?.more?.length;
+			await canvas.settle(block.id, { follows, arrange: how.arrange, session: [...session, ...this.#made], ...(several ? { quiet: true } : {}) });
 			if (!ops.length) {
 				this.#recent.push(recentLine(block.text, [], { id: block.id, follows: how.arrange ? follows : undefined }));
 				// The topic stays where the voice note is working; a note that began a new subject is the topic now.
@@ -914,7 +933,8 @@ export class VoiceNotes extends VoiceListening {
 			for (const [at, words] of (rewritten ? answer?.more ?? [] : []).entries()) {
 				const hung = answer?.hangs?.[at];
 				// A "new subject" is still part of what the ring was on: in a tree being steered, nothing said is left loose beside it.
-				const under = hung === undefined ? above : typeof hung === 'number' ? branches[hung] : hung === null ? (how.arrange && took.fixed ? took.anchor ?? null : null) : this.#now(hung);
+				// Items of a list said without its topic hang beside the first, from what it hangs from.
+				const under = listed?.siblings && typeof follows === 'string' ? follows : hung === undefined ? above : typeof hung === 'number' ? branches[hung] : hung === null ? (how.arrange && took.fixed ? took.anchor ?? null : null) : this.#now(hung);
 				// Written straight into the place a new child of what it hangs from takes, and set out with the rest at once.
 				const written = canvas.write(undefined, words, above, this.#options.speaker?.name, how.arrange ? (under ?? above) : undefined);
 				this.#session.splice(this.#session.indexOf(above) + 1, 0, written);
@@ -925,6 +945,8 @@ export class VoiceNotes extends VoiceListening {
 				above = id;
 			}
 			if (how.arrange && branches.length > 1) await canvas.map(above, [...this.#session.filter((one) => !this.#gone.has(one)), ...this.#made]);
+			// The map grew under the words still being said: they move to where the next note now goes, not left lying over what was just set out.
+			if (how.arrange && this.#writing && this.#writing !== block.id && !branches.includes(this.#writing) && this.#draftFrom && this.#drafted) canvas.write(this.#writing, this.#drafted, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, this.#draftFrom);
 		}
 		if (!ops.length) return made;
 		const done = await canvas.run(ops);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, listParts, listSplit, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -7,7 +7,7 @@ const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: parag
 describe('what a transcriber says', () => {
 	test('Flux: a turn grows, then ends with a pause', () => {
 		expect(sttEvents({ type: 'TurnInfo', event: 'StartOfTurn', transcript: '' })).toEqual([]);
-		expect(sttEvents({ type: 'TurnInfo', event: 'Update', transcript: 'tables are ' })).toEqual([{ type: 'partial', text: 'tables are' }]);
+		expect(sttEvents({ type: 'TurnInfo', event: 'Update', transcript: 'tables are ' })).toEqual([{ type: 'partial', text: 'tables are', whole: true }]);
 		expect(sttEvents({ type: 'TurnInfo', event: 'EndOfTurn', transcript: 'Tables are canvases.' })).toEqual([{ type: 'final', text: 'Tables are canvases.' }, { type: 'break' }]);
 		expect(sttEvents({ event: 'EndOfTurn', transcript: '' })).toEqual([{ type: 'break' }]);
 	});
@@ -62,9 +62,73 @@ describe('a ramble', () => {
 	});
 });
 
+describe('a long turn, a few sentences at a time', () => {
+	const turn = (text: string): VoiceEvent => ({ type: 'partial', text, whole: true });
+	const said = 'We did do a lot of talking. It is quite lacking right now. And if I wanted to do anything, it was like creating a triangle';
+
+	test('finished sentences count once they reach the length and something follows them', () => {
+		expect(finishedSentences('We did do a lot of talking.')).toBeNull();
+		expect(finishedSentences('We did do a lot of talking. It is')).toBeNull();
+		expect(finishedSentences(said)).toBe('We did do a lot of talking. It is quite lacking right now.');
+		expect(finishedSentences('Talk to Dr. Smith about the plan for the long trip next week')).toBeNull();
+		expect(afterHead(said, 'We did do a lot of talking. It is quite lacking right now.')).toBe('And if I wanted to do anything, it was like creating a triangle');
+	});
+
+	test('a run-on sentence goes at a clause once it is long', () => {
+		const runOn = 'And if I wanted to do anything it was like creating a triangle create a square and create a separate angle, and create a circle';
+		expect(finishedSentences(runOn)).toBe('And if I wanted to do anything it was like creating a triangle create a square and create a separate angle');
+		// Short, or a comma with no joining word after it: not yet.
+		expect(finishedSentences('I wanted a triangle, and a square')).toBeNull();
+		expect(finishedSentences('And if I wanted to do anything it was like creating a triangle create a square and create a separate angle, a circle')).toBeNull();
+		// A finished sentence long enough still goes first, at its full stop.
+		expect(finishedSentences(`We did do a lot of talking about the layout of the map today. ${runOn}`)).toBe('We did do a lot of talking about the layout of the map today.');
+		// Counted from the last full stop: a short sentence before the run-on doesn't count toward it.
+		expect(finishedSentences('It is lacking. I wanted to do anything it was like creating a triangle create a square and a separate angle, and then')).toBeNull();
+	});
+
+	test('sentences seen twice go as a passage, and the rest of the turn carries on without them', () => {
+		const cutter = new TurnCutter();
+		expect(cutter.feed(turn('We did do a lot of talking.'))).toEqual([turn('We did do a lot of talking.')]);
+		// Seen once: not yet, a full stop can still be taken back.
+		expect(cutter.feed(turn(said))).toEqual([turn(said)]);
+		const more = `${said} and a square`;
+		expect(cutter.feed(turn(more))).toEqual([
+			{ type: 'final', text: 'We did do a lot of talking. It is quite lacking right now.' },
+			{ type: 'break', midTurn: true },
+			turn('And if I wanted to do anything, it was like creating a triangle and a square')
+		]);
+		expect(cutter.feed(turn(`${more}. Then a circle`))).toEqual([turn('And if I wanted to do anything, it was like creating a triangle and a square. Then a circle')]);
+		// The turn's end comes with the whole turn: only what wasn't let go is written.
+		expect(cutter.feed({ type: 'final', text: `${more}. Then a circle.` })).toEqual([{ type: 'final', text: 'And if I wanted to do anything, it was like creating a triangle and a square. Then a circle.' }]);
+		expect(cutter.feed({ type: 'break' })).toEqual([{ type: 'break' }]);
+		// A new turn starts from nothing taken.
+		expect(cutter.feed(turn('Next note'))).toEqual([turn('Next note')]);
+	});
+
+	test('a transcriber that reports only its latest stretch is passed on as it is', () => {
+		const cutter = new TurnCutter();
+		const nova: VoiceEvent = { type: 'partial', text: said };
+		expect(cutter.feed(nova)).toEqual([nova]);
+		expect(cutter.feed(nova)).toEqual([nova]);
+	});
+
+	test('the blocks that come of it', () => {
+		const cutter = new TurnCutter();
+		let block: SpokenBlock = { settled: '', partial: '' };
+		const blocks: string[] = [];
+		for (const event of [turn(said), turn(`${said} and`), turn(`${said} and a square.`), { type: 'final', text: `${said} and a square.` } as VoiceEvent, { type: 'break' } as VoiceEvent])
+			for (const one of cutter.feed(event)) {
+				const heard = hear(block, one);
+				block = heard.block;
+				if (heard.done) { blocks.push(blockText(block)); block = { settled: '', partial: '' }; }
+			}
+		expect(blocks).toEqual(['We did do a lot of talking. It is quite lacking right now.', 'And if I wanted to do anything, it was like creating a triangle and a square.']);
+	});
+});
+
 describe('a head start', () => {
 	test('Flux saying the speaker has probably finished is passed on, and closes nothing', () => {
-		expect(sttEvents({ event: 'EagerEndOfTurn', transcript: 'draw a circle' })).toEqual([{ type: 'partial', text: 'draw a circle' }, { type: 'likely' }]);
+		expect(sttEvents({ event: 'EagerEndOfTurn', transcript: 'draw a circle' })).toEqual([{ type: 'partial', text: 'draw a circle', whole: true }, { type: 'likely' }]);
 		expect(hear({ settled: '', partial: 'draw a circle' }, { type: 'likely' })).toEqual({ block: { settled: '', partial: 'draw a circle' }, done: false });
 	});
 });
@@ -675,11 +739,64 @@ describe('steering a mind map aloud', () => {
 	});
 });
 
+describe('a list said aloud', () => {
+	test('is its items', () => {
+		expect(listParts('Apple, beer, banana, orange')).toEqual({ items: ['Apple', 'Beer', 'Banana', 'Orange'] });
+		expect(listParts('One, two, three, four, triangle, circle, square')?.items).toHaveLength(7);
+		expect(listParts('Fruit: apples, pears and plums')).toEqual({ topic: 'Fruit', items: ['Apples', 'Pears', 'Plums'] });
+		expect(listParts('The tile museum, the tram up the hill, and a day in Sintra')).toEqual({ items: ['The tile museum', 'The tram up the hill', 'A day in Sintra'] });
+	});
+	test('a sentence with commas in it stays whole', () => {
+		expect(listParts('See if the skin or function different')).toBeNull();
+		expect(listParts('Apples and pears')).toBeNull();
+		expect(listParts('Stay in Alfama, near the old town and the river')).toBeNull();
+		expect(listParts('If I wanted to do anything, it was like creating a triangle, and then a square')).toBeNull();
+	});
+	test('a mind map answer lets its lists out, side by side where the list hung', () => {
+		const request = { text: 'what is it apple beer banana orange shapes triangle circle square', correct: true, split: true, map: true, connect: true, items: [{ id: 'abc', text: 'Testing' }] };
+		const reply = JSON.stringify({ map: [{ text: 'What is it', under: 'abc' }, { text: 'Apple, beer, banana, orange', under: 'abc' }, { text: 'Shapes: triangle, circle, square', under: 0 }] });
+		const answer = parseRefine(reply, request);
+		expect([answer.text, ...(answer.more ?? [])]).toEqual(['What is it', 'Apple', 'Beer', 'Banana', 'Orange', 'Shapes', 'Triangle', 'Circle', 'Square']);
+		expect(answer.hangs).toEqual(['abc', 'abc', 'abc', 'abc', 0, 5, 5, 5]);
+	});
+	test('a list that hangs from nothing stays one note, so its items aren\'t left loose', () => {
+		const request = { text: 'apple banana bear orange', correct: true, split: true, map: true, connect: true, items: [{ id: 'abc', text: 'Testing' }] };
+		const answer = parseRefine(JSON.stringify({ map: [{ text: 'Apple, banana, bear, orange', under: null }] }), request);
+		expect(answer.text).toBe('Apple, banana, bear, orange');
+		expect(answer.more).toBeUndefined();
+	});
+});
+
 describe('mightCommand', () => {
 	test('sends commands and take-backs with the command instructions', () => {
 		for (const said of ['scratch that', 'connect these two', 'make it red', 'actually, make that Friday', 'add a sticky for work', 'move the venue under planning']) expect(mightCommand(said)).toBe(true);
 	});
 	test('sends plain notes without them', () => {
 		for (const said of ['planning the workshop', 'the speakers a keynote and a panel', 'I wonder if we can speed that up with a quicker model']) expect(mightCommand(said)).toBe(false);
+	});
+	test('a long passage has to ask, not only use a command word', () => {
+		// Thinking aloud: "add", "below", "square" and "make" are in it, but nothing asks the canvas for anything.
+		expect(mightCommand('I think the main thing that would make this better is if the layout below the topic was a square grid that people could add to over time')).toBe(false);
+		expect(mightCommand('It is quite lacking. We did do a lot of talking about how we calculated the layout and breaking things up more, like in real time')).toBe(false);
+		for (const said of [
+			'okay cool so this is a new block about the venue and the budget can you connect these two',
+			'the venue needs a projector and the room has to hold thirty people, and make it red',
+			'this is all about the workshop that we are planning for the spring. Connect it to the budget note',
+			'the budget is due on Thursday for the whole team and the speakers too, scratch that',
+			'and then the other thing about the workshop is the speakers, please add a sticky for the keynote'
+		]) expect(mightCommand(said)).toBe(true);
+	});
+});
+
+describe('listSplit (lists split with no model mapping them)', () => {
+	test('a bare list is its first item, the rest beside it', () => {
+		expect(listSplit('One, two, three, four.')).toEqual({ text: 'One', more: ['Two', 'Three', 'Four'], siblings: true });
+		expect(listSplit('Apple banana, bear, orange.')).toEqual({ text: 'Apple banana', more: ['Bear', 'Orange'], siblings: true });
+	});
+	test('a list with its topic is the topic, the items under it', () => {
+		expect(listSplit('Shapes: goal, circle, square')).toEqual({ text: 'Shapes', more: ['Goal', 'Circle', 'Square'], siblings: false });
+	});
+	test('a sentence is not a list', () => {
+		expect(listSplit("That's weird that that didn't turn into three things.")).toBeNull();
 	});
 });
