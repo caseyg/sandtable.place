@@ -61,3 +61,7 @@ When the owner's voice note is on during a call, each guest is written down too 
 - Changes from different speakers are set down one at a time (`inTurn`), so two people talking don't lay things out over each other.
 - Guests on the call see "Voice notes are on" while they are being written down. A guest who mutes isn't listened to.
 - Cost: the speech model is billed per stream, so each guest adds about $0.0077 a minute while the voice note is on, counted on the owner's usage list.
+
+## Changes made offline, during a call
+
+The owner can change a table on a device without a connection while a call goes on at it from another device (where the owner's page hosts the room). When that device is back, it saves its changes merged with the table (`docs/tables/offline.md`), and also sends them into the room (`PATCH` on `/parties/table-sync/<table>`, owner only): the records changed or removed there since the copy it started from (`canvasChanges`), applied with `TLSocketRoom.updateStore`. Everyone on the call sees them, and the hosting page saves them with everything else, rather than saving over them. With no call on, the room answers 404 and nothing more happens.

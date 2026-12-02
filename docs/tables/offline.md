@@ -52,3 +52,4 @@ Pressing New table without a connection starts the table on the device: a `local
 - **Pages** we keep answer from the network if it answers within 2.5 seconds, else from the device. A table with no kept page but a canvas on the device opens from that (the service worker redirects to the draft page).
 - **Never over a newer table**: a table's first save in a page reads the table from Sandtable and merges if it changed there since (`catchingUp` starts true).
 - Add is hidden offline.
+- **Calls**: changes made offline also go into a call's live room if one is on at the table (see `docs/tables/calls.md`).

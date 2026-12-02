@@ -10,7 +10,7 @@
  */
 
 import { createTable, saveTable, tablesSession } from './tables-client';
-import { keptTable, knownPerson, logSync, mergeCanvases, offlineError, sendLocalTable, sentTable, unsentTables } from './offline-tables';
+import { keptTable, knownPerson, logSync, mergeCanvases, offlineError, sendLocalTable, sendToLiveCall, sentTable, unsentTables } from './offline-tables';
 import type { Table } from './tables';
 
 /** How long a check or a send waits for Sandtable before taking it as unreachable. */
@@ -100,6 +100,7 @@ class OfflineSync {
 				const merged = now.base && now.synced && table.updated !== now.synced ? mergeCanvases(now.base, now.document, table.document) : now.document;
 				const saved = await saveTable(session, copy.table, { document: merged, keep: true });
 				await sentTable(person.id, copy.table, now.document, saved.updated);
+				if (now.base) await sendToLiveCall(copy.table, now.base, now.document);
 				void logSync({ from: 'page', what: 'sent', table: copy.table, detail: `from ${location.pathname}${merged !== now.document ? '; merged with changes made on Sandtable since' : ''} (${saved.updated})` });
 				sent++;
 			} catch (error) {

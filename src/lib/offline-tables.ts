@@ -286,6 +286,33 @@ export function mergeCanvases(base: unknown, local: unknown, remote: unknown): u
 	return { ...local, store };
 }
 
+/**
+ * What was changed on this device since `base`, record by record: the records to put and the ids to
+ * delete. Sent into a table's live room when a call is on at it (`sendToLiveCall`).
+ */
+export function canvasChanges(base: unknown, local: unknown): { puts: unknown[]; deletes: string[] } {
+	if (!isCanvas(base) || !isCanvas(local)) return { puts: [], deletes: [] };
+	const puts = Object.entries(local.store).filter(([id, record]) => !same(base.store[id], record)).map(([, record]) => record);
+	const deletes = Object.keys(base.store).filter((id) => !(id in local.store));
+	return { puts, deletes };
+}
+
+/**
+ * Changes made on this device without a connection, into the table's live room if a call is on at
+ * it (hosted from another device): otherwise the hosting page's next save, from the room, would
+ * cover them. No room, nothing to do. Never throws.
+ */
+export async function sendToLiveCall(table: string, base: unknown, local: unknown): Promise<void> {
+	const changes = canvasChanges(base, local);
+	if (!changes.puts.length && !changes.deletes.length) return;
+	try {
+		const response = await fetch(`/parties/table-sync/${table}`, { method: 'PATCH', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(changes) });
+		if (response.ok) void logSync({ from: 'page', what: 'sent-to-call', table, detail: `${changes.puts.length} changed and ${changes.deletes.length} removed, into the call on at this table` });
+	} catch {
+		/* Offline again: the save itself went through, and the table's history keeps it. */
+	}
+}
+
 export interface SyncEvent {
 	at: string;
 	/** Who wrote it: a table page, or the service worker. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mergeCanvases, newerCopy, type KeptTable } from '../src/lib/offline-tables';
+import { canvasChanges, mergeCanvases, newerCopy, type KeptTable } from '../src/lib/offline-tables';
 
 const canvas = (records: Record<string, unknown>) => ({ store: records, schema: { v: 1 } });
 
@@ -48,5 +48,18 @@ describe('newerCopy', () => {
 		expect(newerCopy(copy({}), { updated: '2026-12-01T09:00:00Z' })).toBeNull();
 		expect(newerCopy(copy({}), { updated: '2026-12-01T11:00:00Z' })).toBeNull();
 		expect(newerCopy(null, { updated: '2026-12-01T11:00:00Z' })).toBeNull();
+	});
+});
+
+describe('canvasChanges', () => {
+	test('lists what changed here since the base, and what was removed', () => {
+		const base = canvas({ a: { id: 'a', x: 1 }, b: { id: 'b', x: 1 }, c: { id: 'c', x: 1 } });
+		const local = canvas({ a: { id: 'a', x: 1 }, b: { id: 'b', x: 2 }, d: { id: 'd', x: 1 } });
+		const { puts, deletes } = canvasChanges(base, local);
+		expect(puts).toEqual([{ id: 'b', x: 2 }, { id: 'd', x: 1 }]);
+		expect(deletes).toEqual(['c']);
+	});
+	test('is nothing without a base', () => {
+		expect(canvasChanges(null, canvas({ a: { id: 'a' } }))).toEqual({ puts: [], deletes: [] });
 	});
 });

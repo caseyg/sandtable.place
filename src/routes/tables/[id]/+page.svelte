@@ -49,7 +49,7 @@
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 	import { offlineSync } from '$lib/offline-sync.svelte';
-	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sentTable } from '$lib/offline-tables';
+	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sendToLiveCall, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
@@ -839,6 +839,10 @@
 	 * from the device never saves over a newer table.
 	 */
 	let catchingUp = true;
+	/** Changes here were made without a connection: once saved, they also go into a call on at this table from another device (`sendToLiveCall`). */
+	let madeOffline = false;
+	/** The canvas those changes were made over. */
+	let callBase: unknown;
 
 	/**
 	 * The canvas to send after time offline: this device's changes over Sandtable's canvas as it is now,
@@ -846,6 +850,7 @@
 	 */
 	async function caughtUp(person: string, doc: unknown): Promise<unknown> {
 		const copy = await keptTable(person, id);
+		callBase = madeOffline ? copy?.base : undefined;
 		const response = await fetch(`/api/tables/${id}`, { credentials: 'same-origin', cache: 'no-store' });
 		if (!response.ok) throw new Error('The table couldn’t be read.');
 		const { table } = (await response.json()) as { table: Table };
@@ -867,6 +872,7 @@
 		if (copy) {
 			document = copy.document;
 			if (copy.unsent) {
+				madeOffline = true;
 				pending = () => copy.document;
 				catchingUp = true;
 				// What it replaces on Sandtable is kept in the table's history, so nothing made elsewhere is lost.
@@ -893,7 +899,7 @@
 		keepReplaced = false;
 		const failed = (error: unknown) => {
 			pending ??= () => doc;
-			if (person && offlineError(error)) catchingUp = true;
+			if (person && offlineError(error)) catchingUp = madeOffline = true;
 			keepReplaced ||= keep || !!person;
 			void logSync({ from: 'page', what: person && offlineError(error) ? 'offline' : 'failed', table: id, detail: `${person ? 'kept on device; ' : 'not kept (not the owner); '}${String((error as Error)?.message ?? error).slice(0, 200)}` });
 			if (person && offlineError(error)) {
@@ -947,6 +953,9 @@
 				// The site may have named the table while it sat open.
 				if (isUntitled({ name }) && !isUntitled(saved)) name = saved.name;
 				if (person) void sentTable(person, id, doc, saved.updated);
+				if (callBase !== undefined && !call.joined) void sendToLiveCall(id, callBase, doc);
+				callBase = undefined;
+				madeOffline = false;
 				if (pending === undefined) status = 'saved';
 			})
 			.catch(failed);
