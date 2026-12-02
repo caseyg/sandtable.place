@@ -11,6 +11,7 @@
 import { createShapeId, getArrowBindings, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowShape, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import { GRID, type Box } from '$lib/table-layout';
 import { steerState } from './voiceSteer';
+import { provideSprout } from './mindSprout';
 import { descendantsOf } from './dropLinks';
 import { MIND_WRAP } from './TableTextShapeUtil';
 import { afterSibling, lastChild, mindGraph, mindMove, mindRemoval, mindStep, type MindDirection, type MindGraph, type MindLink } from '$lib/table-mindmap';
@@ -86,20 +87,33 @@ export function childSlot(editor: Editor, id: string, size: { w: number; h: numb
 	// A child lying over the node itself (not yet set out) says nothing about where the next one goes.
 	const children = graph.children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []).filter((child) => child.maxX <= bounds.minX || child.minX >= bounds.maxX);
 	const lefts = children.filter((child) => child.midX < bounds.midX), rights = children.filter((child) => child.midX >= bounds.midX);
-	const parent = graph.parents(short(shape.id))[0];
-	let left: boolean;
-	if (parent !== undefined) {
-		// Off a branch, children go the way the branch already runs: away from what it hangs from.
-		left = graph.middle(parent).x > bounds.midX;
-	} else {
-		// Off a root, to the right, where reading runs and the rest of what was said is: a note set
-		// out on the left read as an orphan (Casey, testing voice). Left only when that is all the root has.
-		left = rights.length === 0 && lefts.length > 0;
-	}
+	const left = growsLeft(graph, short(shape.id), bounds.midX, lefts.length, rights.length);
 	const side = left ? lefts : rights;
 	if (!side.length) return { x: left ? bounds.minX - GRID * 4 - size.w : bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 };
 	const x = left ? Math.max(...side.map((child) => child.maxX)) - size.w : Math.min(...side.map((child) => child.minX));
 	return { x, y: Math.max(...side.map((child) => child.maxY)) + GRID };
+}
+
+/**
+ * Whether what hangs from a node goes on its left. Off a branch, children go the way the branch
+ * already runs: away from what it hangs from. Off a root, to the right, where reading runs and the
+ * rest of what was said is: a note set out on the left read as an orphan (Casey, testing voice).
+ * Left only when that is all the root has.
+ */
+function growsLeft(graph: MindGraph, id: string, midX: number, lefts: number, rights: number): boolean {
+	const parent = graph.parents(id)[0];
+	return parent !== undefined ? graph.middle(parent).x > midX : rights === 0 && lefts > 0;
+}
+
+/** The side of a node new children are added on (`childSlot`'s side), for the "+" handle (`./mindSprout`). */
+export function growSide(editor: Editor, id: TLShapeId): 'left' | 'right' {
+	const shape = editor.getShape(id);
+	const bounds = isNode(shape) ? editor.getShapePageBounds(shape) : undefined;
+	if (!shape || !bounds) return 'right';
+	const graph = read(editor, shape.parentId);
+	const children = graph.children(short(shape.id)).flatMap((child) => editor.getShapePageBounds(long(child)) ?? []).filter((child) => child.maxX <= bounds.minX || child.minX >= bounds.maxX);
+	const lefts = children.filter((child) => child.midX < bounds.midX).length;
+	return growsLeft(graph, short(shape.id), bounds.midX, lefts, children.length - lefts) ? 'left' : 'right';
 }
 
 /** An arrow's end tied to another block instead. */
@@ -159,13 +173,46 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		if (made.id) write(made.id);
 	};
 
-	const addChild = (node: TLShape) => change(() => {
+	/**
+	 * A new node hung from this one, last of its children. Let go at a point (the "+" handle dragged
+	 * out, `./mindSprout`), it starts there and takes its place among the children by how high it was let go.
+	 */
+	const addChild = (node: TLShape, at?: { x: number; y: number }) => change(() => {
 		const before = read(editor, node.parentId), anchor = before.roots(short(node.id))[0];
-		const id = make(node);
+		const id = make(node, at && { x: at.x, y: at.y - GRID });
 		deps.tie(editor, node.id, id);
-		layOut(read(editor, node.parentId), short(node.id), anchor, new Map([[short(id), lastChild(before, short(node.id))]]));
+		layOut(read(editor, node.parentId), short(node.id), anchor, new Map([[short(id), at ? at.y : lastChild(before, short(node.id))]]));
 		return id;
 	});
+
+	/**
+	 * A node hung from another instead of what it hung from (the "+" handle let go on it): the arrow
+	 * that brought it in now starts at the new parent, any other way in goes, and what hung from it
+	 * comes along. The tree it left and the tree it joined are set out again.
+	 */
+	const hang = (node: TLShape, onto: TLShape) => {
+		change(() => {
+			const before = read(editor, node.parentId), anchor = before.roots(short(node.id))[0];
+			const into = before.into(short(onto.id)), left = before.parents(short(onto.id));
+			if (into.length) {
+				retie(editor, into[0].id, 'start', short(node.id));
+				editor.deleteShapes(into.slice(1).map((link) => long(link.id)));
+			} else deps.tie(editor, node.id, onto.id);
+			const after = read(editor, node.parentId), joinedTree = after.tree(short(node.id));
+			for (const parent of left) if (parent !== short(node.id) && !joinedTree.includes(parent)) layOut(after, parent);
+			layOut(after, short(node.id), anchor);
+		});
+		lead = onto.id;
+		editor.select(onto.id);
+		deps.reveal(editor, onto.id);
+	};
+
+	/** Whether a node can be hung from another: beside it, not already its child, and not above it (that would be a loop). */
+	const canHang = (node: TLShape, onto: TLShape) => {
+		if (onto.id === node.id || !isNode(onto) || onto.type === 'frame' || onto.parentId !== node.parentId || editor.isShapeOrAncestorLocked(onto)) return false;
+		const graph = read(editor, node.parentId);
+		return !graph.children(short(node.id)).includes(short(onto.id)) && !descendantsOf(editor, [onto.id]).includes(node.id);
+	};
 
 	const addSibling = (node: TLShape) => change(() => {
 		const before = read(editor, node.parentId), anchor = before.roots(short(node.id))[0];
@@ -393,8 +440,27 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		finally { carrying = false; }
 	});
 
+	// The "+" handle on the selected node, for a finger: tap for a child, drag one out, or onto another node to hang it there.
+	const offSprout = provideSprout(editor, {
+		on: () => deps.on() && !editor.getIsReadonly(),
+		grow: (id, at) => {
+			const node = editor.getShape(id);
+			if (isNode(node)) addChild(node, at);
+		},
+		hang: (id, onto) => {
+			const node = editor.getShape(id), other = editor.getShape(onto);
+			if (isNode(node) && isNode(other) && canHang(node, other)) hang(node, other);
+		},
+		canHang: (id, onto) => {
+			const node = editor.getShape(id), other = editor.getShape(onto);
+			return isNode(node) && isNode(other) && canHang(node, other);
+		},
+		isNode: (shape) => isNode(shape) && shape.type !== 'frame'
+	});
+
 	window.addEventListener('keydown', onKey, true);
 	return () => {
+		offSprout();
 		window.removeEventListener('keydown', onKey, true);
 		offEdit();
 		offDrag();

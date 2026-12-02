@@ -59,6 +59,7 @@ import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, typ
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
 import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
+import { MindSproutOverlayUtil } from './mindSprout';
 import { VoiceSteerOverlayUtil, installVoiceFollow } from './voiceSteer';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
 import { homeArrows, installArrowHomes } from './arrowHomes';
@@ -310,7 +311,7 @@ export interface TableEditorProps {
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
-const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil];
+const overlayUtils = [TableSelectionOverlayUtil, AreaDropOverlayUtil, VoiceSteerOverlayUtil, LinkPreviewOverlayUtil, MindSproutOverlayUtil];
 /** The dot grid's spacing; blocks snap to it, and are set out a grid step apart. */
 export { GRID };
 const GAP = GRID;
