@@ -9,7 +9,7 @@
  * (`voice-source.ts`), the canvas (`VoiceCanvas`) and the model are handed in, so Storybook and
  * the tests run the same session with scripted ones.
  */
-import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
+import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, TurnCutter, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
 import { VoiceListening, keepChoices, keptChoices } from './voice-listening.svelte';
 import type { VoiceSource, VoiceWordsStore } from './voice-source';
 import type { VoiceCanvas } from './components/tables/canvas/textBlocks';
@@ -137,6 +137,8 @@ export class VoiceNotes extends VoiceListening {
 	#passages = 0;
 	#spoke = 0;
 	#likely = 0;
+	/** Lets a long turn go a few sentences at a time (`TurnCutter`). */
+	#cutter = new TurnCutter();
 	#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
 	#counted = 0;
 	/** A sticky a command made with nothing in it: what is said next is written there. */
@@ -447,6 +449,7 @@ export class VoiceNotes extends VoiceListening {
 		this.#trace = Math.random().toString(36).slice(2, 10);
 		this.#began = Date.now();
 		this.#passages = this.#spoke = this.#likely = 0;
+		this.#cutter = new TurnCutter();
 		this.#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
 	}
 
@@ -562,6 +565,12 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	#heard(event: VoiceEvent) {
+		// A transcript or a call's record keeps a turn whole; notes on the canvas take a long one a few sentences at a time.
+		if (this.#shape === 'transcript' || this.forCall) return this.#onePassage(event);
+		for (const one of this.#cutter.feed(event)) this.#onePassage(one);
+	}
+
+	#onePassage(event: VoiceEvent) {
 		// Written as one transcript: every word goes into it, nothing becomes a block of its own.
 		const sink = this.#shape === 'transcript' ? this.#options.transcript?.() : this.forCall ? this.#options.record?.() : undefined;
 		if (sink) return this.#transcribe(sink, event);
@@ -583,7 +592,7 @@ export class VoiceNotes extends VoiceListening {
 			const fresh = !this.#writing;
 			// The ring is wherever the selection is: picked another node mid-sentence, the draft has moved there (`installVoiceFollow`).
 			if (fresh || this.#under(canvas, this.#writing)) this.#draftFrom = this.#under(canvas, this.#writing);
-			this.#writing = canvas.write(this.#writing, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, fresh ? this.#draftFrom : undefined);
+			this.#writing = canvas.write(this.#writing, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, this.#draftFrom);
 			// Words still arriving are drawn faint: they are a draft until the pause settles them.
 			if (fresh) { canvas.pending(this.#writing, true); this.#passages++; this.#spoke = Date.now(); this.#likely = 0; }
 			if (this.#quick(canvas, text, this.#writing, false) && event.type === 'likely') return;
@@ -630,7 +639,7 @@ export class VoiceNotes extends VoiceListening {
 		const drafted = this.#draftFrom;
 		this.#draftFrom = undefined;
 		// For the log: which passage this is, how long it was spoken for, and how long before the pause the model was asked.
-		const passage: VoiceLogEntry = { n: this.#passages, heard: text, spoke_ms: this.#spoke ? paused - this.#spoke : 0, ...(this.#likely ? { head_start_ms: paused - this.#likely } : {}), ...(event.type === 'break' && !this.listening ? { cut_off: true } : {}) };
+		const passage: VoiceLogEntry = { n: this.#passages, heard: text, spoke_ms: this.#spoke ? paused - this.#spoke : 0, ...(this.#likely ? { head_start_ms: paused - this.#likely } : {}), ...(event.type === 'break' && !this.listening ? { cut_off: true } : {}), ...(event.type === 'break' && event.midTurn ? { mid_turn: true } : {}) };
 		// "That's all": the voice note is over, and those words aren't part of it.
 		if (this.#commands && endsSession(text)) {
 			canvas.remove(id);

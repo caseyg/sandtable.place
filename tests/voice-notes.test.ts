@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -7,7 +7,7 @@ const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: parag
 describe('what a transcriber says', () => {
 	test('Flux: a turn grows, then ends with a pause', () => {
 		expect(sttEvents({ type: 'TurnInfo', event: 'StartOfTurn', transcript: '' })).toEqual([]);
-		expect(sttEvents({ type: 'TurnInfo', event: 'Update', transcript: 'tables are ' })).toEqual([{ type: 'partial', text: 'tables are' }]);
+		expect(sttEvents({ type: 'TurnInfo', event: 'Update', transcript: 'tables are ' })).toEqual([{ type: 'partial', text: 'tables are', whole: true }]);
 		expect(sttEvents({ type: 'TurnInfo', event: 'EndOfTurn', transcript: 'Tables are canvases.' })).toEqual([{ type: 'final', text: 'Tables are canvases.' }, { type: 'break' }]);
 		expect(sttEvents({ event: 'EndOfTurn', transcript: '' })).toEqual([{ type: 'break' }]);
 	});
@@ -62,9 +62,61 @@ describe('a ramble', () => {
 	});
 });
 
+describe('a long turn, a few sentences at a time', () => {
+	const turn = (text: string): VoiceEvent => ({ type: 'partial', text, whole: true });
+	const said = 'We did do a lot of talking. It is quite lacking right now. And if I wanted to do anything, it was like creating a triangle';
+
+	test('finished sentences count once they reach the length and something follows them', () => {
+		expect(finishedSentences('We did do a lot of talking.')).toBeNull();
+		expect(finishedSentences('We did do a lot of talking. It is')).toBeNull();
+		expect(finishedSentences(said)).toBe('We did do a lot of talking. It is quite lacking right now.');
+		expect(finishedSentences('Talk to Dr. Smith about the plan for the long trip next week')).toBeNull();
+		expect(afterHead(said, 'We did do a lot of talking. It is quite lacking right now.')).toBe('And if I wanted to do anything, it was like creating a triangle');
+	});
+
+	test('sentences seen twice go as a passage, and the rest of the turn carries on without them', () => {
+		const cutter = new TurnCutter();
+		expect(cutter.feed(turn('We did do a lot of talking.'))).toEqual([turn('We did do a lot of talking.')]);
+		// Seen once: not yet, a full stop can still be taken back.
+		expect(cutter.feed(turn(said))).toEqual([turn(said)]);
+		const more = `${said} and a square`;
+		expect(cutter.feed(turn(more))).toEqual([
+			{ type: 'final', text: 'We did do a lot of talking. It is quite lacking right now.' },
+			{ type: 'break', midTurn: true },
+			turn('And if I wanted to do anything, it was like creating a triangle and a square')
+		]);
+		expect(cutter.feed(turn(`${more}. Then a circle`))).toEqual([turn('And if I wanted to do anything, it was like creating a triangle and a square. Then a circle')]);
+		// The turn's end comes with the whole turn: only what wasn't let go is written.
+		expect(cutter.feed({ type: 'final', text: `${more}. Then a circle.` })).toEqual([{ type: 'final', text: 'And if I wanted to do anything, it was like creating a triangle and a square. Then a circle.' }]);
+		expect(cutter.feed({ type: 'break' })).toEqual([{ type: 'break' }]);
+		// A new turn starts from nothing taken.
+		expect(cutter.feed(turn('Next note'))).toEqual([turn('Next note')]);
+	});
+
+	test('a transcriber that reports only its latest stretch is passed on as it is', () => {
+		const cutter = new TurnCutter();
+		const nova: VoiceEvent = { type: 'partial', text: said };
+		expect(cutter.feed(nova)).toEqual([nova]);
+		expect(cutter.feed(nova)).toEqual([nova]);
+	});
+
+	test('the blocks that come of it', () => {
+		const cutter = new TurnCutter();
+		let block: SpokenBlock = { settled: '', partial: '' };
+		const blocks: string[] = [];
+		for (const event of [turn(said), turn(`${said} and`), turn(`${said} and a square.`), { type: 'final', text: `${said} and a square.` } as VoiceEvent, { type: 'break' } as VoiceEvent])
+			for (const one of cutter.feed(event)) {
+				const heard = hear(block, one);
+				block = heard.block;
+				if (heard.done) { blocks.push(blockText(block)); block = { settled: '', partial: '' }; }
+			}
+		expect(blocks).toEqual(['We did do a lot of talking. It is quite lacking right now.', 'And if I wanted to do anything, it was like creating a triangle and a square.']);
+	});
+});
+
 describe('a head start', () => {
 	test('Flux saying the speaker has probably finished is passed on, and closes nothing', () => {
-		expect(sttEvents({ event: 'EagerEndOfTurn', transcript: 'draw a circle' })).toEqual([{ type: 'partial', text: 'draw a circle' }, { type: 'likely' }]);
+		expect(sttEvents({ event: 'EagerEndOfTurn', transcript: 'draw a circle' })).toEqual([{ type: 'partial', text: 'draw a circle', whole: true }, { type: 'likely' }]);
 		expect(hear({ settled: '', partial: 'draw a circle' }, { type: 'likely' })).toEqual({ block: { settled: '', partial: 'draw a circle' }, done: false });
 	});
 });

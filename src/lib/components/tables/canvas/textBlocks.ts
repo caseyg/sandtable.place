@@ -304,7 +304,10 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 		write(id, words, after, by, under) {
 			const current = id ? text(id) : undefined;
 			if (current) {
-				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', props: { richText: toRichText(words) } });
+				// Still where the next note goes: the tree may have grown there since (a passage let go mid-turn, set down after the draft began).
+				const slot = under ? childSlot(editor, under, { w: current.props.w, h: SLOT.h }) : undefined;
+				const moved = slot && (Math.round(slot.x) !== Math.round(current.x) || Math.round(slot.y) !== Math.round(current.y)) ? { x: Math.round(slot.x), y: Math.round(slot.y) } : {};
+				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', ...moved, props: { richText: toRichText(words) } });
 				return short(current.id);
 			}
 			const made = createShapeId();

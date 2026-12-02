@@ -11,14 +11,14 @@ import { TABLE_ALIGNS, TABLE_COLORS, TABLE_SHAPES, type TableColor, type TableOp
 
 /** What a transcriber says, in the order it says it. */
 export type VoiceEvent =
-	/** The words of what is being said now, so far. Each one replaces the last. */
-	| { type: 'partial'; text: string }
+	/** The words of what is being said now, so far. Each one replaces the last. `whole`: they are the whole turn so far (Flux), not only its latest stretch. */
+	| { type: 'partial'; text: string; whole?: true }
 	/** Those words, settled. */
 	| { type: 'final'; text: string }
 	/** The speaker has probably finished, and may yet carry on: a head start on whatever a pause sets off. */
 	| { type: 'likely' }
-	/** The speaker paused: the block is done. */
-	| { type: 'break' };
+	/** The speaker paused: the block is done. `midTurn`: they didn't, but enough sentences were finished to go on without them (`TurnCutter`). */
+	| { type: 'break'; midTurn?: true };
 
 /** Workers AI model that listens: Deepgram's Flux, which says when a turn of speech has ended. */
 export const VOICE_MODEL = '@cf/deepgram/flux';
@@ -59,8 +59,8 @@ export function sttEvents(message: unknown): VoiceEvent[] {
 		const text = spoken(data.transcript);
 		if (data.event === 'EndOfTurn') return text ? [{ type: 'final', text }, { type: 'break' }] : [{ type: 'break' }];
 		// A turn taken back up after an eager end is still the same turn, its words so far.
-		if (data.event === 'EagerEndOfTurn') return text ? [{ type: 'partial', text }, { type: 'likely' }] : [];
-		if (['Update', 'StartOfTurn', 'TurnResumed'].includes(data.event)) return text ? [{ type: 'partial', text }] : [];
+		if (data.event === 'EagerEndOfTurn') return text ? [{ type: 'partial', text, whole: true }, { type: 'likely' }] : [];
+		if (['Update', 'StartOfTurn', 'TurnResumed'].includes(data.event)) return text ? [{ type: 'partial', text, whole: true }] : [];
 		return [];
 	}
 	if (data.type === 'UtteranceEnd') return [{ type: 'break' }];
@@ -85,6 +85,69 @@ export function hear(block: SpokenBlock, event: VoiceEvent): { block: SpokenBloc
 	if (event.type === 'final') return { block: { settled: joinSpoken(block.settled, event.text), partial: '' }, done: false };
 	const settled = blockText(block);
 	return { block: { settled, partial: '' }, done: !!settled };
+}
+
+/**
+ * Words a long turn has to reach, in whole sentences, before they are let go as a passage of their
+ * own while the speaker carries on: about five seconds of speech. Below it, sentences wait for the pause.
+ */
+export const VOICE_CUT_WORDS = 12;
+
+const words_ = (text: string) => spoken_(text).split(' ').filter(Boolean);
+
+/** What is left of `text` once as many words as `head` has are taken from its start (Flux may re-hear a word of it, so it goes by count). */
+export function afterHead(text: string, head: string): string {
+	const all = words_(text), taken = words_(head);
+	return all.slice(Math.min(taken.length, all.length)).join(' ');
+}
+
+/**
+ * The finished sentences at the start of a turn still being spoken, when they are long enough to be
+ * a passage (`VOICE_CUT_WORDS`) and something has been said after them: a full stop at the very end
+ * may yet be taken back, one with words after it rarely is. `null` while there are none.
+ */
+export function finishedSentences(text: string, least = VOICE_CUT_WORDS): string | null {
+	const all = words_(text);
+	// The last word that ends a sentence and has another word after it.
+	for (let at = all.length - 2; at >= 0; at--) {
+		if (!/[.?!]["”’)]?$/.test(all[at]) || /^(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e)\.$/i.test(all[at])) continue;
+		return at + 1 >= least ? all.slice(0, at + 1).join(' ') : null;
+	}
+	return null;
+}
+
+/**
+ * Lets a long turn go a few sentences at a time. Flux ends a turn only at a pause, so someone thinking
+ * aloud without stopping wrote one growing draft, and nothing was tidied or placed until they stopped
+ * (36 seconds, on Casey's table on 2026-12-01). Fed the transcriber's events, this passes them on, and
+ * when a turn's finished sentences reach `VOICE_CUT_WORDS` (seen the same in two updates in a row, so
+ * a full stop Flux is about to take back isn't trusted) it settles them as a passage of their own, a
+ * `final` and a `break`, and goes on with the rest. Later words of the same turn come with those
+ * sentences taken off. Only for a transcriber that reports the whole turn each time (`whole`).
+ */
+export class TurnCutter {
+	#taken = '';
+	#seen = '';
+	constructor(private least = VOICE_CUT_WORDS) {}
+
+	feed(event: VoiceEvent): VoiceEvent[] {
+		if (event.type === 'break') {
+			this.#taken = this.#seen = '';
+			return [event];
+		}
+		if (event.type === 'likely') return [event];
+		const text = this.#taken ? afterHead(event.text, this.#taken) : spoken_(event.text);
+		if (event.type === 'final' || !event.whole) return [{ ...event, text }];
+		const head = finishedSentences(text, this.least);
+		if (!head || head !== this.#seen) {
+			this.#seen = head ?? '';
+			return [{ ...event, text }];
+		}
+		this.#seen = '';
+		this.#taken = joinSpoken(this.#taken, head);
+		const rest = afterHead(text, head);
+		return [{ type: 'final', text: head }, { type: 'break', midTurn: true }, ...(rest ? [{ type: 'partial' as const, text: rest, whole: true as const }] : [])];
+	}
 }
 
 /* Rich text: tldraw keeps a text block's words as a TipTap document, paragraphs of text runs. */
