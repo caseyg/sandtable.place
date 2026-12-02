@@ -3,6 +3,12 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+		<!--
+			Sandtable has one look, gray ground with white ink, in light and dark system settings alike.
+			"light only" tells browsers not to restyle it: Safari's Adaptive Dark Mode and Chrome's
+			Auto Dark Mode both leave a page with this declaration alone. Keep it before the stylesheets.
+		-->
+		<meta name="color-scheme" content="light only" />
 		<meta name="theme-color" content="#808080" />
 		<meta name="mobile-web-app-capable" content="yes" />
 		<!-- iOS: the title under the home-screen icon, and launch screens, which iOS shows only with apple-mobile-web-app-capable. -->

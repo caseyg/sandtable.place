@@ -16,6 +16,9 @@
 }
 
 :root {
+	/* One look in every system appearance; see the color-scheme meta in app.html. */
+	color-scheme: light only;
+
 	--telescope-text-color: white !important;
 	--telescope-highlight: blue !important;
 	--telescope-highlight-hover: rgb(73, 73, 255) !important;
