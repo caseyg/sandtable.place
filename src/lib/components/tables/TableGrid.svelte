@@ -1,5 +1,8 @@
 <script lang="ts">
 	import type { TableSummary } from '$lib/tables';
+	import { flip } from 'svelte/animate';
+	import { scale } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
 	import { longPress } from '$lib/long-press';
 	import type { TableFound } from '$lib/table-words';
 	import NewTableCard from './NewTableCard.svelte';
@@ -34,6 +37,11 @@
 
 	let { tables, href, thumbnail, onNew, creating = false, byline = false, empty = 'No tables yet.', onmenu, selected = null, onselect, query = '', found }: Props = $props();
 
+	// A deleted table shrinks away and the rest glide into its place; still, for whoever asked for less motion.
+	const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const glide = still ? 0 : 260;
+	const leave = still ? 0 : 180;
+
 	const choosing = $derived(!!selected && !!onselect);
 
 	function pick(event: MouseEvent, table: TableSummary) {
@@ -50,7 +58,7 @@
 		{#each tables as table (table.id)}
 			{@const picked = choosing && selected!.includes(table.id)}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the card's own link takes the keys, and its click lands here) -->
-			<li class="slot" class:pressable={!!onmenu || choosing} class:choosing class:picked onclick={(event) => pick(event, table)} use:longPress={{ enabled: !!onmenu || choosing, onmenu: (point) => (choosing ? onselect?.(table) : onmenu?.(table, point)) }}>
+			<li class="slot" animate:flip={{ duration: glide, easing: cubicOut }} out:scale={{ duration: leave, start: 0.85, opacity: 0 }} class:pressable={!!onmenu || choosing} class:choosing class:picked onclick={(event) => pick(event, table)} use:longPress={{ enabled: !!onmenu || choosing, onmenu: (point) => (choosing ? onselect?.(table) : onmenu?.(table, point)) }}>
 				<TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} {query} found={found?.(table)} />
 				{#if choosing}<span class="tick" aria-hidden="true"></span><span class="visually-hidden">{picked ? ', selected' : ', not selected'}</span>{/if}
 			</li>
