@@ -16,6 +16,12 @@
 	let { table, href, thumbnail, byline = false }: Props = $props();
 	let failed = $state(false);
 
+	// A server-rendered picture can fail before the page wakes up and listens for its error, which
+	// leaves a broken image: check once it is on the page too. An empty table has no picture.
+	function picture(img: HTMLImageElement) {
+		if (img.complete && img.naturalWidth === 0) failed = true;
+	}
+
 	const updated = $derived(new Date(table.updated).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }));
 	const count = $derived(table.count === 1 ? '1 block' : `${table.count} blocks`);
 </script>
@@ -24,7 +30,7 @@
 <a class="table-card" {href}>
 	{#if thumbnail && !failed}
 		<div class="surface surface--picture" aria-hidden="true">
-			<img src={thumbnail} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
+			<img use:picture src={thumbnail} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
 		</div>
 	{:else}
 		<div class="surface" class:empty={!table.preview.length} aria-hidden="true">
