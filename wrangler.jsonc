@@ -22,7 +22,8 @@
 	 * PUBLIC_TLDRAW_LICENSE_KEY, and any others a preview needs).
 	 */
 	"previews": {
-		"vars": { "EMAIL_FROM": "hello@sandtable.place", "SOURCES_SYNC": "true" },
+		/** SIGNIN_HOME: people sign in to previews with their sandtable.place account (src/lib/server/accounts/preview-signin.ts). */
+		"vars": { "EMAIL_FROM": "hello@sandtable.place", "SOURCES_SYNC": "true", "SIGNIN_HOME": "https://sandtable.place" },
 		"durable_objects": {
 			"bindings": [
 				{ "name": "CURSORS", "class_name": "CursorRoom" },
@@ -77,7 +78,9 @@
 	"vars": {
 		"EMAIL_FROM": "hello@sandtable.place",
 		/** Each person's copy keeps itself in sync once they press Start. */
-		"SOURCES_SYNC": "true"
+		"SOURCES_SYNC": "true",
+		/** The previews this site will sign people in to with their account here (src/lib/server/accounts/preview-signin.ts). */
+		"PREVIEW_HOSTS": "*-sandtable.caseygollan.workers.dev"
 	},
 	"assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare" },
 	"observability": { "enabled": true },

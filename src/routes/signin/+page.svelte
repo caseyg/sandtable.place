@@ -51,11 +51,20 @@
 	<PageHeader
 		trail={[{ label: 'Sandtable', href: '/', icon: '⏳' }, { label: 'Sign in', href: '', current: true }]}
 		title={data.invite ? 'You’re invited' : 'Sign in'}
-		description={data.invite ? 'Enter your email and we’ll send you a link to make your account.' : 'Enter your email and we’ll send you a link. There’s no password.'}
+		description={data.invite ? 'Enter your email and we’ll send you a link to make your account.' : data.home ? 'There’s no password: use your sandtable.place account, or an emailed link.' : 'Enter your email and we’ll send you a link. There’s no password.'}
 	/>
 
 	{#if data.expired}<Notice tone="error">That sign-in link has expired or was already used. Ask for a new one below.</Notice>{/if}
 	{#if problem}<Notice tone="error" role="alert">{problem}</Notice>{/if}
+
+	{#if data.home && !sent}
+		<section class="home" aria-labelledby="home-heading">
+			<h2 id="home-heading">This is a preview</h2>
+			<p>Use the account you already have on {new URL(data.home).host}. You’ll come straight back here, signed in.</p>
+			<Button variant="primary" href={`/auth/preview/start${data.returnTo ? `?return=${encodeURIComponent(data.returnTo)}` : ''}`} data-sveltekit-reload>Sign in with {new URL(data.home).host}</Button>
+		</section>
+		<p class="or">Or get a link by email, for this preview only:</p>
+	{/if}
 
 	{#if sent}
 		<Notice role="status">Check your email. The link we sent to <strong>{email}</strong> works once, for 15 minutes.</Notice>
@@ -78,6 +87,29 @@
 		gap: var(--space-3);
 		max-width: 24rem;
 		margin-top: var(--space-5);
+	}
+
+	.home {
+		display: grid;
+		gap: var(--space-3);
+		max-width: 28rem;
+		margin-top: var(--space-5);
+		padding: var(--space-4);
+		border: 1px solid var(--border, currentColor);
+		border-radius: var(--radius-md, 0.5rem);
+	}
+
+	.home h2 {
+		margin: 0;
+		font-size: var(--font-size-md, 1rem);
+	}
+
+	.home p {
+		margin: 0;
+	}
+
+	.home :global(a) {
+		justify-self: start;
 	}
 
 	.signin :global(button) {
