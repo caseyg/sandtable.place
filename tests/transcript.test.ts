@@ -194,6 +194,31 @@ describe('a voice note written as one transcript', () => {
 		expect(lines).toHaveLength(1);
 	});
 
+	test('started by a call, everything said goes into the call’s block and no notes are made', async () => {
+		let listener: VoiceListener | undefined;
+		const source = { name: 'script', start: async (heard: VoiceListener) => { listener = heard; return () => {}; } };
+		const lines: { by: string; text: string }[] = [];
+		const record: TranscriptSink = { live: () => {}, add: (by, text) => lines.push({ by, text }) - 1, rewrite: () => {}, thinking: () => {} };
+		const written: string[] = [];
+		const canvas = new Proxy({}, { get: (_target, key) => (...args: unknown[]) => { written.push(String(key)); return key === 'texts' ? [] : 'shape:x'; } });
+		let block: TranscriptSink | undefined;
+		const voice = new VoiceNotes({ canvas: () => canvas as never, sources: () => [source], record: () => block, name: () => 'Casey' });
+		voice.correct = false;
+		voice.forCall = true;
+		await voice.start();
+		const say = (text: string) => { listener!.onevent({ type: 'partial', text }); listener!.onevent({ type: 'final', text }); listener!.onevent({ type: 'break' }); };
+		// Before the call's block is there, nothing is made of it.
+		say('one moment');
+		block = record;
+		say('let’s start with the budget');
+		say('use stickies');
+		expect(lines).toEqual([{ by: 'Casey', text: 'let’s start with the budget' }, { by: 'Casey', text: 'use stickies' }]);
+		expect(voice.shape).toBe('auto');
+		expect(written.filter((call) => call === 'write')).toEqual([]);
+		voice.stop();
+		expect(voice.forCall).toBe(false);
+	});
+
 	test('can be asked for aloud', () => {
 		expect(shapeCommand('use a transcript')).toBe('transcript');
 		expect(shapeCommand('transcript mode')).toBe('transcript');
