@@ -489,7 +489,7 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		// How near counts as near, on the page or on the screen, whichever is more: zoomed out, a few
 		// grid squares are only a finger's width.
 		const zoom = editor.getZoomLevel(), near = (page: number, screen: number) => Math.max(page, screen / zoom);
-		const reach = { own: { across: near(GRID * 24, 240), down: near(GRID * 6, 120) }, other: { across: near(GRID * 8, 80), down: near(GRID * 2, 32) } };
+		const reach = { own: { across: near(GRID * 12, 120), down: near(GRID * 3, 60) }, other: { across: near(GRID * 8, 80), down: near(GRID * 2, 32) } };
 		let best: { shape: TLShape; far: number } | undefined;
 		for (const shape of editor.getSortedChildIdsForParent(drag.parentId).map((id) => editor.getShape(id))) {
 			if (!isNode(shape) || shape.type === 'frame' || drag.held.has(short(shape.id))) continue;
@@ -510,7 +510,7 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		const onto = best && short(best.shape.id) !== drag.parent ? best.shape : undefined;
 		const state = mindDragState(editor).get();
 		if (onto) {
-			if (state) mindDragState(editor).set({ ...state, from: onto.id, onto: true });
+			if (state) mindDragState(editor).set({ ...state, from: onto.id, onto: true, slot: undefined });
 			else mindDragState(editor).set({ node: node.id, from: onto.id, onto: true, hidden: [] });
 			return;
 		}
@@ -519,10 +519,16 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		// it stays where it is, a tree of its own.
 		drag.loose = !best;
 		if (drag.loose) {
-			if (state) mindDragState(editor).set({ ...state, from: undefined, onto: false });
+			if (state) mindDragState(editor).set({ ...state, from: undefined, onto: false, slot: undefined });
 			return;
 		}
-		if (state?.onto || !state?.from) mindDragState(editor).set({ ...(state ?? { node: node.id, hidden: [] }), from: long(drag.parent), onto: false });
+		// Where it will land among its siblings, marked between the two it would go between.
+		const column = graph.children(drag.parent).filter((id) => !drag.held.has(id)).flatMap((id) => editor.getShapePageBounds(long(id)) ?? []).sort((a, b) => a.midY - b.midY);
+		const after = column.findIndex((one) => one.midY > at.midY), above = after < 0 ? column.at(-1) : column[after - 1], below = after < 0 ? undefined : column[after];
+		const slot = column.length
+			? { x: Math.min(...column.map((one) => one.minX)), w: Math.max(GRID * 3, Math.min(at.w, Math.max(...column.map((one) => one.w)))), y: above && below ? (above.maxY + below.minY) / 2 : above ? above.maxY + GRID / 2 : below!.minY - GRID / 2 }
+			: undefined;
+		mindDragState(editor).set({ ...(state ?? { node: node.id, hidden: [] }), from: long(drag.parent), onto: false, slot });
 	};
 	const onDragEvent = (info: TLEventInfo) => {
 		if (info.type === 'misc' && (info.name === 'cancel' || info.name === 'interrupt')) return endDrag();
@@ -532,7 +538,8 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 			const ids = editor.getSelectedShapeIds(), node = ids.length === 1 ? editor.getShape(ids[0]) : undefined;
 			if (!isNode(node) || node.type === 'frame' || editor.isShapeOrAncestorLocked(node)) return;
 			if (dragging?.node !== node.id) startDrag(node);
-			followDrag();
+			// After tldraw has moved it for this same move.
+			queueMicrotask(followDrag);
 		} else if (info.name === 'pointer_up' && dragging) {
 			const drag = dragging, onto = mindDragState(editor).get()?.onto;
 			dragging = undefined;
