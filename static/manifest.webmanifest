@@ -1,0 +1,21 @@
+{
+	"id": "/",
+	"name": "Sandtable",
+	"short_name": "Sandtable",
+	"description": "A shared canvas for the things you’ve saved: arrange them on a table together and talk it through.",
+	"start_url": "/tables",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#808080",
+	"theme_color": "#808080",
+	"categories": ["productivity", "social"],
+	"icons": [
+		{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{ "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	],
+	"shortcuts": [
+		{ "name": "Tables", "url": "/tables", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+		{ "name": "Account", "url": "/account", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+	]
+}

@@ -1,10 +1,26 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import Nav from '$lib/components/Nav.svelte';
 	import { Heading, Page, PageHeader, SegmentedPill } from '$lib/components/ui';
 
 	const missing = $derived(page.status === 404);
 	const title = $derived(missing ? 'Nothing at this address' : 'Something went wrong');
+
+	// Reached while offline (a page's data couldn't be fetched): load the page whole, once, so the
+	// service worker can answer with the kept copy or the offline page.
+	onMount(() => {
+		if (page.status < 500 || (navigator.onLine !== false && !page.error?.offline)) return;
+		const key = `offline-retry:${page.url.pathname}`;
+		try {
+			// Not again within a few seconds, so a page that fails as a whole too doesn't reload forever.
+			if (Date.now() - Number(sessionStorage.getItem(key) ?? 0) < 10_000) return;
+			sessionStorage.setItem(key, String(Date.now()));
+		} catch {
+			return;
+		}
+		location.replace(page.url.href);
+	});
 
 	const places = [
 		{ label: 'Sandtable', href: '/', icon: '⏳' },
