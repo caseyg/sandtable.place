@@ -24,6 +24,7 @@
  */
 
 import { build, files, version } from '$service-worker';
+import { logSync } from '$lib/offline-tables';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
@@ -37,10 +38,12 @@ const FONT_HOSTS = new Set(['cdn.tldraw.com', 'use.typekit.net', 'p.typekit.net'
 const KEPT_PAGE = /^\/tables(?:\/[A-Za-z0-9_-]+)?\/?$/;
 /** The table's `updated` a kept page was rendered with, so `keep-pages` fetches only tables changed since. */
 const UPDATED = 'x-sandtable-updated';
+/** When a page was kept, for the offline status page. */
+const KEPT_AT = 'x-sandtable-kept';
 /** static/offline.html, at the address Cloudflare serves it from (it redirects `.html` away, and a redirected response can't answer a navigation). */
 const OFFLINE = '/offline';
 /** Saved on install: what the offline page and an installed app's launch need. */
-const SHELL_FILES = [OFFLINE, ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')))];
+const SHELL_FILES = [OFFLINE, '/offline-status', ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')) || file === '/offline-status.js')];
 /** The build's content-named code and styles. */
 const BUILD = new Set(build.filter((file) => file.startsWith('/_app/immutable/')));
 
@@ -91,6 +94,7 @@ const pageKey = (url: URL) => new URL(url.pathname.replace(/(.)\/$/, '$1'), url.
 async function stamp(response: Response, updated: string | null | undefined): Promise<Response> {
 	const headers = new Headers(response.headers);
 	if (updated) headers.set(UPDATED, updated);
+	headers.set(KEPT_AT, new Date().toISOString());
 	return new Response(await response.blob(), { status: response.status, statusText: response.statusText, headers });
 }
 
@@ -111,6 +115,8 @@ async function page(event: FetchEvent): Promise<Response> {
 		// A kept page was rendered at its address without the trailing slash, and its links to the
 		// site's code are relative to that: send `/tables/x/` on to `/tables/x`, as Sandtable would.
 		if (kept && url.href !== pageKey(url)) return Response.redirect(pageKey(url), 308);
+		if (url.pathname !== '/offline-status') event.waitUntil(logSync({ from: 'worker', what: kept ? 'served-kept-page' : 'served-offline-page', detail: kept ? `${url.pathname}, kept ${kept.headers.get(KEPT_AT) ?? '?'}` : `${url.pathname} ${keepable ? 'was never kept (open it in the app while online)' : 'is not a page that is kept'}` }));
+		if (!kept && url.pathname === '/offline-status') return (await caches.match('/offline-status', { cacheName: SHELL })) ?? Response.error();
 		return kept ?? (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
 	}
 }
@@ -136,6 +142,20 @@ async function font(event: FetchEvent): Promise<Response> {
  */
 sw.addEventListener('message', (event) => {
 	const data = event.data as { type?: string; pages?: { href: string; updated: string }[] } | null;
+	// The offline status page asks what this worker keeps.
+	if (data?.type === 'status') {
+		event.waitUntil(
+			(async () => {
+				const count = async (name: string) => (await (await caches.open(name)).keys()).length;
+				const pages = await caches.open(PAGES);
+				const kept = await Promise.all((await pages.keys()).map(async (request) => ({ path: new URL(request.url).pathname, updated: (await pages.match(request))?.headers.get(UPDATED) ?? null, fetched: (await pages.match(request))?.headers.get(KEPT_AT) ?? null })));
+				const assets = await caches.open(ASSETS);
+				const have = new Set((await assets.keys()).map((request) => new URL(request.url).pathname));
+				event.ports[0]?.postMessage({ version, commit: __COMMIT__, branch: __BRANCH__, build: BUILD.size, buildKept: [...BUILD].filter((file) => have.has(file)).length, shell: await count(SHELL), fonts: await count(FONTS), pages: kept, preload: !!sw.registration.navigationPreload });
+			})()
+		);
+		return;
+	}
 	if (data?.type !== 'keep-pages' || !Array.isArray(data.pages)) return;
 	event.waitUntil(
 		(async () => {

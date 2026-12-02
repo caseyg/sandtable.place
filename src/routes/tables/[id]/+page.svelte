@@ -48,7 +48,7 @@
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
-	import { keepStorage, keepTable, keptTable, mergeCanvases, newerCopy, offlineError, sentTable } from '$lib/offline-tables';
+	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
@@ -337,7 +337,7 @@
 	/** Why the last thing asked of the table (pages of a PDF) couldn't be done. */
 	let postError = $state('');
 	/** Saving is mentioned only while it is under way or has failed. */
-	const statusText = $derived(!editable ? undefined : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'offline' ? 'Offline: kept on this device' : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
+	const statusText = $derived(!editable ? undefined : postError ? postError : status === 'failed' ? 'Couldn’t save' : status === 'offline' ? (narrow ? 'Offline' : 'Offline: kept on this device') : status === 'saving' || status === 'unsaved' ? 'Saving…' : undefined);
 
 	/**
 	 * A finished voice note block, asked of a model: corrected, and placed after the block it follows.
@@ -717,6 +717,7 @@
 			// The owner's table opens with the copy on this device when that is ahead of what the page was given:
 			// changes made offline and not yet sent, or a page kept for offline use from before the last save.
 			if (found.mode === 'owner' && found.user && data.table) await openKept(found.user.id, found.offline);
+			else void logSync({ from: 'page', what: 'opened', table: id, detail: `${found.offline ? 'offline' : 'online'}; ${found.user ? 'signed in as someone else' : 'nobody known as signed in on this device'}: read-only, nothing kept` });
 			// Opened from an invitation that lets it change this table: it saves, but isn't the owner.
 			session = found.mode === 'visitor' && data.pass?.edit && data.pass.csrf ? { mode: 'pass', csrf: data.pass.csrf } : found;
 			if (pending !== undefined && !found.offline) void flush();
@@ -742,6 +743,10 @@
 			if (window.document.visibilityState !== 'hidden' && (status === 'offline' || session?.offline)) void flush();
 		};
 		window.addEventListener('online', reconnected);
+		// The browser may think it's online when Sandtable can't be reached (Wi-Fi without internet): try again now and then.
+		const retry = setInterval(() => {
+			if (status === 'offline') void flush();
+		}, 30_000);
 		window.document.addEventListener('visibilitychange', reconnected);
 		const warn = (event: BeforeUnloadEvent) => {
 			if (status === 'unsaved' || status === 'saving') event.preventDefault();
@@ -755,6 +760,7 @@
 		const leaving = () => void flush().then(nameIfLeft);
 		window.addEventListener('pagehide', leaving);
 		return () => {
+			clearInterval(retry);
 			window.removeEventListener('online', reconnected);
 			window.document.removeEventListener('visibilitychange', reconnected);
 			window.removeEventListener('beforeunload', warn);
@@ -827,8 +833,12 @@
 		const response = await fetch(`/api/tables/${id}`, { credentials: 'same-origin', cache: 'no-store' });
 		if (!response.ok) throw new Error('The table couldn’t be read.');
 		const { table } = (await response.json()) as { table: Table };
-		if (!copy?.base || !copy.synced || table.updated === copy.synced) return doc;
+		if (!copy?.base || !copy.synced || table.updated === copy.synced) {
+			void logSync({ from: 'page', what: 'caught-up', table: id, detail: !copy?.base ? 'no base copy: sending this device’s canvas whole' : 'unchanged on Sandtable since last sync' });
+			return doc;
+		}
 		const merged = mergeCanvases(copy.base, doc, table.document);
+		void logSync({ from: 'page', what: 'merged', table: id, detail: `changed on Sandtable since ${copy.synced} (now ${table.updated}); merged by record` });
 		if (merged !== doc && JSON.stringify(merged) !== JSON.stringify(doc)) api?.adoptVersion(merged);
 		return merged;
 	}
@@ -837,6 +847,7 @@
 	async function openKept(person: string, offline?: boolean) {
 		const kept = await keptTable(person, id);
 		const copy = newerCopy(kept, data.table);
+		void logSync({ from: 'page', what: 'opened', table: id, detail: `${offline ? 'offline' : 'online'}; page from ${data.table?.updated ?? '?'}; device copy: ${!kept ? 'none' : copy ? (copy.unsent ? 'has unsent changes, used' : 'newer, used') : 'not newer'}` });
 		if (copy) {
 			document = copy.document;
 			if (copy.unsent) {
@@ -868,6 +879,7 @@
 			pending ??= () => doc;
 			if (person && offlineError(error)) catchingUp = true;
 			keepReplaced ||= keep || !!person;
+			void logSync({ from: 'page', what: person && offlineError(error) ? 'offline' : 'failed', table: id, detail: `${person ? 'kept on device; ' : 'not kept (not the owner); '}${String((error as Error)?.message ?? error).slice(0, 200)}` });
 			if (person && offlineError(error)) {
 				status = 'offline';
 			} else {
@@ -893,6 +905,7 @@
 		}
 		saving = saveTable(session, id, { document: doc, ...(keep ? { keep } : {}) })
 			.then((saved) => {
+				if (catchingUp) void logSync({ from: 'page', what: 'sent', table: id, detail: `changes kept on the device are on Sandtable (${saved.updated})` });
 				catchingUp = false;
 				// The site may have named the table while it sat open.
 				if (isUntitled({ name }) && !isUntitled(saved)) name = saved.name;
@@ -1325,6 +1338,8 @@
 			onpublish={limited ? undefined : publish}
 			onhistory={limited ? undefined : () => (history ? closeHistory() : void openHistory())}
 			status={statusText}
+			urgent={status === 'offline' || status === 'failed'}
+			onsync={limited ? undefined : () => location.assign('/offline-status')}
 		/>
 	{/if}
 {/snippet}

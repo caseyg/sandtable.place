@@ -16,6 +16,9 @@
 
 const DB_NAME = 'sandtable-offline';
 const TABLES = 'tables';
+/** What happened with saving and the service worker, newest last, for the offline status page (`static/offline-status.js`). */
+const LOG = 'log';
+const LOG_KEEP = 200;
 const WHO_KEY = 'sandtable-who';
 
 export interface KeptTable {
@@ -45,10 +48,11 @@ let opening: Promise<IDBDatabase> | undefined;
 
 function open(): Promise<IDBDatabase> {
 	opening ??= new Promise((resolve, reject) => {
-		const request = indexedDB.open(DB_NAME, 1);
+		const request = indexedDB.open(DB_NAME, 2);
 		request.onupgradeneeded = () => {
 			const db = request.result;
 			if (!db.objectStoreNames.contains(TABLES)) db.createObjectStore(TABLES, { keyPath: 'key' }).createIndex('person', 'person');
+			if (!db.objectStoreNames.contains(LOG)) db.createObjectStore(LOG, { autoIncrement: true });
 		};
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
@@ -197,4 +201,31 @@ export function mergeCanvases(base: unknown, local: unknown, remote: unknown): u
 		if (record !== undefined) store[id] = record;
 	}
 	return { ...local, store };
+}
+
+export interface SyncEvent {
+	at: string;
+	/** Who wrote it: a table page, or the service worker. */
+	from: 'page' | 'worker';
+	/** What happened, in a word or two: `kept`, `sent`, `offline`, `failed`, `merged`, `opened-copy`, `served-kept-page`, `served-offline-page`. */
+	what: string;
+	table?: string;
+	detail?: string;
+}
+
+/** Notes what happened, for the offline status page. Never throws; keeps the last 200. */
+export async function logSync(event: Omit<SyncEvent, 'at'>): Promise<void> {
+	try {
+		const db = await open();
+		const tx = db.transaction(LOG, 'readwrite');
+		const log = tx.objectStore(LOG);
+		log.add({ at: new Date().toISOString(), ...event });
+		const count = await done(log.count());
+		if (count > LOG_KEEP) {
+			const keys = await done(log.getAllKeys(null, count - LOG_KEEP));
+			for (const key of keys) log.delete(key);
+		}
+	} catch {
+		/* No database here. */
+	}
 }

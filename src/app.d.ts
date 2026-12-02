@@ -8,8 +8,16 @@ declare global {
 	/** The tldraw key for branch previews; empty in production builds. See src/lib/tldraw-license.ts. */
 	/** tldraw's key for sandtable.place, from the build variable PUBLIC_TLDRAW_LICENSE_KEY, if the build had one. */
 	const __TLDRAW_LICENSE_KEY__: string;
+	/** The commit and branch this build is of (empty when unknown). */
+	const __COMMIT__: string;
+	const __BRANCH__: string;
 	const __TLDRAW_PREVIEW_LICENSE_KEY__: string;
 	namespace App {
+		interface Error {
+			message: string;
+			/** The page's data couldn't be fetched for want of a connection (`hooks.client.ts`). */
+			offline?: boolean;
+		}
 		interface Locals {
 			/** Who is signed in, if anyone (`hooks.server.ts`). */
 			viewer: Viewer | null;

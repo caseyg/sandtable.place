@@ -10,7 +10,7 @@
 	// Reached while offline (a page's data couldn't be fetched): load the page whole, once, so the
 	// service worker can answer with the kept copy or the offline page.
 	onMount(() => {
-		if (page.status < 500 || navigator.onLine !== false) return;
+		if (page.status < 500 || (navigator.onLine !== false && !page.error?.offline)) return;
 		const key = `offline-retry:${page.url.pathname}`;
 		try {
 			// Not again within a few seconds, so a page that fails as a whole too doesn't reload forever.

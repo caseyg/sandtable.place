@@ -26,6 +26,7 @@
 	<Section title="App">
 		{#if installApp.standalone}
 			<p>You’re using Sandtable as an app on this device. Your latest tables are kept here too, so they open and can be changed without a connection; changes go up when you’re back online.</p>
+			<p><a href="/offline-status" data-sveltekit-reload>See what’s kept and how syncing has gone</a></p>
 		{:else if installApp.available}
 			<p>Install Sandtable on this device to open it from your dock, home screen or app list, in a window of its own, and to open your recent tables without a connection.</p>
 			<div class="actions">
