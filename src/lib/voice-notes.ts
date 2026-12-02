@@ -11,14 +11,14 @@ import { TABLE_ALIGNS, TABLE_COLORS, TABLE_SHAPES, type TableColor, type TableOp
 
 /** What a transcriber says, in the order it says it. */
 export type VoiceEvent =
-	/** The words of what is being said now, so far. Each one replaces the last. */
-	| { type: 'partial'; text: string }
+	/** The words of what is being said now, so far. Each one replaces the last. `whole`: they are the whole turn so far (Flux), not only its latest stretch. */
+	| { type: 'partial'; text: string; whole?: true }
 	/** Those words, settled. */
 	| { type: 'final'; text: string }
 	/** The speaker has probably finished, and may yet carry on: a head start on whatever a pause sets off. */
 	| { type: 'likely' }
-	/** The speaker paused: the block is done. */
-	| { type: 'break' };
+	/** The speaker paused: the block is done. `midTurn`: they didn't, but enough sentences were finished to go on without them (`TurnCutter`). */
+	| { type: 'break'; midTurn?: true };
 
 /** Workers AI model that listens: Deepgram's Flux, which says when a turn of speech has ended. */
 export const VOICE_MODEL = '@cf/deepgram/flux';
@@ -59,8 +59,8 @@ export function sttEvents(message: unknown): VoiceEvent[] {
 		const text = spoken(data.transcript);
 		if (data.event === 'EndOfTurn') return text ? [{ type: 'final', text }, { type: 'break' }] : [{ type: 'break' }];
 		// A turn taken back up after an eager end is still the same turn, its words so far.
-		if (data.event === 'EagerEndOfTurn') return text ? [{ type: 'partial', text }, { type: 'likely' }] : [];
-		if (['Update', 'StartOfTurn', 'TurnResumed'].includes(data.event)) return text ? [{ type: 'partial', text }] : [];
+		if (data.event === 'EagerEndOfTurn') return text ? [{ type: 'partial', text, whole: true }, { type: 'likely' }] : [];
+		if (['Update', 'StartOfTurn', 'TurnResumed'].includes(data.event)) return text ? [{ type: 'partial', text, whole: true }] : [];
 		return [];
 	}
 	if (data.type === 'UtteranceEnd') return [{ type: 'break' }];
@@ -85,6 +85,83 @@ export function hear(block: SpokenBlock, event: VoiceEvent): { block: SpokenBloc
 	if (event.type === 'final') return { block: { settled: joinSpoken(block.settled, event.text), partial: '' }, done: false };
 	const settled = blockText(block);
 	return { block: { settled, partial: '' }, done: !!settled };
+}
+
+/**
+ * Words a long turn has to reach, in whole sentences, before they are let go as a passage of their
+ * own while the speaker carries on: about five seconds of speech. Below it, sentences wait for the pause.
+ */
+export const VOICE_CUT_WORDS = 12;
+
+const words_ = (text: string) => spoken_(text).split(' ').filter(Boolean);
+
+/** What is left of `text` once as many words as `head` has are taken from its start (Flux may re-hear a word of it, so it goes by count). */
+export function afterHead(text: string, head: string): string {
+	const all = words_(text), taken = words_(head);
+	return all.slice(Math.min(taken.length, all.length)).join(' ');
+}
+
+/** Words a run-on sentence has to reach before it is let go at a clause instead (`finishedSentences`). */
+export const VOICE_CLAUSE_WORDS = 20;
+const CLAUSE_JOIN = /^(?:and|but|so|then|because|which|or)$/i;
+
+/**
+ * The finished sentences at the start of a turn still being spoken, when they are long enough to be
+ * a passage (`least` words) and something has been said after them: a full stop at the very end
+ * may yet be taken back, one with words after it rarely is. Speech runs on, and a sentence can go
+ * for fifteen seconds before Flux gives it a full stop, so without one a clause will do once there
+ * are `clause` words: up to a comma that "and", "but", "so" and the like follow. `null` while there is neither.
+ */
+export function finishedSentences(text: string, least = VOICE_CUT_WORDS, clause = VOICE_CLAUSE_WORDS): string | null {
+	const all = words_(text);
+	// The last word that ends a sentence and has another word after it.
+	let ended = -1;
+	for (let at = all.length - 2; at >= 0; at--) {
+		if (!/[.?!]["”’)]?$/.test(all[at]) || /^(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e)\.$/i.test(all[at])) continue;
+		if (at + 1 >= least) return all.slice(0, at + 1).join(' ');
+		ended = at;
+		break;
+	}
+	// The last comma before a joining word, in the sentence still going, with a word after the join.
+	for (let at = all.length - 3; at > ended; at--) {
+		if (!/,$/.test(all[at]) || !CLAUSE_JOIN.test(all[at + 1].replace(/[^\p{L}]/gu, ''))) continue;
+		return at - ended >= clause ? all.slice(0, at + 1).join(' ').replace(/,$/, '') : null;
+	}
+	return null;
+}
+
+/**
+ * Lets a long turn go a few sentences at a time. Flux ends a turn only at a pause, so someone thinking
+ * aloud without stopping wrote one growing draft, and nothing was tidied or placed until they stopped
+ * (36 seconds, on Casey's table on 2026-12-01). Fed the transcriber's events, this passes them on, and
+ * when a turn's finished sentences reach `VOICE_CUT_WORDS` (seen the same in two updates in a row, so
+ * a full stop Flux is about to take back isn't trusted) it settles them as a passage of their own, a
+ * `final` and a `break`, and goes on with the rest. Later words of the same turn come with those
+ * sentences taken off. Only for a transcriber that reports the whole turn each time (`whole`).
+ */
+export class TurnCutter {
+	#taken = '';
+	#seen = '';
+	constructor(private least = VOICE_CUT_WORDS) {}
+
+	feed(event: VoiceEvent): VoiceEvent[] {
+		if (event.type === 'break') {
+			this.#taken = this.#seen = '';
+			return [event];
+		}
+		if (event.type === 'likely') return [event];
+		const text = this.#taken ? afterHead(event.text, this.#taken) : spoken_(event.text);
+		if (event.type === 'final' || !event.whole) return [{ ...event, text }];
+		const head = finishedSentences(text, this.least);
+		if (!head || head !== this.#seen) {
+			this.#seen = head ?? '';
+			return [{ ...event, text }];
+		}
+		this.#seen = '';
+		this.#taken = joinSpoken(this.#taken, head);
+		const rest = afterHead(text, head);
+		return [{ type: 'final', text: head }, { type: 'break', midTurn: true }, ...(rest ? [{ type: 'partial' as const, text: rest, whole: true as const }] : [])];
+	}
 }
 
 /* Rich text: tldraw keeps a text block's words as a TipTap document, paragraphs of text runs. */
@@ -536,7 +613,31 @@ const NEW_TOPIC = new RegExp(`^${LEAD}(?:(?:start|begin|make)(?: a)? )?new (?:to
  * model reads and so most of how long it takes.
  */
 const COMMANDISH = /\b(?:connect\w*|link\w*|unlink\w*|join|draw\w*|add\w*|put|place|move\w*|arrange\w*|lay(?:ing)? (?:it |them |this |these )?out|align\w*|distribute|colou?r\w*|red|orange|yellow|green|blue|violet|purple|grey|gray|black|white|delete\w*|remove\w*|erase|scratch|forget|never ?mind|undo|redo|rename\w*|reword\w*|call (?:it|that|this)|make (?:it|that|this|them|these|those|a|an|the)|turn (?:it|that|this|them|these|those|the|all|into)|change\w*|replace\w*|select\w*|group\w*|frame\w*|heading\w*|title|sticky|stickies|block\w*|arrows?|lines?|circle\w*|ellipse|box\w*|square\w*|rectangle\w*|shape\w*|flip\w*|reverse\w*|clean ?up|tidy|actually|i meant|instead|strike|drop the|take out|under (?:it|that|this|the)|off of|branch(?:es)? off|bigger|smaller|wider|left of|right of|above|below|next to|beside|between|capitals?|uppercase|lowercase|case)\b/i;
-export const mightCommand = (text: string) => COMMANDISH.test(text);
+/** A clause that starts like a request to the canvas: a command verb first, after any filler, or after "can you", "please", "let's". */
+const LEAD_FILLER = '(?:(?:okay|ok|alright|so|and|now|then|um|uh|oh|yeah|cool|also|just|right|well)\\b[\\s,]*)*';
+const ASKS = '(?:(?:can|could|would|will) you|please|let(?:\'s| us)|go ahead and|i (?:want|need|would like|\'d like) you to)\\s+';
+const VERBS = '(?:connect|link|unlink|join|draw|add|put|place|move|arrange|lay|align|distribute|colou?r|make|turn|change|replace|rename|reword|delete|remove|erase|select|group|frame|flip|reverse|clean|tidy|undo|redo|strike|drop|take|create|label|call|scratch|forget|swap|switch|convert)\\b';
+const ASKED = new RegExp(`^${LEAD_FILLER}(?:${ASKS})?${VERBS}`, 'i');
+const ASKED_INSIDE = new RegExp(`\\b${ASKS}${VERBS}`, 'i');
+const TAKEN_BACK = /\b(?:scratch that|never ?mind|forget (?:that|it)|i meant|actually,? (?:make|call|change|it should|no)|undo|redo)\b/i;
+/** Up to this many words, any command word sends the command instructions; a longer passage has to ask for something. */
+const SHORT_ASK = 12;
+
+/**
+ * Whether a passage could hold a command, as `COMMANDISH` says. A long passage of someone thinking
+ * aloud nearly always has one of its words in it ("add", "make", "below", "square"), and the command
+ * instructions are most of what a model reads: three times the words, twice as long to answer, on
+ * Casey's tables (2026-12-02). So past `SHORT_ASK` words a passage has to ask: a sentence or clause
+ * that starts with a command verb ("connect these two", "and make it red"), a request
+ * ("can you connect these two"), or something taken back.
+ */
+export function mightCommand(text: string): boolean {
+	if (!COMMANDISH.test(text)) return false;
+	const said = spoken_(text).replace(/[‘’]/g, "'");
+	if (said.split(' ').length <= SHORT_ASK) return true;
+	if (TAKEN_BACK.test(said) || ASKED_INSIDE.test(said)) return true;
+	return said.split(/[.?!;:,]+\s*|\s+(?=(?:and|then|so|but)\s)/i).some((clause) => ASKED.test(clause.trim()));
+}
 
 export function steerCommand(text: string): SteerCommand | null {
 	const said = spoken_(text).replace(/[‘’]/g, "'");
@@ -902,7 +1003,7 @@ export function refinePrompt(request: VoiceRefineRequest): { system: string; use
 	const besides = commands ? ' Leave out only the part that is a command (below) and keep everything said besides it, small talk included: of "okay cool so this is a new block can you connect these two" the text is "Okay, cool. So this is a new block." It is "" only when the whole passage is a command.' : '';
 	const fields = [
 		request.map
-			? `"map": the passage as branches of a mind map, a list of {"text","under"}, one entry for each idea in it. "text" is the idea in the speaker’s own words, kept whole: everything they said about it, in their order, so it still reads as what they meant, often a full sentence. Take out only filler and false starts ("um", "like", "you know", "okay so", a sentence started twice) and talk about the talking ("I wonder if", "I feel like", "I want to say"); never boil an idea down to a few key words, and never leave out a reason, example or detail they gave. Sentence case, with no full stop. "I feel like I’m doing classic yak shaving, like doing everything besides the work" is "Doing classic yak shaving, everything besides the work"; "yeah I wonder if we can speed that up maybe by using like a quicker model" is "Speed that up, maybe by using a quicker model". Fix speech-to-text mistakes (judge by the context). Add no idea the speaker did not say. "under" is what the idea hangs from: the id of the listed item that is its topic; or the place in this same list of an earlier entry (0 is the first); or null for a new subject. A passage that names a topic and says things about it is the topic first, then each thing under it: "a couple things I want to do are revise the homepage and publish some posts" is [{"text":"Things I want to do","under":null},{"text":"Revise the homepage","under":0},{"text":"Publish some posts","under":0}]. A passage that is one thought stays one entry, however long. Points about one topic hang side by side from that topic and never in a chain from one another: said next, "I also want to keep my journal updated" is one entry under the listed "Things I want to do". Hang an entry from the note said just before only when it is a detail of that very note; when it is another point of the same kind, it hangs from what that note hangs from (the mind map so far shows what hangs from what). An idea about something already listed is never written again: hang the new point from that item’s id ("Alfama is hilly though", with "Alfama" listed, is the one entry {"text":"Hilly though","under":the id of Alfama}). null is rare after the first passage: a new aspect of what the whole voice note is about ("where to stay", "things to do", when the first note is "Trip to Lisbon") hangs from that first, overall topic, and only an idea that has nothing to do with anything listed is null. One idea is one entry: do not break a phrase into fragments ("planning the trip to Lisbon in March" is the single entry "Trip to Lisbon in March").${request.focus ? ' The item marked "(adding here)" is where the speaker is working: an idea that names no other topic hangs from it when it is a point about it, or from what that item itself hangs from when it is another point of the same kind. A passage that carries on ("I also want to…", "and another thing", "plus", "oh and") is more of the same: its ideas hang there too, never null.' : ''}${besides.replace('It is ""', 'It is []').replace('the text is "Okay, cool. So this is a new block."', 'the map is [{"text":"New block","under":null}]')}`
+			? `"map": the passage as branches of a mind map, a list of {"text","under"}, one entry for each idea in it. "text" is the idea in the speaker’s own words, kept whole: everything they said about it, in their order, so it still reads as what they meant, often a full sentence. Take out only filler and false starts ("um", "like", "you know", "okay so", a sentence started twice) and talk about the talking ("I wonder if", "I feel like", "I want to say"); never boil an idea down to a few key words, and never leave out a reason, example or detail they gave. Sentence case, with no full stop. "I feel like I’m doing classic yak shaving, like doing everything besides the work" is "Doing classic yak shaving, everything besides the work"; "yeah I wonder if we can speed that up maybe by using like a quicker model" is "Speed that up, maybe by using a quicker model". Fix speech-to-text mistakes (judge by the context). Add no idea the speaker did not say. "under" is what the idea hangs from: the id of the listed item that is its topic; or the place in this same list of an earlier entry (0 is the first); or null for a new subject. A passage that names a topic and says things about it is the topic first, then each thing under it: "a couple things I want to do are revise the homepage and publish some posts" is [{"text":"Things I want to do","under":null},{"text":"Revise the homepage","under":0},{"text":"Publish some posts","under":0}]. A passage that is one thought stays one entry, however long. Points about one topic hang side by side from that topic and never in a chain from one another: said next, "I also want to keep my journal updated" is one entry under the listed "Things I want to do". Hang an entry from the note said just before only when it is a detail of that very note; when it is another point of the same kind, it hangs from what that note hangs from (the mind map so far shows what hangs from what). An idea about something already listed is never written again: hang the new point from that item’s id ("Alfama is hilly though", with "Alfama" listed, is the one entry {"text":"Hilly though","under":the id of Alfama}). null is rare after the first passage: a new aspect of what the whole voice note is about ("where to stay", "things to do", when the first note is "Trip to Lisbon") hangs from that first, overall topic, and only an idea that has nothing to do with anything listed is null. One idea is one entry: do not break a phrase into fragments ("planning the trip to Lisbon in March" is the single entry "Trip to Lisbon in March"). A list of things said one after another ("apples, pears, plums", "one, two, three") is an entry for each thing, side by side under what the list is of; a list with its topic named ("things to pack are socks, a charger and a book") is the topic, then each thing under it.${request.focus ? ' The item marked "(adding here)" is where the speaker is working: an idea that names no other topic hangs from it when it is a point about it, or from what that item itself hangs from when it is another point of the same kind. A passage that carries on ("I also want to…", "and another thing", "plus", "oh and") is more of the same: its ideas hang there too, never null.' : ''}${besides.replace('It is ""', 'It is []').replace('the text is "Okay, cool. So this is a new block."', 'the map is [{"text":"New block","under":null}]')}`
 			: request.correct && !request.split
 			? `"text": the passage with speech-to-text mistakes fixed: misheard or split words (judge by the context), punctuation, capitals, and filler (um, uh, a sentence started twice) taken out. Keep the speaker’s own words, order, language and meaning. Do not shorten, summarise, add or rephrase.${besides}`
 			: request.correct
@@ -1026,7 +1127,67 @@ function mapBranches(value: unknown[], request: VoiceRefineRequest): { text: str
 		placed.push(branches.length);
 		branches.push({ text, under });
 	}
-	return branches;
+	return splitLists(branches);
+}
+
+/** Words an item of a spoken list has at most: "apple", "the tile museum". Longer, it is a thought, not an item. */
+const LIST_ITEM_WORDS = 5;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * A branch that is a spoken list, as its items: "Apple, beer, banana, orange" is four, and "Fruit:
+ * apples, pears and plums" is "Fruit" with three under it. Three items or more, each a few words; a
+ * sentence with commas in it is left whole. `null` when it isn't one.
+ */
+export function listParts(text: string): { topic?: string; items: string[] } | null {
+	const intro = /^([^:,]{2,60}):\s*(.+)$/.exec(text);
+	const body = intro ? intro[2] : text;
+	const clean = (part: string) => part.replace(/^(?:and|or)\s+/i, '').replace(/[.!?]+$/, '').trim();
+	const commas = body.split(/\s*[,;]\s*/).map(clean).filter(Boolean);
+	const last = commas.length ? commas[commas.length - 1].split(/\s+(?:and|or|&)\s+/i).map(clean).filter(Boolean) : [];
+	const parts = [...commas.slice(0, -1), ...last];
+	const size = (part: string) => part.split(/\s+/).length;
+	// Three things set off by commas, or two and an "and" when each is a word or two ("apples, pears and plums", not "stay in Alfama, near the old town and the river").
+	const list = commas.length >= 3 ? parts.every((part) => size(part) <= LIST_ITEM_WORDS) : commas.length === 2 && last.length === 2 && parts.every((part) => size(part) <= 2);
+	return list ? { ...(intro ? { topic: intro[1].trim() } : {}), items: parts.map(capital) } : null;
+}
+
+/**
+ * A passage that is a spoken list, as its parts, for when no model maps it (cleanup off, or no
+ * answer in time). Casey, 2026-12-02: "None of the lists got turned into nodes" with cleanup off.
+ * `text` is the passage's own block (the topic, or the first item); with a topic the rest hang
+ * under it, without one (`siblings`) they hang beside it, from what it hangs from.
+ */
+export function listSplit(text: string): { text: string; more: string[]; siblings: boolean } | null {
+	const list = listParts(text);
+	if (!list) return null;
+	if (list.topic) return { text: capital(list.topic), more: list.items, siblings: false };
+	const [first, ...rest] = list.items;
+	return { text: first, more: rest, siblings: true };
+}
+
+/**
+ * The model's branches with each spoken list let out into its items, side by side where the list
+ * hung (or under its topic). Casey, 2026-12-02: a list said aloud should become its parts, and the
+ * model kept "Apple, beer, banana, orange" as one node. Places among the branches are renumbered.
+ */
+function splitLists(branches: { text: string; under: string | number | null }[]): { text: string; under: string | number | null }[] {
+	const out: { text: string; under: string | number | null }[] = [];
+	// Where each branch went: its first new place, which what hung from it now hangs from.
+	const moved: number[] = [];
+	for (const branch of branches) {
+		const under = typeof branch.under === 'number' ? moved[branch.under] ?? null : branch.under;
+		const list = listParts(branch.text);
+		moved.push(out.length);
+		// A list that hangs from nothing would be its items loose on the table: it stays one note.
+		if (!list || (!list.topic && under === null)) { out.push({ text: branch.text, under }); continue; }
+		if (list.topic) {
+			const topic = out.length;
+			out.push({ text: capital(list.topic), under });
+			for (const item of list.items) out.push({ text: item, under: topic });
+		} else for (const item of list.items) out.push({ text: item, under });
+	}
+	return out.slice(0, 24);
 }
 
 /** A model's reply as an answer. Whatever can't be trusted falls back: the words as heard, no opinion on what it follows, nothing done. */

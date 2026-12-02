@@ -6,6 +6,7 @@
 	import { keptTable, knownPerson } from '$lib/offline-tables';
 	import { siteLicenseKey } from '$lib/tldraw-license';
 	import type { Table } from '$lib/tables';
+	import { cleanAiChoice, type AiChoice } from '$lib/ai-features';
 	import type { PageData } from '../[id]/$types';
 	import TablePage from '../[id]/+page.svelte';
 
@@ -15,6 +16,27 @@
 	 */
 	let data = $state<PageData | null>(null);
 	let problem = $state('');
+
+	/*
+	 * Which AI features work here. A new table has only its owner, so it is the owner's own choice: as last
+	 * known on this device at once, then as Sandtable says. Without it a new table opened with no microphone
+	 * until it was reloaded at its real address (Casey, 2026-12-02).
+	 */
+	const AI_KEPT = 'sandtable:ai-choice';
+	function keptAi(): AiChoice {
+		try { return cleanAiChoice(JSON.parse(localStorage.getItem(AI_KEPT) ?? 'null')); } catch { return {}; }
+	}
+	async function freshAi(): Promise<AiChoice | null> {
+		try {
+			const answer = await fetch('/api/account/ai', { headers: { accept: 'application/json' } });
+			if (!answer.ok) return null;
+			const choice = cleanAiChoice(((await answer.json()) as { choice?: unknown }).choice);
+			try { localStorage.setItem(AI_KEPT, JSON.stringify(choice)); } catch { /* private window */ }
+			return choice;
+		} catch {
+			return null;
+		}
+	}
 
 	onMount(async () => {
 		const id = page.url.searchParams.get('id') ?? '';
@@ -33,7 +55,10 @@
 			return;
 		}
 		const table: Table = { id, owner: person.id, name: copy.name ?? 'Untitled table', created: copy.changed, updated: copy.changed, count: 0, preview: [], document: copy.document, published: copy.published ?? false };
-		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: {}, tldrawKey: siteLicenseKey() } as unknown as PageData;
+		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: keptAi(), tldrawKey: siteLicenseKey() } as unknown as PageData;
+		const fresh = await freshAi();
+		// In place: a new `data` would open the page afresh.
+		if (fresh && data) data.ai = fresh;
 	});
 </script>
 

@@ -57,6 +57,9 @@ export const RAMBLE_MAP = [
 	'i also want to keep my journals updated'
 ];
 
+/** Thinking aloud in one breath, as Flux hears it: one long turn, punctuated, with no pause until the end. */
+export const ONE_BREATH = 'Planning the trip to Lisbon in March. We should stay somewhere in Alfama, near the old town and the river. Things to do are the tile museum, the tram up the hill, and a day in Sintra. The budget is about two thousand for the week, flights included.';
+
 /** What new notes are, chosen aloud: stickies, then text, then whichever each is added from. */
 export const SHAPES = [
 	'workshop ideas',
@@ -142,6 +145,34 @@ export function scriptedSource(passages: string[] = SPOKEN, pace = 90): VoiceSou
 	};
 }
 
+/** A transcriber like Flux: each passage is one turn, reported whole as it grows, and ended by a pause. */
+export function scriptedTurns(passages: string[] = [ONE_BREATH], pace = 170): VoiceSource {
+	return {
+		name: 'script',
+		async start(listener) {
+			let stopped = false;
+			void (async () => {
+				const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+				for (const passage of passages) {
+					const words = passage.split(' ');
+					for (let count = 1; count <= words.length && !stopped; count++) {
+						listener.onevent({ type: 'partial', text: words.slice(0, count).join(' '), whole: true });
+						listener.onlevel?.(0.3 + 0.5 * Math.abs(Math.sin(count)));
+						await wait(pace);
+					}
+					if (stopped) return;
+					listener.onevent({ type: 'final', text: passage });
+					listener.onevent({ type: 'break' });
+					listener.onlevel?.(0.05);
+					await wait(pace * 6);
+				}
+				if (!stopped) listener.onend();
+			})();
+			return () => { stopped = true; };
+		}
+	};
+}
+
 /** The stand-in's ear for the requests in `COMMANDS`: what each asks, as operations on the blocks spoken so far. */
 function scriptedCommand(request: VoiceRefineRequest): { text: string; ops: VoiceOp[] } | undefined {
 	const table = request.table;
@@ -178,6 +209,20 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 		if (heard.includes('yak shaving')) return { text: 'Classic yak shaving', follows: named('working on'), more: ['Everything besides the work'], hangs: [0], usage };
 		if (heard.includes('couple things')) return { text: 'Things I want to do', follows: null, more: ['Revise the homepage', 'Publish some posts'], hangs: [0, 0], usage };
 		if (heard.includes('keynote and a panel')) return { text: 'The speakers', more: ['A keynote', 'A panel'], hangs: [0, null], usage };
+		// The one-breath trip, whether it comes as one passage or a few sentences at a time.
+		if (heard.includes('lisbon') || heard.includes('alfama') || heard.includes('tile museum') || heard.includes('budget')) {
+			const trip = named('lisbon');
+			const notes: string[] = [], hangs: (string | number | null)[] = [];
+			const add = (text: string, under: string | number | null) => { notes.push(text); hangs.push(under); };
+			if (heard.includes('lisbon')) add('Trip to Lisbon in March', null);
+			const top = heard.includes('lisbon') ? 0 : trip;
+			if (heard.includes('alfama')) add('Stay in Alfama, near the old town and the river', top);
+			if (heard.includes('tile museum')) { const at = notes.length; add('Things to do', top); add('The tile museum', at); add('The tram up the hill', at); add('A day in Sintra', at); }
+			if (heard.includes('budget')) add('Budget about 2,000 for the week, flights included', top);
+			const [text, ...more] = notes;
+			const first = hangs[0];
+			return { text, follows: typeof first === 'string' ? first : null, ...(more.length ? { more, hangs: hangs.slice(1) } : {}), usage };
+		}
 		if (heard.includes('journals')) return { text: 'Keep my journals updated', follows: named('things i want to do'), usage };
 	}
 	// The convert story's notes each hang from its topic.
