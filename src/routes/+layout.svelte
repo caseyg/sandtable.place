@@ -49,6 +49,9 @@
 	});
 	// Opening a table zooms its card into the board; leaving shrinks it back (`$lib/page-transitions`).
 	usePageTransitions();
+
+	/** On a preview build (any branch but main), which commit it is, so a test is known to be on the right version. */
+	const preview = __BRANCH__ && __BRANCH__ !== 'main' ? __COMMIT__ : '';
 </script>
 
 <svelte:head>
@@ -59,7 +62,25 @@
 
 {@render children?.()}
 
+{#if preview}<div class="preview-build" title="Preview of {__BRANCH__}">Preview · {preview}</div>{/if}
+
 {#if syncing && !openTable() && page.url.pathname !== '/offline-status'}<SyncStatus />{/if}
 
 <!-- Other people's cursors on this page, and chat by your own (press C). -->
 <CursorPresence />
+
+<style>
+	/* Small and out of the way: in the bottom corner, below the toolbars, never in the way of a tap. */
+	.preview-build {
+		position: fixed;
+		bottom: env(safe-area-inset-bottom, 0px);
+		left: 2px;
+		z-index: 9999;
+		pointer-events: none;
+		padding: 1px 6px;
+		border-radius: 999px;
+		font: 600 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+		color: #fff;
+		background: rgb(232 89 12 / 0.75);
+	}
+</style>
