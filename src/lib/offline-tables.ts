@@ -18,7 +18,7 @@ import { newTableId } from './tables';
 
 const DB_NAME = 'sandtable-offline';
 const TABLES = 'tables';
-/** What happened with saving and the service worker, newest last, for the offline status page (`static/offline-status.js`). */
+/** What happened with saving and the service worker, newest last, for the Offline page (`src/routes/offline-status`). */
 const LOG = 'log';
 const LOG_KEEP = 200;
 /** What each table in the list says, for searching it as you type, also offline (`$lib/table-words`). */
@@ -376,5 +376,16 @@ export async function logSync(event: Omit<SyncEvent, 'at'>): Promise<void> {
 		}
 	} catch {
 		/* No database here. */
+	}
+}
+
+/** What happened, newest first, for the Offline page. */
+export async function syncLog(limit = 60): Promise<SyncEvent[]> {
+	try {
+		const db = await open();
+		const all = (await done(db.transaction(LOG).objectStore(LOG).getAll())) as SyncEvent[];
+		return all.slice(-limit).reverse();
+	} catch {
+		return [];
 	}
 }

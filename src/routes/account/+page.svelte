@@ -8,6 +8,7 @@
 	import type { AiChoice } from '$lib/ai-features';
 	import { Button, ConfirmDialog, Notice, Page, PageHeader, ProgressBar, TextField } from '$lib/components/ui';
 	import Section from '$lib/components/ui/Section.svelte';
+	import { knownPerson, unsentTables } from '$lib/offline-tables';
 	import { addPasskey, passkeyError, passkeysSupported, removePasskey, signOut, type PasskeySummary } from '$lib/account-client';
 	import { SOURCES, type SourceId, type SourceLinkView, type SourceScope } from '$lib/source-links';
 	import { formatDollars, formatDuration, type SourceEstimate } from '$lib/source-estimate';
@@ -191,6 +192,11 @@
 	}
 
 	async function leave() {
+		// Signing out takes this person's tables off the device too (`forgetDevice`), so ask first if
+		// some changes haven't reached Sandtable yet: they'd be lost.
+		const person = knownPerson();
+		const waiting = person ? await unsentTables(person.id) : [];
+		if (waiting.length && !confirm(`${waiting.length === 1 ? '1 table has' : `${waiting.length} tables have`} changes that haven’t reached Sandtable yet. Signing out removes them from this device. Sign out anyway?`)) return;
 		await signOut().catch(() => {});
 		location.assign('/');
 	}

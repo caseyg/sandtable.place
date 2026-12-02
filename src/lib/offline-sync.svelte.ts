@@ -51,6 +51,25 @@ const hasThings = (canvas: unknown) =>
       ?.store ?? {},
   ).some((record) => record?.typeName === "shape");
 
+/** The steps sending a table goes through, in words, for the Offline page's outbox. */
+export const MADE_STEPS = ["Kept on this device", "Reaching Sandtable", "Making it on Sandtable", "Sent"];
+export const CHANGED_STEPS = [
+  "Kept on this device",
+  "Reaching Sandtable",
+  "Getting the latest from Sandtable",
+  "Merging with changes made there",
+  "Saving to Sandtable",
+  "Telling anyone on a call",
+  "Sent",
+];
+
+/** Where sending one table has got to: `done` steps of `steps` are finished; `failed` says why it stopped. */
+export interface SendState {
+  steps: string[];
+  done: number;
+  failed?: string;
+}
+
 class OfflineSync {
   /** Whether Sandtable answered the last time it was asked; null before it has been. */
   reachable = $state<boolean | null>(null);
@@ -59,6 +78,8 @@ class OfflineSync {
   sending = $state(false);
   /** While sending: how many of how many tables have gone. */
   progress = $state({ done: 0, of: 0 });
+  /** Each table's way through sending, by table id, while sending and after (until the next try). */
+  tables = $state<Record<string, SendState>>({});
   /** Sent this many a moment ago: shown briefly. */
   sent = $state(0);
   #skip: () => string | null = () => null;
@@ -139,6 +160,8 @@ class OfflineSync {
     ]);
     if (!session || session.offline) {
       this.reachable = false;
+      // Not a failure: each waits for a connection (the Offline page says so).
+      for (const copy of waiting) delete this.tables[copy.table];
       return;
     }
     this.reachable = true;
@@ -148,6 +171,15 @@ class OfflineSync {
     if (!sending.length) return;
     this.sending = true;
     this.progress = { done: 0, of: sending.length };
+    for (const copy of sending)
+      this.tables[copy.table] = {
+        steps: copy.local ? MADE_STEPS : CHANGED_STEPS,
+        done: 2,
+      };
+    const step = (table: string, done: number) => {
+      const state = this.tables[table];
+      if (state) state.done = done;
+    };
     let sent = 0;
     try {
       for (const copy of sending) {
@@ -156,6 +188,7 @@ class OfflineSync {
             TABLE_TIMEOUT,
             (async () => {
               if (copy.local) {
+                step(copy.table, 2);
                 const made = await sendLocalTable(
                   person.id,
                   copy.table,
@@ -163,6 +196,7 @@ class OfflineSync {
                     createTable(session, name, document, id),
                 );
                 if (made) {
+                  step(copy.table, 4);
                   sent++;
                   // Made untitled: Sandtable names it from what is on it, as it does a table left untitled.
                   if (made.count || hasThings(copy.document))
@@ -171,7 +205,7 @@ class OfflineSync {
                 return;
               }
               const now = await keptTable(person.id, copy.table);
-              if (!now?.unsent) return;
+              if (!now?.unsent) return step(copy.table, CHANGED_STEPS.length);
               const response = await fetch(`/api/tables/${copy.table}`, {
                 credentials: "same-origin",
                 cache: "no-store",
@@ -180,10 +214,12 @@ class OfflineSync {
               if (!response.ok)
                 throw new Error(`Sandtable answered ${response.status}`);
               const { table } = (await response.json()) as { table: Table };
+              step(copy.table, 3);
               const merged =
                 now.base && now.synced && table.updated !== now.synced
                   ? mergeCanvases(now.base, now.document, table.document)
                   : now.document;
+              step(copy.table, 4);
               const saved = await saveTable(session, copy.table, {
                 document: merged,
                 keep: true,
@@ -194,6 +230,7 @@ class OfflineSync {
                 now.document,
                 saved.updated,
               );
+              step(copy.table, 5);
               if (now.base)
                 await sendToLiveCall(copy.table, now.base, now.document);
               void logSync({
@@ -202,6 +239,7 @@ class OfflineSync {
                 table: copy.table,
                 detail: `from ${location.pathname}${merged !== now.document ? "; merged with changes made on Sandtable since" : ""} (${saved.updated})`,
               });
+              step(copy.table, CHANGED_STEPS.length);
               if (hasThings(merged))
                 nameOnLeave(session, { id: copy.table, name: saved.name });
               sent++;
@@ -209,6 +247,11 @@ class OfflineSync {
           );
           this.progress = { ...this.progress, done: this.progress.done + 1 };
         } catch (error) {
+          const state = this.tables[copy.table];
+          if (state)
+            state.failed = offlineError(error)
+              ? "Lost the connection"
+              : String((error as Error)?.message ?? error).slice(0, 120);
           void logSync({
             from: "page",
             what: offlineError(error) ? "offline" : "failed",

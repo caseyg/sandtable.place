@@ -21,7 +21,7 @@
 	const items = $derived<ActionItem[]>([
 		...(onpublish ? [{ value: 'publish', label: published ? 'Unpublish' : 'Publish', icon: 'globe' as const }] : []),
 		...(onhistory ? [{ value: 'history', label: 'History', icon: 'history' as const }] : []),
-		...(onsync ? [{ value: 'sync', label: 'Offline and sync', icon: 'status' as const }] : [])
+		...(onsync ? [{ value: 'sync', label: 'Offline', icon: 'status' as const }] : [])
 	]);
 
 	function act(value: string) {

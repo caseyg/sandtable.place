@@ -45,7 +45,7 @@ const OFFLINE = '/offline';
 /** Saved on install: what the offline page and an installed app's launch need. */
 /** The page for tables made on this device without a connection (`routes/tables/draft`), the same for each. */
 const DRAFT = '/tables/draft';
-const SHELL_FILES = [OFFLINE, '/offline-status', DRAFT, ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')) || file === '/offline-status.js')];
+const SHELL_FILES = [OFFLINE, '/offline-status', DRAFT, ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')))];
 /** The build's content-named code and styles. */
 const BUILD = new Set(build.filter((file) => file.startsWith('/_app/immutable/')));
 
