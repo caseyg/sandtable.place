@@ -122,6 +122,10 @@
 	// Thinking aloud without pausing: one long turn, let go a few sentences at a time.
 	const oneBreath = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedTurns()], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	oneBreath.arrange = true;
+	// Lists said with cleanup off: no model maps them, and each still becomes its parts.
+	const listsAloud = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['groceries for the week', 'apples, bananas, pears, oranges', 'one, two, three, four'])], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	listsAloud.arrange = true;
+	listsAloud.correct = false;
 	// What new notes are, changed aloud as the map grows.
 	const shaping = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(SHAPES)], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	shaping.arrange = true;
@@ -892,6 +896,19 @@ Each morning starts with a short demo, then people work on their own sites.
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
 			voice={{ status: oneBreath.status, level: oneBreath.level, notice: oneBreath.notice, correct: oneBreath.correct, arrange: oneBreath.arrange, commands: oneBreath.commands, did: oneBreath.did, thinking: oneBreath.thinking > 0, usage: oneBreath.usageView, words: oneBreath.words, shape: oneBreath.shape }}
 			onvoice={oneBreath.toggle} onvoicecorrect={(on) => (oneBreath.correct = on)} onvoicearrange={(on) => (oneBreath.arrange = on)} onvoicecommands={(on) => (oneBreath.commands = on)} onvoicemeter={(on) => (oneBreath.meter = on)} onvoicewords={(words) => (oneBreath.words = words)} onvoiceshape={(shape) => (oneBreath.shape = shape)}
+		/>
+	</div>
+</Story>
+
+<!-- Lists said with cleanup off, on a mind map: each list becomes a node for each thing, side by side. -->
+<Story asChild name="Voice lists, cleanup off">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onvoicemindmap} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: listsAloud.status, level: listsAloud.level, notice: listsAloud.notice, correct: listsAloud.correct, arrange: listsAloud.arrange, commands: listsAloud.commands, did: listsAloud.did, thinking: listsAloud.thinking > 0, usage: listsAloud.usageView, words: listsAloud.words, shape: listsAloud.shape }}
+			onvoice={listsAloud.toggle} onvoicecorrect={(on) => (listsAloud.correct = on)} onvoicearrange={(on) => (listsAloud.arrange = on)} onvoicecommands={(on) => (listsAloud.commands = on)} onvoicemeter={(on) => (listsAloud.meter = on)} onvoicewords={(words) => (listsAloud.words = words)} onvoiceshape={(shape) => (listsAloud.shape = shape)}
 		/>
 	</div>
 </Story>

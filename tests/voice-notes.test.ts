@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, listParts, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, listParts, listSplit, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -785,5 +785,18 @@ describe('mightCommand', () => {
 			'the budget is due on Thursday for the whole team and the speakers too, scratch that',
 			'and then the other thing about the workshop is the speakers, please add a sticky for the keynote'
 		]) expect(mightCommand(said)).toBe(true);
+	});
+});
+
+describe('listSplit (lists split with no model mapping them)', () => {
+	test('a bare list is its first item, the rest beside it', () => {
+		expect(listSplit('One, two, three, four.')).toEqual({ text: 'One', more: ['Two', 'Three', 'Four'], siblings: true });
+		expect(listSplit('Apple banana, bear, orange.')).toEqual({ text: 'Apple banana', more: ['Bear', 'Orange'], siblings: true });
+	});
+	test('a list with its topic is the topic, the items under it', () => {
+		expect(listSplit('Shapes: goal, circle, square')).toEqual({ text: 'Shapes', more: ['Goal', 'Circle', 'Square'], siblings: false });
+	});
+	test('a sentence is not a list', () => {
+		expect(listSplit("That's weird that that didn't turn into three things.")).toBeNull();
 	});
 });

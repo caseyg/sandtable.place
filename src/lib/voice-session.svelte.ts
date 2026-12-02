@@ -9,7 +9,7 @@
  * (`voice-source.ts`), the canvas (`VoiceCanvas`) and the model are handed in, so Storybook and
  * the tests run the same session with scripted ones.
  */
-import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, TurnCutter, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
+import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, TurnCutter, listSplit, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
 import { VoiceListening, keepChoices, keptChoices } from './voice-listening.svelte';
 import type { VoiceSource, VoiceWordsStore } from './voice-source';
 import type { VoiceCanvas } from './components/tables/canvas/textBlocks';
@@ -867,8 +867,13 @@ export class VoiceNotes extends VoiceListening {
 
 	/** A finished block, once a model has answered: corrected, any command in it carried out, then set in its place. */
 	async #finish(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, asked: Promise<VoiceRefineAnswer | null>, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } = { ms: 0, failed: '' }): Promise<VoiceLogEntry> {
-		const answer = await asked;
+		let answer = await asked;
 		await took.placing;
+		// A list said aloud is its parts even when the model wasn't asked to map it (cleanup off) or didn't answer.
+		let listed = how.arrange && !answer?.more?.length && !answer?.ops?.length && !answer?.none ? listSplit(answer?.text || block.text) : null;
+		// Items with nothing to hang beside would be loose on the table: such a list stays one note.
+		if (listed?.siblings && !(took.anchor || answer?.follows || before)) listed = null;
+		if (listed) answer = { ...(answer ?? {}), text: listed.text, more: listed.more, hangs: listed.siblings ? undefined : listed.more.map(() => 0) };
 		// What this follows may have been made a sticky since the model was asked.
 		if (before) before = { ...before, id: this.#now(before.id) };
 		if (took.anchor) took.anchor = this.#now(took.anchor);
@@ -901,7 +906,7 @@ export class VoiceNotes extends VoiceListening {
 			made.text = answer?.text || block.text;
 			took.words = [answer?.text || block.text, ...(answer?.more ?? [])].join(' ');
 		} else {
-			const rewritten = !!answer && (answer.text === block.text || ((how.correct || ops.length > 0) && canvas.rewrite(block.id, answer.text, block.text)));
+			const rewritten = !!answer && (answer.text === block.text || ((how.correct || ops.length > 0 || !!listed) && canvas.rewrite(block.id, answer.text, block.text)));
 			if (rewritten && this.#last?.id === block.id) this.#last = { id: block.id, text: answer!.text };
 			made.was = ops.length ? 'note and command' : !answer ? 'note, as heard (no answer)' : rewritten ? 'note' : 'note, as heard (the block had changed)';
 			if (rewritten) made.text = answer!.text;
@@ -928,7 +933,8 @@ export class VoiceNotes extends VoiceListening {
 			for (const [at, words] of (rewritten ? answer?.more ?? [] : []).entries()) {
 				const hung = answer?.hangs?.[at];
 				// A "new subject" is still part of what the ring was on: in a tree being steered, nothing said is left loose beside it.
-				const under = hung === undefined ? above : typeof hung === 'number' ? branches[hung] : hung === null ? (how.arrange && took.fixed ? took.anchor ?? null : null) : this.#now(hung);
+				// Items of a list said without its topic hang beside the first, from what it hangs from.
+				const under = listed?.siblings && typeof follows === 'string' ? follows : hung === undefined ? above : typeof hung === 'number' ? branches[hung] : hung === null ? (how.arrange && took.fixed ? took.anchor ?? null : null) : this.#now(hung);
 				// Written straight into the place a new child of what it hangs from takes, and set out with the rest at once.
 				const written = canvas.write(undefined, words, above, this.#options.speaker?.name, how.arrange ? (under ?? above) : undefined);
 				this.#session.splice(this.#session.indexOf(above) + 1, 0, written);

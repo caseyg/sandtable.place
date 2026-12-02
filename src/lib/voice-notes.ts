@@ -1153,6 +1153,20 @@ export function listParts(text: string): { topic?: string; items: string[] } | n
 }
 
 /**
+ * A passage that is a spoken list, as its parts, for when no model maps it (cleanup off, or no
+ * answer in time). Casey, 2026-12-02: "None of the lists got turned into nodes" with cleanup off.
+ * `text` is the passage's own block (the topic, or the first item); with a topic the rest hang
+ * under it, without one (`siblings`) they hang beside it, from what it hangs from.
+ */
+export function listSplit(text: string): { text: string; more: string[]; siblings: boolean } | null {
+	const list = listParts(text);
+	if (!list) return null;
+	if (list.topic) return { text: capital(list.topic), more: list.items, siblings: false };
+	const [first, ...rest] = list.items;
+	return { text: first, more: rest, siblings: true };
+}
+
+/**
  * The model's branches with each spoken list let out into its items, side by side where the list
  * hung (or under its topic). Casey, 2026-12-02: a list said aloud should become its parts, and the
  * model kept "Apple, beer, banana, orange" as one node. Places among the branches are renumbered.
