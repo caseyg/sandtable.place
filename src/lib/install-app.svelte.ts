@@ -7,8 +7,10 @@
  *   and the event can open its install dialog once. It fires soon after a page loads, often before
  *   the page that shows the button is open, so the layout starts listening on every page.
  *
- * Where neither exists (Safari, Firefox) no button is shown; those browsers have their own
- * "Add to Home Screen" or "Add to Dock" in their menus.
+ * Neither exists on Apple's browsers. There, `manual` says where the browser's own way is, and the
+ * account page tells the person: Share, then Add to Home Screen on iPhone and iPad (any browser
+ * there, since iOS 16.4), and File, then Add to Dock in Safari on a Mac (Safari 17). Firefox has
+ * neither, so nothing is shown there.
  */
 
 interface InstallPromptEvent extends Event {
@@ -26,6 +28,8 @@ class InstallState {
 	/** Whether the app was installed while this page was open. */
 	installed = $state(false);
 	#webInstall = $state(false);
+	/** Where this browser installs from its own menus, when no button of ours can. */
+	manual = $state<'ios' | 'mac-safari' | null>(null);
 
 	/** Whether a press of the button can install, right now. */
 	get available(): boolean {
@@ -35,6 +39,11 @@ class InstallState {
 	/** Starts listening; called once, from the layout. Returns what stops it. */
 	watch(): () => void {
 		this.#webInstall = typeof (Navigator.prototype as Installer).install === 'function';
+		const agent = navigator.userAgent;
+		// iPadOS reports itself as a Mac; a touch screen gives it away.
+		const ios = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+		const macSafari = !ios && /Macintosh/.test(agent) && /Version\/\d+.*Safari/.test(agent) && !/Chrome|Chromium|Edg|Firefox/.test(agent);
+		this.manual = ios ? 'ios' : macSafari ? 'mac-safari' : null;
 		const mode = matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)');
 		const showMode = () => (this.standalone = mode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
 		showMode();

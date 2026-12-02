@@ -2,6 +2,7 @@ import { historyReader, type HistoryReader, type HistorySegment, type HistoryVer
 import type { TableSearchResult } from './table-search';
 import { isUntitled, UNTITLED } from './table-names';
 import type { Table, TableSummary } from './tables';
+import { knownPerson, rememberPerson } from './offline-tables';
 
 /**
  * Who is looking at a table, and where changes go: its `owner` saves to the site; `pass`, a
@@ -21,6 +22,8 @@ export interface TablesSession {
 	tables?: TableSummary[];
 	/** Everyone's published tables. */
 	published?: TableSummary[];
+	/** Sandtable couldn't be reached: who is here is who was last signed in on this device, and there is no CSRF token until it can be. */
+	offline?: boolean;
 }
 
 /**
@@ -31,10 +34,19 @@ export async function tablesSession(owner?: string): Promise<TablesSession> {
 	try {
 		const response = await fetch('/api/tables', { credentials: 'same-origin', cache: 'no-store' });
 		const data = (await response.json()) as { user?: TablesPerson | null; csrf?: string; tables?: TableSummary[]; published?: TableSummary[] };
-		if (response.ok && data.user && data.csrf) return { mode: owner === undefined || owner === data.user.id ? 'owner' : 'visitor', csrf: data.csrf, user: data.user, tables: data.tables, published: data.published };
-		if (response.ok) return { mode: 'visitor', user: null, published: data.published };
+		if (response.ok && data.user && data.csrf) {
+			rememberPerson(data.user);
+			return { mode: owner === undefined || owner === data.user.id ? 'owner' : 'visitor', csrf: data.csrf, user: data.user, tables: data.tables, published: data.published };
+		}
+		if (response.ok) {
+			rememberPerson(null);
+			return { mode: 'visitor', user: null, published: data.published };
+		}
 	} catch {
-		/* Fall through: without a session the page is read-only. */
+		// No connection: whoever was last signed in here still owns their tables, to change on this device until it's back.
+		const person = knownPerson();
+		if (person) return { mode: owner === undefined || owner === person.id ? 'owner' : 'visitor', csrf: '', user: { id: person.id, name: person.name, handle: person.handle ?? '' }, offline: true };
+		return { mode: 'visitor', user: null, offline: true };
 	}
 	return { mode: 'visitor', user: null };
 }

@@ -4,17 +4,23 @@
 /// <reference lib="webworker" />
 
 /*
- * Sandtable's service worker, which is what lets it be installed as an app. It keeps three things:
+ * Sandtable's service worker, which lets it be installed as an app and open tables offline. It keeps:
  *
  * - The offline page, the manifest and the app icons, saved when the worker installs, so an
  *   installed Sandtable opens to a page of its own (not the browser's error) when there's no internet.
- * - The site's code and styles (`/_app/immutable/`), saved as they're first loaded. Their names
- *   change whenever their contents do, so a saved copy is never stale, and a later visit loads
- *   them from the device. Copies the current build no longer uses are dropped when it takes over.
- * - Nothing else. Pages always come from the network, because they know who is signed in and are
- *   sent `no-store`; only when the network fails is the offline page shown instead. Sign-in, the
- *   API, tables' live connections, `/_app/version.json` (how an open tab learns of a deploy) and
- *   other sites are never touched.
+ * - The site's code and styles (`/_app/immutable/`), all of the current build, saved when the worker
+ *   installs (only what changed is downloaded). Their names change whenever their contents do, so a
+ *   saved copy is never stale. Copies the current build no longer uses are dropped when it takes over.
+ * - The list of tables and each table page opened (or kept ahead by the list, `keep-pages`), so they
+ *   open offline. Pages always come from the network first; a kept copy answers only when the
+ *   network can't. A table opened that way starts from the copy of its canvas on this device if
+ *   that is newer (`$lib/offline-tables`). When a new build takes over, kept pages are fetched again,
+ *   since they name the old build's code. Signing out deletes them.
+ * - tldraw's fonts and icons and the site's typefaces, from their own servers, so a table offline
+ *   looks as it does online.
+ *
+ * Sign-in, the API, tables' live connections and `/_app/version.json` (how an open tab learns of a
+ * deploy) are never touched. Other pages are never kept: offline, they show the offline page.
  */
 
 import { build, files, version } from '$service-worker';
@@ -23,10 +29,18 @@ const sw = self as unknown as ServiceWorkerGlobalScope;
 
 const SHELL = `sandtable-shell-${version}`;
 const ASSETS = 'sandtable-assets';
+const PAGES = 'sandtable-pages';
+const FONTS = 'sandtable-fonts';
+/** Other servers whose files a table needs to look right: tldraw's (versioned) and Adobe's typefaces. */
+const FONT_HOSTS = new Set(['cdn.tldraw.com', 'use.typekit.net', 'p.typekit.net']);
+/** The list of tables, and a table's own page (not its embed). */
+const KEPT_PAGE = /^\/tables(?:\/[A-Za-z0-9_-]+)?\/?$/;
+/** The table's `updated` a kept page was rendered with, so `keep-pages` fetches only tables changed since. */
+const UPDATED = 'x-sandtable-updated';
 /** static/offline.html, at the address Cloudflare serves it from (it redirects `.html` away, and a redirected response can't answer a navigation). */
 const OFFLINE = '/offline';
 /** Saved on install: what the offline page and an installed app's launch need. */
-const SHELL_FILES = [OFFLINE, ...files.filter((file) => file === '/manifest.webmanifest' || file.startsWith('/icons/'))];
+const SHELL_FILES = [OFFLINE, ...files.filter((file) => file === '/manifest.webmanifest' || (file.startsWith('/icons/') && !file.startsWith('/icons/splash/')))];
 /** The build's content-named code and styles. */
 const BUILD = new Set(build.filter((file) => file.startsWith('/_app/immutable/')));
 
@@ -35,6 +49,10 @@ sw.addEventListener('install', (event) => {
 		(async () => {
 			const cache = await caches.open(SHELL);
 			await cache.addAll(SHELL_FILES);
+			// The whole build's code, so any page opens offline. Files kept from the last build aren't fetched again.
+			const assets = await caches.open(ASSETS);
+			const have = new Set((await assets.keys()).map((request) => new URL(request.url).pathname));
+			await Promise.allSettled([...BUILD].filter((file) => !have.has(file)).map((file) => assets.add(file)));
 			// Take over straight away: pages reload themselves onto a new deploy (see the layout), so there is no old page this worker could break.
 			await sw.skipWaiting();
 		})()
@@ -47,6 +65,15 @@ sw.addEventListener('activate', (event) => {
 			for (const key of await caches.keys()) {
 				if (key.startsWith('sandtable-shell-') && key !== SHELL) await caches.delete(key);
 			}
+			// Kept pages name the last build's code: fetch them again, so they open with this one.
+			const pages = await caches.open(PAGES);
+			await Promise.allSettled(
+				(await pages.keys()).map(async (request) => {
+					const fresh = await fetch(request.url, { credentials: 'same-origin' });
+					if (fresh.ok && !fresh.redirected) await pages.put(request.url, await stamp(fresh, (await pages.match(request))?.headers.get(UPDATED)));
+					else if (fresh.status === 404 || fresh.status === 403 || fresh.redirected) await pages.delete(request);
+				})
+			);
 			// Keep only the code this build uses.
 			const assets = await caches.open(ASSETS);
 			for (const request of await assets.keys()) {
@@ -57,15 +84,73 @@ sw.addEventListener('activate', (event) => {
 	);
 });
 
-/** A page, from the network; the offline page when the network can't be reached. */
+/** Where a kept page is filed: its path without a trailing slash or query. */
+const pageKey = (url: URL) => new URL(url.pathname.replace(/(.)\/$/, '$1'), url.origin).href;
+
+/** A copy of a response that can be kept, marked with the table's `updated` it was rendered with. */
+async function stamp(response: Response, updated: string | null | undefined): Promise<Response> {
+	const headers = new Headers(response.headers);
+	if (updated) headers.set(UPDATED, updated);
+	return new Response(await response.blob(), { status: response.status, statusText: response.statusText, headers });
+}
+
+/** A page, from the network; offline, the kept copy if it is one we keep, else the offline page. */
 async function page(event: FetchEvent): Promise<Response> {
+	const url = new URL(event.request.url);
+	const keepable = KEPT_PAGE.test(url.pathname);
 	try {
 		const preloaded = (await event.preloadResponse) as Response | undefined;
-		return preloaded ?? (await fetch(event.request));
+		const response = preloaded ?? (await fetch(event.request));
+		if (keepable && response.ok && !response.redirected && /^text\/html/.test(response.headers.get('content-type') ?? '')) {
+			const copy = response.clone();
+			event.waitUntil(caches.open(PAGES).then(async (pages) => pages.put(pageKey(url), await stamp(copy, (await pages.match(pageKey(url)))?.headers.get(UPDATED)))));
+		}
+		return response;
 	} catch {
-		return (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
+		const kept = keepable ? await caches.match(pageKey(url), { cacheName: PAGES }) : undefined;
+		return kept ?? (await caches.match(OFFLINE, { cacheName: SHELL })) ?? Response.error();
 	}
 }
+
+/** Typefaces and tldraw's files: from the device once saved, refreshed in the background. */
+async function font(event: FetchEvent): Promise<Response> {
+	const cache = await caches.open(FONTS);
+	const saved = await cache.match(event.request);
+	const fresh = fetch(event.request).then(async (response) => {
+		if (response.ok || response.type === 'opaque') await cache.put(event.request, response.clone());
+		return response;
+	});
+	if (saved) {
+		event.waitUntil(fresh.catch(() => undefined));
+		return saved;
+	}
+	return fresh;
+}
+
+/**
+ * Asked by the list of tables: keep these table pages for offline use. Each comes with the table's
+ * `updated`, so one already kept as it is now isn't fetched again.
+ */
+sw.addEventListener('message', (event) => {
+	const data = event.data as { type?: string; pages?: { href: string; updated: string }[] } | null;
+	if (data?.type !== 'keep-pages' || !Array.isArray(data.pages)) return;
+	event.waitUntil(
+		(async () => {
+			const pages = await caches.open(PAGES);
+			for (const { href, updated } of data.pages!.slice(0, 20)) {
+				const url = new URL(href, sw.location.origin);
+				if (url.origin !== sw.location.origin || !KEPT_PAGE.test(url.pathname)) continue;
+				if ((await pages.match(pageKey(url)))?.headers.get(UPDATED) === updated) continue;
+				try {
+					const response = await fetch(pageKey(url), { credentials: 'same-origin' });
+					if (response.ok && !response.redirected) await pages.put(pageKey(url), await stamp(response, updated));
+				} catch {
+					return; // Offline again: try another time.
+				}
+			}
+		})()
+	);
+});
 
 /** Code and styles: from the device once saved, else from the network and saved for next time. */
 async function asset(request: Request): Promise<Response> {
@@ -81,6 +166,7 @@ sw.addEventListener('fetch', (event) => {
 	const { request } = event;
 	if (request.method !== 'GET') return;
 	const url = new URL(request.url);
+	if (FONT_HOSTS.has(url.hostname)) return event.respondWith(font(event));
 	if (url.origin !== sw.location.origin) return;
 
 	if (request.mode === 'navigate') {

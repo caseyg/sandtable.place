@@ -22,16 +22,21 @@
 	}
 </script>
 
-{#if installApp.available || installApp.standalone || installApp.installed}
+{#if installApp.available || installApp.standalone || installApp.installed || installApp.manual}
 	<Section title="App">
 		{#if installApp.standalone}
-			<p>You’re using Sandtable as an app on this device.</p>
+			<p>You’re using Sandtable as an app on this device. Your latest tables are kept here too, so they open and can be changed without a connection; changes go up when you’re back online.</p>
 		{:else if installApp.available}
-			<p>Install Sandtable on this device to open it from your dock, home screen or app list, in a window of its own.</p>
+			<p>Install Sandtable on this device to open it from your dock, home screen or app list, in a window of its own, and to open your recent tables without a connection.</p>
 			<div class="actions">
 				<!-- aria-disabled rather than disabled, so pressing it does not move focus away. -->
 				<Button variant="primary" onclick={install} aria-disabled={busy ? 'true' : undefined}>Install Sandtable</Button>
 			</div>
+		{:else if installApp.manual === 'ios'}
+			<p>Add Sandtable to your Home Screen to open it like an app, in a window of its own, and to open your recent tables without a connection.</p>
+			<p>Tap <strong>Share</strong> <span aria-hidden="true">(the square with an arrow; on iOS 26 it’s in the ··· menu)</span>, then <strong>Add to Home Screen</strong>, and keep <strong>Open as Web App</strong> on.</p>
+		{:else if installApp.manual === 'mac-safari'}
+			<p>Add Sandtable to your Dock to open it like an app, in a window of its own: choose <strong>File</strong>, then <strong>Add to Dock</strong>.</p>
 		{/if}
 		<p class="status" role="status">{installApp.installed && !status ? 'Installed. Sandtable is with your other apps now.' : status}</p>
 	</Section>

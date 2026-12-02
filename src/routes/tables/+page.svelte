@@ -9,6 +9,7 @@
 	import { createTable, nameUntitledTables, tableHref, tablesSession, thumbnailUrl, withNewNames, type TablesSession } from '$lib/tables-client';
 	import { isUntitled } from '$lib/table-names';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
+	import { installApp } from '$lib/install-app.svelte';
 
 	let { data }: { data: PageData } = $props();
 
@@ -24,11 +25,20 @@
 
 	onMount(async () => {
 		const fresh = await tablesSession();
-		// A failed check keeps what the server sent rather than emptying the page.
-		if (fresh.user || !data.own) session = fresh;
+		// A failed check (or no connection) keeps what the server sent rather than emptying the page.
+		if (!fresh.offline && (fresh.user || !data.own)) session = fresh;
 		// A table left a moment ago may be getting its name as this list loads.
 		if (session.tables) session.tables = await withNewNames(session.tables);
+		keepForOffline();
 	});
+
+	/** In the installed app, the latest of your own tables are kept on the device, so they open without a connection. */
+	function keepForOffline() {
+		const worker = navigator.serviceWorker?.controller;
+		if (!worker || !installApp.standalone || !navigator.onLine || !session.tables?.length) return;
+		const latest = [...session.tables].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 12);
+		worker.postMessage({ type: 'keep-pages', pages: latest.map((table) => ({ href: tableHref(table.id), updated: table.updated })) });
+	}
 
 	// Untitled tables can be named from what is on them (⌘K: Name untitled tables).
 	let naming = $state(false);
