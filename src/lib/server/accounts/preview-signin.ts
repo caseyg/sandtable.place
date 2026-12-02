@@ -84,7 +84,7 @@ export async function redeemPass(db: D1Database, code: string, audience: string)
 }
 
 /** On a preview: asks the live site who a code is for. */
-export async function askHome(home: string, code: string, origin: string, fetcher: typeof fetch = fetch): Promise<Vouched | null> {
+export async function askHome(home: string, code: string, origin: string, fetcher: (input: URL, init: RequestInit) => Promise<Response> = fetch): Promise<Vouched | null> {
 	try {
 		const response = await fetcher(new URL('/api/auth/preview/redeem', home), {
 			method: 'POST',

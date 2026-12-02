@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ url, platform, cookies }) => {
 		console.error(JSON.stringify({ event: 'preview_signin_state', kept: !!state }));
 		redirect(303, '/signin?preview=cookie');
 	}
-	const person = await askHome(home, code, url.origin, env.HOME ? (input, init) => env.HOME!.fetch(new Request(input, init)) : fetch);
+	const person = await askHome(home, code, url.origin, env.HOME ? (input, init) => env.HOME!.fetch(new Request(input, init)) : (input, init) => fetch(input, init));
 	if (!person) redirect(303, '/signin?preview=failed');
 	const user = await adoptPerson(env.DB, person);
 	const session = await startSession(env.DB, user.id);
