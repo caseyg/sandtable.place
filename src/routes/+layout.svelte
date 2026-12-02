@@ -59,7 +59,7 @@
 
 {@render children?.()}
 
-{#if syncing && !openTable()}<SyncStatus />{/if}
+{#if syncing && !openTable() && page.url.pathname !== '/offline-status'}<SyncStatus />{/if}
 
 <!-- Other people's cursors on this page, and chat by your own (press C). -->
 <CursorPresence />
