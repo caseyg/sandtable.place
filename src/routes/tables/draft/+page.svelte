@@ -4,7 +4,7 @@
 	import Nav from '$lib/components/Nav.svelte';
 	import { Heading, Page, PageHeader } from '$lib/components/ui';
 	import { keptTable, knownPerson } from '$lib/offline-tables';
-	import { siteLicenseKey } from '$lib/tldraw-license';
+	import { deviceLicenseKey } from '$lib/tldraw-license';
 	import type { Table } from '$lib/tables';
 	import type { PageData } from '../[id]/$types';
 	import TablePage from '../[id]/+page.svelte';
@@ -33,7 +33,7 @@
 			return;
 		}
 		const table: Table = { id, owner: person.id, name: copy.name ?? 'Untitled table', created: copy.changed, updated: copy.changed, count: 0, preview: [], document: copy.document, published: copy.published ?? false };
-		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: {}, tldrawKey: siteLicenseKey() } as unknown as PageData;
+		data = { id, table, pass: null, calls: null, by: { name: person.name, handle: person.handle ?? '' }, owner: true, ai: {}, tldrawKey: await deviceLicenseKey() } as unknown as PageData;
 	});
 </script>
 

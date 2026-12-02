@@ -40,3 +40,38 @@ export function tldrawLicensed(hostname: string, previewKey = TLDRAW_PREVIEW_LIC
 	if (siteHost(host)) return !!siteKey && !expired(siteKey, now);
 	return !!previewKey && !expired(previewKey, now);
 }
+
+const REMEMBERED = 'sandtable-tldraw-key';
+
+/**
+ * The key, kept on this device for pages that open without the server: a table made here
+ * (`/tables/draft`, built once and kept for offline), which has no Worker to hand it the key. A table
+ * page served by Sandtable remembers the key it was given; `GET /api/tldraw-key` gives it otherwise.
+ */
+export function rememberLicenseKey(key: string | undefined): void {
+	try {
+		if (key) localStorage.setItem(REMEMBERED, key);
+	} catch {
+		/* No storage: the next served page hands the key again. */
+	}
+}
+
+/** The key for a page the server didn't render: the one remembered here, else asked for, else the build's. */
+export async function deviceLicenseKey(): Promise<string> {
+	let kept = '';
+	try {
+		kept = localStorage.getItem(REMEMBERED) ?? '';
+	} catch {
+		/* No storage. */
+	}
+	if (kept) return kept;
+	try {
+		const response = await fetch('/api/tldraw-key', { signal: AbortSignal.timeout(3000) });
+		const { key } = (await response.json()) as { key?: string };
+		rememberLicenseKey(key);
+		if (key) return key;
+	} catch {
+		/* Offline and never remembered: the build's key, if it has one. */
+	}
+	return TLDRAW_LICENSE_KEY;
+}
