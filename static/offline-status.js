@@ -56,6 +56,49 @@
 		}
 	};
 
+	/** "just now", "4 min ago", or the time. */
+	const ago = (iso) => {
+		if (!iso) return '';
+		const ms = Date.now() - new Date(iso).getTime();
+		if (isNaN(ms)) return '';
+		if (ms < 60_000) return 'just now';
+		if (ms < 3_600_000) return `${Math.round(ms / 60_000)} min ago`;
+		return new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+	};
+
+	/** What the last try at sending a table came to, in words. */
+	const lastTry = (event) => {
+		if (!event) return '';
+		const when = ago(event.at);
+		if (event.what === 'sent' || event.what === 'made-on-sandtable') return `Sent ${when}`;
+		if (event.what === 'merged') return `Merged with changes made elsewhere, ${when}`;
+		if (event.what === 'offline') return `Last try: no connection, ${when}`;
+		if (event.what === 'failed') return `Last try didn’t work, ${when}: ${String(event.detail || '').replace(/^sending from \S+: /, '').replace(/^(kept on device|not kept[^;]*); /, '')}`;
+		if (event.what === 'changed' || event.what === 'made-here') return `Changed here ${when}`;
+		return '';
+	};
+
+	/** Each table on the device, by name: waiting, or in step, and how its last send went. */
+	const friendly = (tables, log) => {
+		if (!tables.length) return '<h2>Your tables on this device</h2><p class="muted">None yet. Tables you open in the app are kept here, so they open without a connection.</p>';
+		const latest = (table) => log.find((event) => event.table === table && ['sent', 'made-on-sandtable', 'merged', 'offline', 'failed', 'changed', 'made-here'].includes(event.what));
+		const rows = [...tables]
+			.sort((a, b) => Number(b.unsent) - Number(a.unsent) || String(b.changed).localeCompare(String(a.changed)))
+			.map((table) => {
+				const name = esc(table.name || `Table ${table.table}`);
+				const href = table.local ? `/tables/draft?id=${esc(table.table)}` : `/tables/${esc(table.table)}`;
+				const state = table.local
+					? '<span class="warn">Made here, waiting to send</span>'
+					: table.unsent
+						? '<span class="warn">Changed here, waiting to send</span>'
+						: `<span class="ok">Up to date</span>${table.synced ? ` <span class="muted">· last synced ${ago(table.synced)}</span>` : ''}`;
+				const note = table.unsent ? lastTry(latest(table.table)) : '';
+				return `<li><a href="${href}">${name}</a><br>${state}${note ? `<br><span class="muted">${esc(note)}</span>` : ''}</li>`;
+			})
+			.join('');
+		return `<h2>Your tables on this device</h2><ul class="tables">${rows}</ul>`;
+	};
+
 	let text = '';
 
 	const render = async () => {
@@ -79,10 +122,14 @@
 		const stale = sw.version && net.version && sw.version !== net.version;
 
 		const summary = !net.ok
-			? `<p class="warn"><strong>No connection to Sandtable.</strong> ${unsent.length ? `${unsent.length} table${unsent.length === 1 ? ' has' : 's have'} changes kept on this device, to send when it’s back.` : 'Nothing is waiting to be sent.'} ${tablePages.length} table${tablePages.length === 1 ? '' : 's'} can open here offline.</p>`
-			: `<p class="ok"><strong>Connected.</strong> ${unsent.length ? `${unsent.length} table${unsent.length === 1 ? ' has' : 's have'} changes still to send: open ${unsent.length === 1 ? 'it' : 'them'} to send.` : 'Everything kept here is sent.'}</p>`;
+			? `<p class="status warn"><strong>Offline.</strong> ${unsent.length ? `${unsent.length === 1 ? '1 table is' : `${unsent.length} tables are`} saved on this device and will send when you’re back online.` : 'Everything is saved on this device, and nothing is waiting to send.'}</p>`
+			: unsent.length
+				? `<p class="status warn"><strong>Online, ${unsent.length === 1 ? '1 table' : `${unsent.length} tables`} waiting to send.</strong> Sandtable sends ${unsent.length === 1 ? 'it' : 'them'} from any page within half a minute; if not, each one below says why.</p>`
+				: '<p class="status ok"><strong>All synced.</strong> Everything on this device is on Sandtable.</p>';
 
 		out.innerHTML = `${summary}
+		${friendly(tables, log)}
+		<details class="technical"><summary>Technical details</summary>
 		<h2>This device</h2>
 		<dl>
 			<dt>Connection</dt><dd>${navigator.onLine ? 'Browser says online' : '<span class="warn">Browser says offline</span>'}; Sandtable ${net.ok ? `<span class="ok">reached</span> in ${net.ms} ms` : `<span class="bad">not reached</span> (${esc(net.error || 'error')})`}</dd>
@@ -102,7 +149,8 @@
 		<h2>What happened</h2>
 		${log.length ? `<ul class="log">${log.map((event) => `<li><time>${when(event.at)}</time> · <strong>${esc(event.what)}</strong>${event.table ? ` · ${esc(event.table)}` : ''} <span class="muted">(${esc(event.from)})</span><br>${esc(event.detail)}</li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'}
 		<h2>Browser</h2>
-		<p class="muted">${esc(navigator.userAgent)}</p>`;
+		<p class="muted">${esc(navigator.userAgent)}</p>
+		</details>`;
 
 		text = [
 			`Sandtable offline status, ${new Date().toISOString()}`,

@@ -19,7 +19,13 @@
 	onMount(async () => {
 		const id = page.url.searchParams.get('id') ?? '';
 		const person = knownPerson();
-		const copy = person && id ? await keptTable(person.id, id) : null;
+		// The device's database can be held by a page left a moment ago: wait a little, then say so.
+		const read = person && id ? keptTable(person.id, id) : Promise.resolve(null);
+		const copy = await Promise.race([read, new Promise<'slow'>((resolve) => setTimeout(() => resolve('slow'), 4000))]);
+		if (copy === 'slow') {
+			problem = 'This device’s storage didn’t answer. Close Sandtable and open it again to get to this table.';
+			return;
+		}
 		// Sandtable has it now: go to it there.
 		if (copy?.movedTo) return location.replace(`/tables/${copy.movedTo}`);
 		if (!person || !copy) {
@@ -37,7 +43,7 @@
 	<Nav />
 	<Page as="main">
 		<PageHeader trail={[{ label: 'Tables', href: '/tables', icon: '🗂️' }]} tight>
-			<Heading level={1} size="display">Not on this device</Heading>
+			<Heading level={1} size="display">{problem.startsWith('This device’s storage') ? 'Couldn’t open this table' : 'Not on this device'}</Heading>
 		</PageHeader>
 		<p>{problem}</p>
 		<p><a href="/tables">Your tables</a></p>

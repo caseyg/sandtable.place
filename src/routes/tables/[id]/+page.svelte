@@ -469,6 +469,31 @@
 		if (shared && !voice.listening) await voice.start();
 	}
 	$effect(() => { if (!call.joined || callAs !== 'owner') untrack(() => sound.stop()); });
+	/**
+	 * On a call, what is said is written down in the call's block without asking: listening starts
+	 * with the call's microphone (`VoiceNotes.forCall`, which makes no notes) and ends with the call.
+	 * Switched off by hand, it stays off until the next call.
+	 */
+	let heldOff = false;
+	const voiceOnCalls = $derived(editable && !limited && !!data.ai?.voice && callAs === 'owner');
+	$effect(() => {
+		const joined = call.joined && call.role === 'owner', mic = call.audio, ready = !!api && !history && voiceOnCalls;
+		untrack(() => {
+			if (!joined) {
+				heldOff = false;
+				if (voice.forCall) voice.stop();
+				return;
+			}
+			if (!ready || !mic || heldOff || voice.listening) return;
+			voice.forCall = true;
+			void voice.start();
+		});
+	});
+	/** The microphone in the toolbar: switching it off on a call keeps it off for that call. */
+	function toggleVoice() {
+		if (voice.listening && call.joined) heldOff = true;
+		voice.toggle();
+	}
 	// A word on why sound wasn't shared goes after a while.
 	$effect(() => { if (!sound.notice) return; const gone = setTimeout(() => (sound.notice = ''), 12_000); return () => clearTimeout(gone); });
 	// Everyone else on the call is written down too, each by a voice note of their own.
@@ -1479,7 +1504,7 @@
 				onundo={() => api?.undo()}
 				onredo={() => api?.redo()}
 				onfit={() => api?.zoomToFit()}
-				onvoice={voice.toggle}
+				onvoice={toggleVoice}
 				onvoicechoice={(choice, on) => (voice[choice] = on)}
 				onpublish={publish}
 				onhistory={() => void openHistory()}
@@ -1552,7 +1577,7 @@
 			onunplaced={setMarking}
 			{selectionBox}
 			voice={editable && !limited && data.ai?.voice ? { status: voice.status, level: voice.level, notice: voice.notice, correct: voice.correct, arrange: voice.arrange, autoLayout: layoutLabel(view.autoLayout), commands: voice.commands, did: voice.did, thinking: voice.thinking > 0, usage: voice.usageView, words: voice.words, shape: voice.shape, guests: call.joined && callAs === 'owner' ? { commands: callVoices.guestCommands, set: (on: boolean) => (callVoices.guestCommands = on) } : undefined } : undefined}
-			onvoice={voice.toggle}
+			onvoice={toggleVoice}
 			onvoicecorrect={(on) => (voice.correct = on)}
 			onvoicearrange={(on) => (voice.arrange = on)}
 			onvoicecommands={(on) => (voice.commands = on)}
