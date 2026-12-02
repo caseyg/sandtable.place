@@ -9,13 +9,15 @@
 		session: TablesSession;
 		/** The tables chosen, with their names for the question. */
 		tables: { id: string; name: string }[];
+		/** With one table chosen: opens its menu (rename, invite, copy) at this point. */
+		onmore?: (table: { id: string; name: string }, point: { x: number; y: number }) => void;
 		/** Each table as it is deleted, so the list loses it at once. */
 		ondeleted: (id: string) => void;
 		/** Done choosing: cancelled, or everything chosen deleted. */
 		ondone: () => void;
 	}
 
-	let { session, tables, ondeleted, ondone }: Props = $props();
+	let { session, tables, ondeleted, ondone, onmore }: Props = $props();
 
 	let asking = $state(false);
 	let error = $state('');
@@ -25,7 +27,9 @@
 		online = navigator.onLine;
 		const update = () => (online = navigator.onLine);
 		const onkey = (event: KeyboardEvent) => {
-			if (event.key === 'Escape' && !asking) ondone();
+			// Escape in a menu or dialog closes that, not the choosing.
+			if (event.key !== 'Escape' || asking || event.defaultPrevented || (event.target as Element | null)?.closest?.('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+			ondone();
 		};
 		addEventListener('online', update);
 		addEventListener('offline', update);
@@ -62,6 +66,7 @@
 		<span class="count" aria-live="polite">{tables.length ? `${count} selected` : 'Tap tables to select them'}</span>
 		<span class="floating-bar-divider"></span>
 		<Button variant="quiet" size="sm" icon="trash" disabled={!tables.length || !online} title={online ? undefined : 'Needs a connection'} onclick={() => { error = ''; asking = true; }}>Delete</Button>
+		{#if onmore && tables.length === 1}<Button variant="icon" size="sm" icon="more" label="More for “{tables[0].name}”" onclick={(event: MouseEvent) => { const box = (event.currentTarget as HTMLElement).getBoundingClientRect(); onmore(tables[0], { x: box.left, y: box.top - 8 }); }} />{/if}
 		<Button variant="quiet" size="sm" onclick={ondone}>Done</Button>
 	</FloatingBar>
 </div>

@@ -19,7 +19,7 @@
 		/** Said when there are none. */
 		empty?: string;
 		/** A table was right-clicked or long-pressed: opens its menu at that point in the viewport. */
-		onmenu?: (table: TableSummary, point: { x: number; y: number }) => void;
+		onmenu?: (table: TableSummary, point: { x: number; y: number; touch: boolean }) => void;
 		/**
 		 * Choosing several tables: a tap (or a long press) picks or drops a table instead of opening
 		 * it, and these are the ones picked.

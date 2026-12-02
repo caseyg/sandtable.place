@@ -64,9 +64,19 @@
 		}
 	}
 
+	// Choosing several of your tables, to delete them together: started by a long press on one.
+	let selected = $state<string[] | null>(null);
 	// Long-press or right-click a table: rename, invite, copy as Markdown, delete.
 	let cardMenu = $state<TableCardMenu>();
-	const openMenu = (table: TableSummary, point: { x: number; y: number }) => cardMenu?.openFor(table, point);
+	const openMenu = (table: TableSummary, point: { x: number; y: number; touch: boolean }) => {
+		// A long press on one of your own tables selects it, and the others show ticks to tap; its own
+		// actions are then on the bar's ⋯. A right-click, or a long press on someone else's, opens the menu.
+		if (point.touch && table.owner === session.user?.id && session.tables?.some((one) => one.id === table.id)) {
+			selected = [table.id];
+			return;
+		}
+		cardMenu?.openFor(table, point);
+	};
 	const renamed = (table: TableSummary) => {
 		const swap = (list?: TableSummary[]) => list?.map((one) => (one.id === table.id ? { ...one, name: table.name, updated: table.updated } : one));
 		session.tables = swap(session.tables);
@@ -77,8 +87,6 @@
 		session.published = (session.published ?? data.tables).filter((one) => one.id !== id);
 	};
 
-	// Choosing several of your tables, to delete them together: started from a table's menu.
-	let selected = $state<string[] | null>(null);
 	const toggle = (table: TableSummary) => {
 		if (!selected) return;
 		selected = selected.includes(table.id) ? selected.filter((id) => id !== table.id) : [...selected, table.id];
@@ -117,9 +125,9 @@
 	</Section>
 </Page>
 
-<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onselect={(table) => (selected = [table.id])} />
+<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onaction={() => (selected = null)} />
 {#if selected}
-	<TableSelectionDock {session} tables={mine.filter((table) => selected!.includes(table.id))} ondeleted={(id) => { deleted(id); selected = selected?.filter((one) => one !== id) ?? null; }} ondone={() => (selected = null)} />
+	<TableSelectionDock {session} tables={mine.filter((table) => selected!.includes(table.id))} ondeleted={(id) => { deleted(id); selected = selected?.filter((one) => one !== id) ?? null; }} ondone={() => (selected = null)} onmore={(table, point) => cardMenu?.openFor(table as TableSummary, point)} />
 {/if}
 
 <style>

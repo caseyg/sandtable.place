@@ -9,8 +9,8 @@
 import type { ActionReturn } from 'svelte/action';
 
 export interface LongPressOptions {
-	/** Opens the menu at this point in the viewport. */
-	onmenu: (point: { x: number; y: number }) => void;
+	/** Opens the menu at this point in the viewport; `touch` when a finger (or pen) was held there, not a right-click. */
+	onmenu: (point: { x: number; y: number; touch: boolean }) => void;
 	/** Off: right-clicks and long presses are the browser's again. */
 	enabled?: boolean;
 }
@@ -41,7 +41,7 @@ export function longPress(node: HTMLElement, options: LongPressOptions): ActionR
 			timer = undefined;
 			pressedAt = Date.now();
 			navigator.vibrate?.(10);
-			current.onmenu(at);
+			current.onmenu({ ...at, touch: true });
 		}, LONG_PRESS_MS);
 	}
 
@@ -55,7 +55,8 @@ export function longPress(node: HTMLElement, options: LongPressOptions): ActionR
 		// Android's own long-press event, after ours already opened the menu.
 		if (Date.now() - pressedAt < 1500) return;
 		cancel();
-		current.onmenu({ x: event.clientX, y: event.clientY });
+		// Android sends this for a held finger before ours fires: the pointer that pressed tells which.
+		current.onmenu({ x: event.clientX, y: event.clientY, touch: !!start });
 	}
 
 	// Lifting the finger after a long press sends no click: the link isn't followed, and the menu that
