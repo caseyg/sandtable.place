@@ -523,7 +523,7 @@ function apiFor(editor: Editor): TableApi {
 		follow: (id) => followPerson(editor, id),
 		watchView: (listener) => watchView(editor, listener),
 		tablePoint: (x, y) => tablePoint(editor, x, y),
-		voice: voiceCanvas(editor, { openSpot, pushAside, layOutTree, perform: (op, quiet) => (quiet ? quietly(() => api.perform(op)) : api.perform(op)) }),
+		voice: voiceCanvas(editor, { openSpot, pushAside, layOutTree, join: (editor, links) => void connect(editor, links), perform: (op, quiet) => (quiet ? quietly(() => api.perform(op)) : api.perform(op)) }),
 		transcript: transcriptCanvas(editor, { openSpot }),
 		watchTranscript: (id, listener) => watchTranscript(editor, id, listener),
 		pullQuotes(id, lines) {

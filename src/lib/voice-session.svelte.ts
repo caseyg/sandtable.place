@@ -139,6 +139,8 @@ export class VoiceNotes extends VoiceListening {
 	#likely = 0;
 	/** Lets a long turn go a few sentences at a time (`TurnCutter`). */
 	#cutter = new TurnCutter();
+	/** The words of the draft as last written. */
+	#drafted = '';
 	#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
 	#counted = 0;
 	/** A sticky a command made with nothing in it: what is said next is written there. */
@@ -593,6 +595,7 @@ export class VoiceNotes extends VoiceListening {
 			// The ring is wherever the selection is: picked another node mid-sentence, the draft has moved there (`installVoiceFollow`).
 			if (fresh || this.#under(canvas, this.#writing)) this.#draftFrom = this.#under(canvas, this.#writing);
 			this.#writing = canvas.write(this.#writing, text, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, this.#draftFrom);
+			this.#drafted = text;
 			// Words still arriving are drawn faint: they are a draft until the pause settles them.
 			if (fresh) { canvas.pending(this.#writing, true); this.#passages++; this.#spoke = Date.now(); this.#likely = 0; }
 			if (this.#quick(canvas, text, this.#writing, false) && event.type === 'likely') return;
@@ -936,6 +939,8 @@ export class VoiceNotes extends VoiceListening {
 				above = id;
 			}
 			if (how.arrange && branches.length > 1) await canvas.map(above, [...this.#session.filter((one) => !this.#gone.has(one)), ...this.#made]);
+			// The map grew under the words still being said: they move to where the next note now goes, not left lying over what was just set out.
+			if (how.arrange && this.#writing && this.#writing !== block.id && !branches.includes(this.#writing) && this.#draftFrom && this.#drafted) canvas.write(this.#writing, this.#drafted, this.#loose ? undefined : this.#last?.id, this.#options.speaker?.name, this.#draftFrom);
 		}
 		if (!ops.length) return made;
 		const done = await canvas.run(ops);

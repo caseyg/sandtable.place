@@ -187,6 +187,11 @@
 		api = ready;
 		ready.subscribe((state) => (view = state));
 	}
+	// The same, on a table in mind map mode, as new tables are.
+	function onvoicemindmap(ready: TableApi) {
+		onvoiceready(ready);
+		ready.setMindMap(true);
+	}
 
 	// Live mode: Are.na saves set down the moment the copy has them, then filled in step by step.
 	const liveSaves = [
@@ -869,6 +874,19 @@ Each morning starts with a short demo, then people work on their own sites.
 <Story asChild name="Voice one breath">
 	<div class="frame tall">
 		<TableCanvas document={null} editable onready={onvoiceready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: oneBreath.status, level: oneBreath.level, notice: oneBreath.notice, correct: oneBreath.correct, arrange: oneBreath.arrange, commands: oneBreath.commands, did: oneBreath.did, thinking: oneBreath.thinking > 0, usage: oneBreath.usageView, words: oneBreath.words, shape: oneBreath.shape }}
+			onvoice={oneBreath.toggle} onvoicecorrect={(on) => (oneBreath.correct = on)} onvoicearrange={(on) => (oneBreath.arrange = on)} onvoicecommands={(on) => (oneBreath.commands = on)} onvoicemeter={(on) => (oneBreath.meter = on)} onvoicewords={(words) => (oneBreath.words = words)} onvoiceshape={(shape) => (oneBreath.shape = shape)}
+		/>
+	</div>
+</Story>
+
+<!-- The same passage on a table in mind map mode: each part lands in its place with its curved line, drawn once. -->
+<Story asChild name="Voice one breath mind map">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onvoicemindmap} />
 		<TableControls
 			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
