@@ -30,6 +30,11 @@ export interface PreviewSigninEnv {
 	SIGNIN_HOME?: string;
 	/** On the live site: which addresses are its previews, comma-separated, `*` for one label. */
 	PREVIEW_HOSTS?: string;
+	/**
+	 * Previews only: a service binding to the live Worker. Reaches it directly, where a plain
+	 * `fetch` from a workers.dev address to this account's own custom domain may not get through.
+	 */
+	HOME?: Pick<Fetcher, 'fetch'>;
 }
 
 const LOCAL = new Set(['localhost', '127.0.0.1']);
@@ -87,7 +92,10 @@ export async function askHome(home: string, code: string, origin: string, fetche
 			body: JSON.stringify({ code, origin }),
 			redirect: 'manual'
 		});
-		if (!response.ok) return null;
+		if (!response.ok) {
+			console.error(JSON.stringify({ event: 'preview_signin_refused', status: response.status, body: (await response.text().catch(() => '')).slice(0, 200) }));
+			return null;
+		}
 		const body = (await response.json()) as Partial<Vouched>;
 		const email = normalEmail(body.email);
 		if (!email) return null;

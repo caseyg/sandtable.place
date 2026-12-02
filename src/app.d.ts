@@ -29,6 +29,8 @@ declare global {
 				SIGNIN_HOME?: string;
 				/** The live site only: addresses of its previews, which it will sign people in to. Defaults to `*-sandtable.caseygollan.workers.dev`. */
 				PREVIEW_HOSTS?: string;
+				/** Previews only: a service binding to the live Worker, for checking sign-ins with it. */
+				HOME?: Pick<Fetcher, 'fetch'>;
 				/** tldraw's key for sandtable.place, read when a table's page is served (`src/lib/tldraw-license.ts`). A build variable of the same name works too. */
 				PUBLIC_TLDRAW_LICENSE_KEY?: string;
 				/** Live cursors and, on a table's page, its call: one room per page (`src/lib/server/cursors/room.ts`). */
