@@ -16,7 +16,7 @@
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, LECTURE, LONG_SENTENCES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
+	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, LONG_SENTENCES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -93,6 +93,19 @@
 		onvoiceready(ready);
 		lecturing = true;
 	}
+	// A lecture in a tab, on a table in mind map mode: notes on its points, not a block for each of the lecturer's pauses.
+		const notesHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey' });
+	notesHost.arrange = true;
+	const lectureNotes = new CallVoices({
+		call: { joined: true, role: 'owner', people: [] },
+		voice: notesHost,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(LECTURE_NOTES, 70),
+		extra: () => [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }]
+	});
+	$effect(() => lectureNotes.sync());
 	// Taking notes on a lecture: Casey's own notes, with one of them selected, while the lecture's sound maps itself beside them.
 	const notingHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey', log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	const noting = new CallVoices({
@@ -806,6 +819,19 @@ Each morning starts with a short demo, then people work on their own sites.
 		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
 			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={lectureHost.listening} sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: lectureHost.listening }} onsound={() => {}} />
 		</div>
+	</div>
+</Story>
+
+<!-- A lecture's sound made into a mind map: short pauses held together, each point a short note with its examples under it, the aside left out. -->
+<Story asChild name="Lecture notes mind map">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onvoicemindmap} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: notesHost.status, level: notesHost.level, notice: notesHost.notice, correct: notesHost.correct, arrange: notesHost.arrange, commands: notesHost.commands, did: notesHost.did, thinking: notesHost.thinking > 0 }}
+			onvoice={notesHost.toggle}
+		/>
 	</div>
 </Story>
 

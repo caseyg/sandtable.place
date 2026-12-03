@@ -9,7 +9,7 @@
  * (`voice-source.ts`), the canvas (`VoiceCanvas`) and the model are handed in, so Storybook and
  * the tests run the same session with scripted ones.
  */
-import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, TurnCutter, listSplit, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
+import { mightCommand, convertCommand, historyCommand, steerCommand, type SteerCommand, type ConvertCommand, type HistoryCommand, shapeCommand, VOICE_SHAPES, VOICE_SHAPE_SAID, type VoiceShape, drawerCommand, listPick, pickListed, emptyHeading, RECENT_MAX, cleanWords, learnedWords, recentLine, endsSession, addText, spendLines, usageUsd, blockText, describeOps, hear, TurnCutter, VOICE_HEARD_WORDS, VOICE_HEARD_WAIT_MS, listSplit, quickCommand, type QuickCommand, noUsage, readUsage, type VoiceUsage, type VoiceLogEntry, type SpokenBlock, type VoiceEvent, type VoiceRefineAnswer, type VoiceRefineRequest } from './voice-notes';
 import { VoiceListening, keepChoices, keptChoices } from './voice-listening.svelte';
 import type { VoiceSource, VoiceWordsStore } from './voice-source';
 import type { VoiceCanvas } from './components/tables/canvas/textBlocks';
@@ -139,6 +139,8 @@ export class VoiceNotes extends VoiceListening {
 	#likely = 0;
 	/** Lets a long turn go a few sentences at a time (`TurnCutter`). */
 	#cutter = new TurnCutter();
+	/** Someone else’s words waiting for more (`#wait`): when they go anyway. */
+	#holding: ReturnType<typeof setTimeout> | undefined;
 	/** The words of the draft as last written. */
 	#drafted = '';
 	#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
@@ -466,6 +468,8 @@ export class VoiceNotes extends VoiceListening {
 		this.#began = Date.now();
 		this.#passages = this.#spoke = this.#likely = 0;
 		this.#cutter = new TurnCutter();
+		clearTimeout(this.#holding);
+		this.#holding = undefined;
 		this.#tally = { likely: 0, early: 0, notes: 0, commands: 0 };
 	}
 
@@ -581,12 +585,28 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	#heard(event: VoiceEvent) {
+		clearTimeout(this.#holding);
 		// A transcript or a call's record keeps a turn whole; notes on the canvas take a long one a few sentences at a time.
 		if (this.#shape === 'transcript' || this.forCall) return this.#onePassage(event);
 		for (const one of this.#cutter.feed(event)) this.#onePassage(one);
 	}
 
-	#onePassage(event: VoiceEvent) {
+	/**
+	 * Someone else's words (a lecture, a guest) made into a mind map are held across their pauses
+	 * until there is a point's worth (`VOICE_HEARD_WORDS`), so notes are taken on what they said
+	 * rather than a block written for every breath. Still held after `VOICE_HEARD_WAIT_MS` of quiet,
+	 * or when listening stops, they go as they are. Answers whether this break is held.
+	 */
+	#wait(event: VoiceEvent, text: string): boolean {
+		if (!this.#options.speaker || event.type !== 'break' || !this.listening || !this.#correct) return false;
+		const canvas = this.#options.canvas();
+		if (!canvas || !this.#arranging(canvas)) return false;
+		if (text.split(/\s+/).filter(Boolean).length >= VOICE_HEARD_WORDS) return false;
+		this.#holding = setTimeout(() => { this.#holding = undefined; this.#onePassage({ type: 'break' }, true); this.#steer(); }, VOICE_HEARD_WAIT_MS);
+		return true;
+	}
+
+	#onePassage(event: VoiceEvent, waited = false) {
 		// Written as one transcript: every word goes into it, nothing becomes a block of its own.
 		const sink = this.#shape === 'transcript' ? this.#options.transcript?.() : this.forCall ? this.#options.record?.() : undefined;
 		if (sink) return this.#transcribe(sink, event);
@@ -594,9 +614,11 @@ export class VoiceNotes extends VoiceListening {
 		if (this.forCall) return;
 		const canvas = this.#options.canvas();
 		if (!canvas) return;
-		const { block, done } = hear(this.#block, event);
+		const heard = hear(this.#block, event);
+		const block = heard.block, text = blockText(block);
+		// A pause in someone else's talk before they have made a point: the words wait for more.
+		const done = heard.done && (waited || !this.#wait(event, text));
 		this.#block = block;
-		const text = blockText(block);
 		// "Undo" and "redo" are never written down, even as a draft: a draft is an edit, and an edit ends what redo could bring back.
 		const again = this.#commands && text ? historyCommand(text) : null;
 		// "Up", "go deeper", "new topic" move where notes go; they aren't written down either, so the draft doesn't jump about.
@@ -615,7 +637,7 @@ export class VoiceNotes extends VoiceListening {
 			if (this.#quick(canvas, text, this.#writing, false) && event.type === 'likely') return;
 		}
 		// Probably finished: the model is asked now, and the answer is waiting if the pause confirms it.
-		if (event.type === 'likely' && text && this.#writing && this.#early?.text !== text) {
+		if (event.type === 'likely' && text && this.#writing && this.#early?.text !== text && !(this.#options.speaker && text.split(/\s+/).length < VOICE_HEARD_WORDS)) {
 			const id = this.#writing, how = { correct: this.#correct, arrange: this.#arranging(canvas), commands: this.#commands, session: [...this.#session, id] };
 			const took = { ms: 0, failed: '' };
 			this.#likely = Date.now();
@@ -870,7 +892,7 @@ export class VoiceNotes extends VoiceListening {
 			// the ring and the place shown for the next note are where it goes, not a model's guess.
 			else if (pointed && !took.loose && (!working || how.arrange) && pointed.type !== 'arrow' && pointed.type !== 'frame') { took.anchor = pointed.id; took.picked = !working; }
 			if (table && working) table.selected = table.selected.filter((id) => id !== working);
-			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
+			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true, ...(this.#options.speaker ? { summarize: true } : {}) } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
 			took.ms = Date.now() - began;
 			if (!answer) took.failed = 'no model';
 			if (answer?.usage) { const used = answer.usage; this.#spend((usage) => addText(usage, used)); }
