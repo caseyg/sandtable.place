@@ -200,39 +200,106 @@ function forestLayout(tree: Tree, sizes: Map<string, Size>, direction: Direction
 
 /** How far a branch of an outline stands from its parent: room for the line between them to curve. */
 const OUTLINE_REACH = GRID * 3;
+/** How tall a root's branches may stand on its right alone before they are shared with its left. */
+export const OUTLINE_SPLIT = GRID * 48;
+
+/** A box of a branch as an outline sets it out: where it is in the branch, and what it hangs from. Room kept for lines has no id. */
+interface Piece { id?: string; parent?: string; x: number; y: number; w: number; h: number; leaf: boolean }
 
 /**
- * An outline, as MindNode draws a mind map to one side: a tree growing to the right, set close.
- * Each branch stands just beside its own parent, not in a column with its whole generation, so
- * short words keep their branches near; siblings stack with no more room between them than
- * their own size leaves (one line of text under the next), and a parent sits level with the
- * middle of its branches.
+ * An outline, as MindNode draws a mind map: a tree growing to the right, set close. Each branch
+ * stands just beside its own parent, not in a column with its whole generation, and siblings are
+ * packed by their outlines, not their bounding boxes: a branch moves up beside the part of the
+ * one above it that leaves room, as long as nothing touches, so a long list under one node
+ * doesn't push its neighbours' short ones far away. Lines of text stack one under the next with
+ * no more room than their own leading; a parent sits level with the middle of its branches.
+ *
+ * Once a root's branches stand taller than `OUTLINE_SPLIT`, they are shared between its two
+ * sides, as a mind map is: the first ones on the left, read top to bottom, then the rest on the
+ * right, where new ones come in. A root's branches already on its left (by `now`) count as coming
+ * first, so the order it reads in survives being set out again.
  */
-function outlineLayout(tree: Tree, sizes: Map<string, Size>, gap: number): Map<string, Point> {
-	const span = new Map<string, number>();
+function outlineLayout(tree: Tree, sizes: Map<string, Size>, gap: number, now?: Map<string, Point>): Map<string, Point> {
 	// Lines of text carry their own leading; anything taller (a card, a paragraph) gets the usual gap.
-	const between = (a: string, b: string) => (Math.max(sizes.get(a)!.h, sizes.get(b)!.h) <= GRID * 2 && !tree.kids.get(a)!.length && !tree.kids.get(b)!.length ? 0 : gap);
-	const stacked = (ids: string[]) => ids.reduce((sum, id, index) => sum + span.get(id)! + (index ? between(ids[index - 1], id) : 0), 0);
-	const measure = (id: string): number => {
-		const below = tree.kids.get(id)!;
-		below.forEach(measure);
-		span.set(id, Math.max(sizes.get(id)!.h, stacked(below)));
-		return span.get(id)!;
+	const short = (piece: Piece) => piece.leaf && piece.h <= GRID * 2;
+	const room = (a: Piece, b: Piece) => (a.id && b.id && a.parent !== undefined && a.parent === b.parent && short(a) && short(b) ? 0 : gap);
+	/** How far down a branch must go to clear what is already set, packed by outline. */
+	const below = (set: Piece[], branch: Piece[]) => {
+		let least = -Infinity;
+		for (const a of set) for (const b of branch) {
+			// Only what shares some width can collide.
+			if (a.x >= b.x + b.w || b.x >= a.x + a.w) continue;
+			least = Math.max(least, a.y + a.h + room(a, b) - b.y);
+		}
+		return least;
 	};
-	tree.roots.forEach(measure);
-	const spots = new Map<string, Point>();
-	const put = (id: string, x: number, top: number) => {
-		const size = sizes.get(id)!, below = tree.kids.get(id)!;
-		spots.set(id, { x, y: top + floorGrid((span.get(id)! - size.h) / 2) });
-		let next = top + floorGrid((span.get(id)! - stacked(below)) / 2);
-		below.forEach((kid, index) => {
-			if (index) next += between(below[index - 1], kid);
-			put(kid, x + size.w + OUTLINE_REACH, next);
-			next += span.get(kid)!;
+	/** Branches stacked under one another, each as high as it can go; their pieces, with the heads' span. */
+	const stack = (branches: Piece[][]) => {
+		const set: Piece[] = [];
+		let first = 0, last = 0;
+		branches.forEach((branch, index) => {
+			const by = index ? Math.max(below(set, branch), last - branch[0].y) : -branch[0].y;
+			const head = branch[0];
+			if (!index) first = head.y + by;
+			last = head.y + by + head.h;
+			for (const piece of branch) set.push({ ...piece, y: piece.y + by });
 		});
+		return { set, first, last };
 	};
+	/** A node and everything that hangs from it, the node's top-left at 0, 0, growing right. */
+	const branch = (id: string, parent?: string): Piece[] => {
+		const size = sizes.get(id)!, kids = tree.kids.get(id)!;
+		const head: Piece = { id, parent, x: 0, y: 0, ...size, leaf: !kids.length };
+		if (!kids.length) return [head];
+		const { set, first, last } = stack(kids.map((kid) => branch(kid, id)));
+		// The node sits level with the middle of its branches' heads.
+		const y = floorGrid((first + last - size.h) / 2);
+		// Room for the lines to fan out: nothing of a neighbour's may stand there.
+		const lines: Piece = { x: size.w, y: Math.min(first, y), w: OUTLINE_REACH, h: Math.max(last, y + size.h) - Math.min(first, y), leaf: false };
+		return [{ ...head, y }, lines, ...set.map((piece) => ({ ...piece, x: piece.x + size.w + OUTLINE_REACH }))];
+	};
+	const tall = (pieces: Piece[]) => Math.max(...pieces.map((piece) => piece.y + piece.h)) - Math.min(...pieces.map((piece) => piece.y));
+	const spots = new Map<string, Point>();
 	let top = 0;
-	for (const root of tree.roots) { put(root, 0, top); top += span.get(root)! + gap * 2; }
+	for (const root of tree.roots) {
+		const size = sizes.get(root)!;
+		const middle = now?.get(root);
+		const onLeft = (id: string) => !!middle && now!.get(id)!.x < middle.x;
+		// The root's branches in reading order: the left side's, top to bottom, then the right side's.
+		const kids = tree.kids.get(root)!.toSorted((a, b) => Number(onLeft(b)) - Number(onLeft(a)));
+		const branches = kids.map((kid) => branch(kid, root));
+		const heights = branches.map((one) => tall(one));
+		const total = heights.reduce((sum, height) => sum + height + gap, -gap);
+		// Shared between the sides when tall, keeping a split already made unless the tree has grown much shorter.
+		let split = 0;
+		if (branches.length > 1 && (total > OUTLINE_SPLIT || (kids.some(onLeft) && total > OUTLINE_SPLIT / 2))) {
+			let best = Infinity;
+			for (let at = 1, left = 0; at < branches.length; at++) {
+				left += heights[at - 1] + (at > 1 ? gap : 0);
+				const worse = Math.max(left, total - left - gap);
+				if (worse < best) { best = worse; split = at; }
+			}
+		}
+		const sides = [
+			{ pieces: split ? stack(branches.slice(0, split)).set : [], left: true },
+			{ pieces: stack(branches.slice(split)).set, left: false }
+		];
+		const height = Math.max(size.h, ...sides.map((side) => (side.pieces.length ? tall(side.pieces) : 0)));
+		const rootY = top + floorGrid((height - size.h) / 2);
+		spots.set(root, { x: 0, y: rootY });
+		for (const side of sides) {
+			if (!side.pieces.length) continue;
+			const minY = Math.min(...side.pieces.map((piece) => piece.y));
+			const dy = top + floorGrid((height - tall(side.pieces)) / 2) - minY;
+			for (const piece of side.pieces) {
+				if (!piece.id) continue;
+				// The left side is the right side seen in a mirror.
+				const x = side.left ? -OUTLINE_REACH - piece.x - piece.w : size.w + OUTLINE_REACH + piece.x;
+				spots.set(piece.id, { x, y: piece.y + dy });
+			}
+		}
+		top += height + gap * 2;
+	}
 	return spots;
 }
 
@@ -440,7 +507,7 @@ export function arrange(request: ArrangeRequest): ArrangeResult {
 	else {
 		blocks = components(joined.map((box) => box.id), edges).map((set) => {
 			const within = edges.filter((edge) => set.includes(edge.from));
-			if (mode === 'outline') return outlineLayout(spanning(set, within, order('y'), { root: request.root, directed: true }), sizes, gap);
+			if (mode === 'outline') return outlineLayout(spanning(set, within, order('y'), { root: request.root, directed: true }), sizes, gap, now);
 			if (mode === 'tree') return forestLayout(spanning(set, within, order(sideways ? 'y' : 'x'), { root: request.root, directed: true }), sizes, direction, gap, rankGap);
 			const tree = spanning(set, within, order('y'), { root: request.root, directed: false });
 			return mode === 'mindmap' ? mindmapLayout(tree, sizes, now, gap, rankGap, request.keepSides) : radialLayout(tree, sizes, gap * 2, rankGap);
@@ -499,9 +566,14 @@ export function routeArrows(boxes: Box[], links: ArrowLink[], options: { elbow?:
 		return live.map((link) => {
 			const from = byId.get(link.from)!, to = byId.get(link.to)!;
 			const dx = to.x - (from.x + from.w), dy = centre(to).y - centre(from).y;
-			const forward = dx >= 0;
-			const bend = forward ? Math.sign(dy) * Math.min(Math.abs(dy) * 0.18, Math.hypot(dx, dy) * 0.18) : 0;
-			return { id: link.id, bend: Math.round(bend), start: forward ? { x: 1, y: 0.5 } : { x: 0.5, y: 0.5 }, end: forward ? { x: 0, y: 0.5 } : { x: 0.5, y: 0.5 }, startPrecise: forward, endPrecise: forward, labelPosition: 0.5 };
+			// A branch on a root's left side is the same seen in a mirror: from the parent's left edge to the branch's right.
+			const back = from.x - (to.x + to.w);
+			const forward = dx >= 0, mirrored = !forward && back >= 0;
+			const across = forward ? dx : back;
+			const bend = forward || mirrored ? (mirrored ? -1 : 1) * Math.sign(dy) * Math.min(Math.abs(dy) * 0.18, Math.hypot(across, dy) * 0.18) : 0;
+			const start = forward ? { x: 1, y: 0.5 } : mirrored ? { x: 0, y: 0.5 } : { x: 0.5, y: 0.5 };
+			const end = forward ? { x: 0, y: 0.5 } : mirrored ? { x: 1, y: 0.5 } : { x: 0.5, y: 0.5 };
+			return { id: link.id, bend: Math.round(bend) || 0, start, end, startPrecise: forward || mirrored, endPrecise: forward || mirrored, labelPosition: 0.5 };
 		});
 	}
 	const sideOf = (box: Box, other: Box): Side => {

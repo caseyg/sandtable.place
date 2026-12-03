@@ -23,9 +23,10 @@ export interface MindMapDeps {
 	on(): boolean;
 	/**
 	 * Sets these blocks out as an outline, `anchor` staying where it is. `middles` says where a
-	 * block's middle counts as standing when siblings are put in order (see `MindMove.middle`).
+	 * block's middle counts as standing when siblings are put in order (see `MindMove.middle`): a
+	 * height, or a point, when it also moves to the other side of a root.
 	 */
-	layOut(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number>): void;
+	layOut(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number | { x: number; y: number }>): void;
 	/** An arrow from one block to another, tied to both; returns the arrow. */
 	tie(editor: Editor, from: TLShapeId, to: TLShapeId): TLShapeId | undefined;
 	openSpot(editor: Editor, size: { w: number; h: number }): { x: number; y: number };
@@ -139,7 +140,7 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 	};
 
 	/** The tree a node belongs to is set out again, its root staying put. */
-	const layOut = (graph: MindGraph, id: string, anchor?: string, middles?: Map<string, number>) => {
+	const layOut = (graph: MindGraph, id: string, anchor?: string, middles?: Map<string, number | { x: number; y: number }>) => {
 		const tree = graph.tree(id);
 		if (tree.length > 1) deps.layOut(editor, tree, anchor && tree.includes(anchor) ? anchor : graph.roots(id)[0], middles);
 	};
@@ -223,7 +224,9 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 			const tree = editor.getShapesPageBounds(before.tree(short(node.id)).map(long)) ?? editor.getShapePageBounds(node)!;
 			return make(node, { x: editor.getShapePageBounds(node)!.x, y: tree.maxY + GRID * 2 });
 		}
-		const id = make(node);
+		// Made under it, on its side of what they hang from (a root's branches can be on both).
+		const bounds = editor.getShapePageBounds(node)!;
+		const id = make(node, { x: bounds.x, y: bounds.maxY });
 		deps.tie(editor, long(parent), id);
 		layOut(read(editor, node.parentId), short(node.id), anchor, new Map([[short(id), afterSibling(before, short(node.id))]]));
 		return id;
@@ -272,7 +275,7 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		change(() => {
 			const anchor = graph.roots(short(node.id))[0];
 			if (plan.retie) retie(editor, plan.retie.link, 'start', plan.retie.from);
-			layOut(read(editor, node.parentId), short(node.id), anchor, new Map([[short(node.id), plan.middle]]));
+			layOut(read(editor, node.parentId), short(node.id), anchor, new Map([[short(node.id), plan.x === undefined ? plan.middle : { x: plan.x, y: plan.middle }]]));
 		});
 		deps.reveal(editor, node.id);
 	};
@@ -501,7 +504,7 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 		// What it would hang from is the node its near end is carried out beside, as in MindNode: right of
 		// that node's middle and close to it, level with the node or with the column of children it already
 		// has. Its own parent counts too, so that moving it about among its siblings keeps it there.
-		const end = { x: at.minX, y: at.midY }, graph = read(editor, drag.parentId);
+		const graph = read(editor, drag.parentId);
 		// How near counts as near, on the page or on the screen, whichever is more: zoomed out, a few
 		// grid squares are only a finger's width.
 		const zoom = editor.getZoomLevel(), near = (page: number, screen: number) => Math.max(page, screen / zoom);
@@ -512,13 +515,19 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 			const over = editor.getShapePageBounds(shape);
 			// Its own parent keeps it for longer: it comes off only once it is plainly away.
 			const own = short(shape.id) === drag.parent;
-			if (!over || end.x <= (own ? over.minX - GRID * 2 : over.midX)) continue;
+			if (!over) continue;
+			// On the left of a node whose tree grows leftward (a root's left side, or a branch there), it is
+			// the same seen in a mirror: its near end is its right one, carried out beside the node's left.
+			const above = graph.parents(short(shape.id))[0];
+			const mirrored = at.midX < over.midX && (above === undefined || graph.middle(above).x > over.midX);
+			const end = { x: mirrored ? at.maxX : at.minX, y: at.midY };
+			if (mirrored ? end.x >= (own ? over.maxX + GRID * 2 : over.midX) : end.x <= (own ? over.minX - GRID * 2 : over.midX)) continue;
 			let top = over.minY, bottom = over.maxY;
 			for (const child of graph.children(short(shape.id))) {
 				const box = drag.held.has(child) ? undefined : editor.getShapePageBounds(long(child));
 				if (box) { top = Math.min(top, box.minY); bottom = Math.max(bottom, box.maxY); }
 			}
-			const across = Math.max(0, end.x - over.maxX), down = end.y < top ? top - end.y : end.y > bottom ? end.y - bottom : 0;
+			const across = Math.max(0, mirrored ? over.minX - end.x : end.x - over.maxX), down = end.y < top ? top - end.y : end.y > bottom ? end.y - bottom : 0;
 			if (across > (own ? reach.own.across : reach.other.across) || down > (own ? reach.own.down : reach.other.down)) continue;
 			const far = across + down * 2;
 			if ((!best || far < best.far) && (short(shape.id) === drag.parent || carried.every((one) => canHang(shape, one)))) best = { shape, far };
@@ -540,10 +549,13 @@ export function installMindMap(editor: Editor, deps: MindMapDeps): () => void {
 			return;
 		}
 		// Where it will land among its siblings, marked between the two it would go between.
-		const column = graph.children(drag.parent!).filter((id) => !drag.held.has(id)).flatMap((id) => editor.getShapePageBounds(long(id)) ?? []).sort((a, b) => a.midY - b.midY);
+		// Only the siblings on its side count: a root's branches can stand on both.
+		const parentMid = graph.middle(drag.parent!).x, onLeft = at.midX < parentMid;
+		const column = graph.children(drag.parent!).filter((id) => !drag.held.has(id)).flatMap((id) => editor.getShapePageBounds(long(id)) ?? []).filter((one) => one.midX < parentMid === onLeft).sort((a, b) => a.midY - b.midY);
 		const after = column.findIndex((one) => one.midY > at.midY), above = after < 0 ? column.at(-1) : column[after - 1], below = after < 0 ? undefined : column[after];
+		const width = Math.max(GRID * 3, Math.min(at.w, Math.max(...column.map((one) => one.w))));
 		const slot = column.length
-			? { x: Math.min(...column.map((one) => one.minX)), w: Math.max(GRID * 3, Math.min(at.w, Math.max(...column.map((one) => one.w)))), y: above && below ? (above.maxY + below.minY) / 2 : above ? above.maxY + GRID / 2 : below!.minY - GRID / 2 }
+			? { x: onLeft ? Math.max(...column.map((one) => one.maxX)) - width : Math.min(...column.map((one) => one.minX)), w: width, y: above && below ? (above.maxY + below.minY) / 2 : above ? above.maxY + GRID / 2 : below!.minY - GRID / 2 }
 			: undefined;
 		mindDragState(editor).set({ ...(state ?? { node: node.id, hidden: [] }), from: long(drag.parent!), onto: false, slot, also: also((one) => one.parent) });
 	};
