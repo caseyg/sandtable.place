@@ -90,6 +90,50 @@ export function tidyLayout(boxes: Box[], gap = GRID, keep?: string | Iterable<st
 	return moved;
 }
 
+/**
+ * `tidyLayout` for things that hang together (a mind map's tree, joined by its arrows): each group
+ * moves as one, by as much as its part that covers something settled needs, so a tree that is in
+ * the way keeps its own shape instead of being pulled apart a block at a time. It moves down, or up
+ * when that is the shorter way clear. `group` names
+ * each item's group; items it leaves out stand alone. `keep` settles first, as in `tidyLayout`.
+ */
+export function tidyGroups(boxes: Box[], group: (id: string) => string | undefined, gap = GRID, keep?: Iterable<string>): Placement[] {
+	const kept = new Set(keep ?? []);
+	const groups = new Map<string, Box[]>();
+	for (const box of boxes) {
+		const key = kept.has(box.id) ? '\0kept' : group(box.id) ?? `\0${box.id}`;
+		groups.set(key, [...(groups.get(key) ?? []), box]);
+	}
+	const first = (set: Box[]) => set.toSorted(readingOrder)[0];
+	const order = [...groups].sort(([a, one], [b, other]) => Number(b === '\0kept') - Number(a === '\0kept') || readingOrder(first(one), first(other)));
+	const settled: Box[] = [];
+	const moved: Placement[] = [];
+	/** How far a group must move, down (1) or up (-1), to clear what is settled. */
+	const clear = (set: Box[], way: 1 | -1) => {
+		let by = 0;
+		for (let guard = 0; guard < boxes.length + 1; guard++) {
+			let need = 0;
+			for (const box of set) {
+				const at = { ...box, y: box.y + by };
+				for (const other of settled) if (overlapDepth(at, other, gap) > 0) need = Math.max(need, way > 0 ? other.y + other.h + gap - at.y : at.y + at.h + gap - other.y);
+			}
+			if (need <= 0) return by;
+			by = way > 0 ? upToGrid(by + need) : -upToGrid(-by + need);
+		}
+		return by;
+	};
+	for (const [key, set] of order) {
+		// Whichever way is the shorter move: a tree just touched at its foot steps up out of the way rather than being sent below everything.
+		const down = clear(set, 1), up = key === '\0kept' ? 0 : clear(set, -1);
+		const by = up && -up < down ? up : down;
+		for (const box of set) {
+			settled.push({ ...box, y: box.y + by });
+			if (by) moved.push({ id: box.id, x: box.x, y: box.y + by });
+		}
+	}
+	return moved;
+}
+
 export interface LayoutIssues {
 	/** Pairs of items drawn on top of each other, and by how much (canvas units). */
 	overlaps: { ids: [string, string]; by: number }[];

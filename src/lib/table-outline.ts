@@ -52,7 +52,12 @@ export function outlineMarkdown(nodes: OutlineNode[], links: { from: string; to:
 		const under = parent.get(node.id);
 		children.set(under, [...(children.get(under) ?? []), node]);
 	}
-	for (const list of children.values()) list.sort(reading);
+	for (const [under, list] of children) {
+		list.sort(reading);
+		// A root's branches can stand on both its sides: the left side's are read first, then the right's.
+		const parentNode = under !== undefined && !parent.has(under) ? known.get(under) : undefined;
+		if (parentNode) list.sort((a, b) => Number(b.x < parentNode.x) - Number(a.x < parentNode.x));
+	}
 
 	const roots = children.get(undefined) ?? [];
 	if (known.size === 1) {
