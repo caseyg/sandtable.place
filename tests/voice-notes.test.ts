@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, listParts, listSplit, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent } from '../src/lib/voice-notes';
+import { convertCommand, historyCommand, steerCommand, mightCommand, mapOutline, shapeCommand, drawerCommand, listPick, pickListed, markdownRich, richMarkdown, emptyHeading, cleanWords, learnedWords, recentLine, shortIds, readable, cleanVoiceLog, refineLog, endsSession, resolveRefs, addText, formatUsd, noUsage, quickCommand, readUsage, spendLines, usageUsd, blockText, cleanRefine, cleanVoiceOps, describeOps, hear, joinSpoken, TurnCutter, listParts, listSplit, finishedSentences, afterHead, mergeRich, parseRefine, refinePrompt, richPlain, sameSpeech, sttEvents, trimRich, type RichDoc, type SpokenBlock, type VoiceEvent, type VoiceRefineRequest } from '../src/lib/voice-notes';
 import { listenOptions, voiceListen } from '../src/lib/server/voice';
 
 const doc = (...paragraphs: string[]): RichDoc => ({ type: 'doc', content: paragraphs.map((text) => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })) });
@@ -716,6 +716,40 @@ describe('a ramble as a mind map', () => {
 	});
 });
 
+describe('notes on someone else’s talk', () => {
+	const said = 'so the thing is that if your primary lens on higher education is journal citation then a lot of work gets no credit at all, like if you have written a textbook or an introduction to something or a public essay';
+	const request = (text: string) => cleanRefine({ text, correct: true, split: true, map: true, summarize: true, connect: true, items: [{ id: 'talk', text: 'How academic work is valued' }, { id: 'cite', text: 'Citation counts dominate' }] })!;
+
+	test('asks for short notes with structure, not the speaker’s sentences', () => {
+		const asked = request(said);
+		expect(asked.summarize).toBe(true);
+		const { system } = refinePrompt(asked);
+		expect(system).toContain('at most 10 words');
+		expect(system).toContain('"into"');
+		expect(system).not.toContain('kept whole');
+		// Only on a mind map: plain notes are never summarised.
+		expect(cleanRefine({ text: said, correct: true, split: true, summarize: true, connect: false })!.summarize).toBeUndefined();
+	});
+
+	test('a point comes back as a headline with its examples under it', () => {
+		const answer = parseRefine('{"map":[{"text":"Some work gets no credit under citation","under":"talk"},{"text":"Writing a textbook","under":0},{"text":"Writing an introduction","under":0},{"text":"Writing a public essay","under":0}]}', request(said));
+		expect(answer).toEqual({ text: 'Some work gets no credit under citation', follows: 'talk', more: ['Writing a textbook', 'Writing an introduction', 'Writing a public essay'], hangs: [0, 0, 0] });
+	});
+
+	test('a point said again rewrites the listed note instead of adding one', () => {
+		const answer = parseRefine('{"map":[{"text":"Citation counts dominate how work is judged","into":"cite"}]}', request('and again you know the citation count is really what dominates how all this work gets judged'));
+		expect(answer).toEqual({ text: '', ops: [{ op: 'edit', edits: [{ id: 'cite', text: 'Citation counts dominate how work is judged' }] }] });
+	});
+
+	test('asides make nothing', () => {
+		expect(parseRefine('{"map":[]}', request('okay can everyone see my slides now'))).toEqual({ text: '', none: true });
+	});
+
+	test('notes longer than what was said, or about something else, are not trusted', () => {
+		expect(parseRefine('{"map":[{"text":"Quarterly revenue forecast spreadsheet","under":null}]}', request('i should call my mother')).text).toBe('i should call my mother');
+	});
+});
+
 describe('steering a mind map aloud', () => {
 	test('hears up, down, left and right, and how many times', () => {
 		for (const said of ['up', 'Up.', 'go up', 'move up', 'okay go up one']) expect(steerCommand(said)).toEqual({ kind: 'move', direction: 'up', times: 1 });
@@ -798,5 +832,47 @@ describe('listSplit (lists split with no model mapping them)', () => {
 	});
 	test('a sentence is not a list', () => {
 		expect(listSplit("That's weird that that didn't turn into three things.")).toBeNull();
+	});
+});
+
+describe('someone else’s talk on a mind map', () => {
+	/** A guest's (or a lecture's) voice note on a mind map, with a canvas that remembers what was written and a model that remembers what it was asked. */
+	async function rig() {
+		const { VoiceNotes } = await import('../src/lib/voice-session.svelte');
+		let listener: { onevent(event: VoiceEvent): void } | undefined;
+		const source = { name: 'script', start: async (heard: { onevent(event: VoiceEvent): void }) => { listener = heard; return () => {}; } };
+		const asked: VoiceRefineRequest[] = [];
+		let made = 0;
+		const canvas = new Proxy({}, { get: (_target, key) => (...args: unknown[]) => {
+			if (key === 'write') return (args[0] as string | undefined) ?? `b${++made}`;
+			if (key === 'texts' || key === 'selected') return [];
+			if (key === 'read') return Promise.resolve({ items: [], selected: [] });
+			if (key === 'mindMap' || key === 'rewrite') return true;
+			if (key === 'run') return Promise.resolve([]);
+			return undefined;
+		} });
+		const voice = new VoiceNotes({ canvas: () => canvas as never, sources: () => [source as never], speaker: { name: 'Tab sound' }, refine: async (request) => { asked.push(request); return { text: 'Note' }; } });
+		await voice.start();
+		const say = (text: string) => { listener!.onevent({ type: 'partial', text }); listener!.onevent({ type: 'final', text }); listener!.onevent({ type: 'break' }); };
+		return { voice, say, asked };
+	}
+
+	test('short pauses are held together until there is a point to take notes on', async () => {
+		const { voice, say, asked } = await rig();
+		say('so the thing is');
+		say('if your primary lens on higher education is journal citation');
+		await Bun.sleep(0);
+		expect(asked).toHaveLength(0);
+		say('then a lot of work gets no credit at all, like if you have written a textbook or an introduction to something or a public essay for a wider audience');
+		await Bun.sleep(0);
+		expect(asked).toHaveLength(1);
+		expect(asked[0].summarize).toBe(true);
+		expect(asked[0].text).toStartWith('so the thing is if your primary lens');
+		// Stopping lets what is still held go.
+		say('and that matters');
+		voice.stop();
+		await Bun.sleep(0);
+		expect(asked).toHaveLength(2);
+		expect(asked[1].text).toBe('and that matters');
 	});
 });
