@@ -99,13 +99,25 @@
 		simple = false;
 	}
 	/** A suggestion kept from the ring: set down where it stood, joined to what it is like. */
-	function keepSuggestion(block: Block, at: { x: number; y: number }, size: { w: number; h: number }) {
+	function keepSuggestion(block: Block, at?: { x: number; y: number }, size?: { w: number; h: number }) {
 		const from = api?.selectedIds() ?? [];
-		// The size it had as a ghost, so nothing jumps as it is kept; never smaller than reads well.
+		const linked = from.length ? { linkFrom: from, linkAs: 'alike' as LinkAs } : {};
+		// No room found in the row under it: the table finds some beside what it is like.
+		if (!at || !size) return void api?.addBlocks([block], undefined, { select: false, ...linked });
+		// Where the ring set it (a tap: the next place in the row under the selection) or where it was let go, at the size it had as a ghost, so nothing jumps and what is kept lines up.
 		const a = api?.tablePoint(at.x, at.y), b = api?.tablePoint(at.x + 100, at.y);
 		const zoom = a && b && b.x > a.x ? 100 / (b.x - a.x) : 1;
-		const sizes = [{ w: Math.max(180, size.w / zoom), h: Math.max(134, size.h / zoom) }];
-		api?.addBlocks([block], at, { select: false, sizes, ...(from.length ? { linkFrom: from, linkAs: 'alike' as LinkAs } : {}) });
+		const sizes = [{ w: size.w / zoom, h: size.h / zoom }];
+		api?.addBlocks([block], at, { select: false, sizes, ...linked });
+	}
+	/** Whether suggestions show round what is selected: the switch in the simple bar, kept on this device. */
+	let suggesting = $state(true);
+	onMount(() => {
+		try { suggesting = localStorage.getItem('sandtable:suggest') !== 'off'; } catch { /* private window */ }
+	});
+	function setSuggesting(on: boolean) {
+		suggesting = on;
+		try { localStorage.setItem('sandtable:suggest', on ? 'on' : 'off'); } catch { /* private window */ }
 	}
 	/**
 	 * The Add menu kept open as a sidebar down the right of the table, which this browser remembers
@@ -1621,14 +1633,16 @@
 			onvoicewords={(words) => (voice.words = words)}
 		/>
 		{/if}
-		{#if working && simple}
-			<SimpleHalo box={selectionBox} selection={selectionKey} things={() => api?.selectedThings() ?? []} similar={session.user && data.ai?.similar ? ownerSimilar : undefined} placed={placedTest(view.placed)} onkeep={keepSuggestion} />
+		{#if working && simple && suggesting}
+			<SimpleHalo box={selectionBox} selection={selectionKey} things={() => api?.selectedThings() ?? []} search={session.user ? (query) => ownerSearch(query, 'all', 24) : undefined} similar={session.user && data.ai?.similar ? ownerSimilar : undefined} placed={placedTest(view.placed)} onkeep={keepSuggestion} />
 		{/if}
 		{#if simple && !history}
 			<SimpleBar
 				call={callAs && call.status !== 'closed' ? { status: call.status, audio: call.audio, people: call.people, me: session?.user?.name || call.name || 'You' } : undefined}
 				notes={editable && !limited && data.ai?.voice ? { on: voice.listening } : undefined}
 				drawing={view.tool === 'draw'}
+				suggesting={working ? suggesting : undefined}
+				onsuggest={setSuggesting}
 				canUndo={view.canUndo}
 				onjoin={() => void call.join({ name: callAs === 'owner' ? session?.user?.name || call.name : call.name })}
 				onleave={() => call.leave()}

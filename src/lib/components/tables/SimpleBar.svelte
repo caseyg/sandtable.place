@@ -15,6 +15,9 @@
 		/** Whether what is said is being written down; left out where voice notes aren't available. */
 		notes?: { on: boolean; starting?: boolean };
 		drawing?: boolean;
+		/** Whether suggestions show round what is selected; left out where the table can't be changed. */
+		suggesting?: boolean;
+		onsuggest?: (on: boolean) => void;
 		canUndo?: boolean;
 		onjoin?: () => void;
 		onleave?: () => void;
@@ -28,7 +31,7 @@
 		onfull?: () => void;
 	}
 
-	let { call, notes, drawing = false, canUndo = false, onjoin, onleave, onaudio, onnotes, oninvite, ondraw, onundo, onfull }: Props = $props();
+	let { call, notes, suggesting, onsuggest, drawing = false, canUndo = false, onjoin, onleave, onaudio, onnotes, oninvite, ondraw, onundo, onfull }: Props = $props();
 
 	const joined = $derived(call?.status === 'joined');
 	const alone = $derived(joined && !call?.people.length);
@@ -56,6 +59,9 @@
 	{/if}
 	<div class="row">
 		<div class="side">
+			{#if suggesting !== undefined}
+				<button type="button" class="tool tool--words suggest" class:on={suggesting} aria-pressed={suggesting} title={suggesting ? 'Suggestions are on: type to search them, click the selection again for others. Press to stop' : 'Show suggestions round what you select'} onclick={() => onsuggest?.(!suggesting)}><Icon name="sparkle" size={16} /><span>Suggestions</span></button>
+			{/if}
 			<button type="button" class="tool" class:on={drawing} aria-pressed={drawing} title={drawing ? 'Back to moving things' : 'Draw'} aria-label="Draw" onclick={() => ondraw?.(!drawing)}><Icon name="pencil" size={18} /></button>
 			<button type="button" class="tool" title="Undo" aria-label="Undo" disabled={!canUndo} onclick={onundo}><Icon name="undo" size={18} /></button>
 		</div>
@@ -292,7 +298,8 @@
 			gap: 5px;
 			padding: 0 8px;
 		}
-		.invite {
+		.invite,
+		.suggest span {
 			display: none;
 		}
 		.tool--words {
