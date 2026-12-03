@@ -301,7 +301,9 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 			const current = id ? text(id) : undefined;
 			if (current) {
 				// Still where the next note goes: the tree may have grown there since (a passage let go mid-turn, set down after the draft began).
-				const slot = under ? childSlot(editor, under, { w: current.props.w, h: SLOT.h }) : undefined;
+				// Clear of what was there before it (a note not yet hung, another voice's words), but not of what came after: two drafts would leapfrog down.
+				const newer = editor.getSortedChildIdsForParent(current.parentId).filter((one) => (editor.getShape(one)?.index ?? '') > current.index);
+				const slot = under ? childSlot(editor, under, { w: current.props.w, h: SLOT.h }, [current.id, ...newer]) : undefined;
 				const moved = slot && (Math.round(slot.x) !== Math.round(current.x) || Math.round(slot.y) !== Math.round(current.y)) ? { x: Math.round(slot.x), y: Math.round(slot.y) } : {};
 				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', ...moved, props: { richText: toRichText(words) } });
 				// Following, the words being added stay in view as the draft grows.
@@ -317,7 +319,7 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				// Under the block before it, in the nearest place nothing else stands; the first goes where there is room in view.
 				const room = { w: size.w, h: Math.max(size.h, GRID * 4) };
 				// In a mind map, where the node it will hang from shows the next note going.
-				const slot = under ? childSlot(editor, under, { w: size.w, h: SLOT.h }) : undefined;
+				const slot = under ? childSlot(editor, under, { w: size.w, h: SLOT.h }, [made]) : undefined;
 				// Exactly there, where the place was drawn, so the words land where they were shown going; the tree is set out again at the pause.
 				const spot = slot ? { x: Math.round(slot.x), y: Math.round(slot.y) } : above ? freeSpot(boxes(editor, [made]), room, { x: onGrid(above.x), y: upToGrid(above.maxY + GAP) }) : deps.openSpot(editor, room);
 				editor.updateShape({ id: made, type: 'text', x: spot.x, y: spot.y });

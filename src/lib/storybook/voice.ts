@@ -72,6 +72,9 @@ export const LECTURE_NOTES = [
 /** Thinking aloud in one breath, as Flux hears it: one long turn, punctuated, with no pause until the end. */
 export const ONE_BREATH = 'Planning the trip to Lisbon in March. We should stay somewhere in Alfama, near the old town and the river. Things to do are the tile museum, the tram up the hill, and a day in Sintra. The budget is about two thousand for the week, flights included.';
 
+/** Long sentences said without stopping, as in a talk: each is let go mid-turn while the next is still being said. */
+export const LONG_SENTENCES = 'Around the early two thousands student work moves into databases and systems like Canvas and Courseworks, all of it kept in one place. The possibility of really a large scale collection of student writing begins to emerge for the first time. Simply the moment when the tools for analyzing them begin to be accessible also to small research teams. The moment the curriculum itself becomes something we can read across years, when our archives are finally searchable.';
+
 /** What new notes are, chosen aloud: stickies, then text, then whichever each is added from. */
 export const SHAPES = [
 	'workshop ideas',
