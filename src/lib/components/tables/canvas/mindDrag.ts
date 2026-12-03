@@ -20,6 +20,12 @@ export interface MindDrag {
 	size?: string;
 	/** Where it will land among its siblings once let go: a mark across the gap it will take. */
 	slot?: { x: number; y: number; w: number };
+	/**
+	 * The rest of a group carried with it (several nodes selected and dragged together): the top of each
+	 * other branch, and the node its line comes from while it still hangs where it did. Onto another
+	 * node, every one of them is drawn hanging from that node instead; come off, none has a line.
+	 */
+	also?: { node: TLShapeId; from?: TLShapeId }[];
 }
 
 const states = new WeakMap<Editor, Atom<MindDrag | undefined>>();
@@ -36,7 +42,7 @@ export function mindDragVisibility(shape: TLShape, editor: Editor): 'hidden' | u
 }
 
 type Box = { x: number; y: number; w: number; h: number };
-type DragOverlay = TLOverlay<{ node: Box; from: Box; onto: boolean; color?: string; size?: string; slot?: MindDrag['slot'] }>;
+type DragOverlay = TLOverlay<{ node: Box; from: Box; onto: boolean; color?: string; size?: string; slot?: MindDrag['slot']; also: { node: Box; from: Box }[] }>;
 
 /** tldraw's stroke widths, on the page. */
 const STROKES: Record<string, number> = { s: 2, m: 3.5, l: 5, xl: 10 };
@@ -68,7 +74,13 @@ export class MindDragOverlayUtil extends OverlayUtil<DragOverlay> {
 		const editor = this.editor, drag = mindDragState(editor).get();
 		const node = drag && editor.getShapePageBounds(drag.node);
 		const from = drag?.from && editor.getShapePageBounds(drag.from);
-		return node && from ? [{ id: 'mind-drag', type: 'mind-drag', props: { node: box(node), from: box(from), onto: drag.onto, color: drag.color, size: drag.size, slot: drag.slot } }] : [];
+		if (!drag || !node || !from) return [];
+		// The rest of a carried group: onto a node, all hang from it; otherwise each from where it hangs now.
+		const also = (drag.also ?? []).flatMap((one) => {
+			const at = editor.getShapePageBounds(one.node), source = drag.onto ? from : one.from && editor.getShapePageBounds(one.from);
+			return at && source ? [{ node: box(at), from: box(source) }] : [];
+		});
+		return [{ id: 'mind-drag', type: 'mind-drag', props: { node: box(node), from: box(from), onto: drag.onto, color: drag.color, size: drag.size, slot: drag.slot, also } }];
 	}
 
 	override render(ctx: CanvasRenderingContext2D, overlays: DragOverlay[]): void {
@@ -96,16 +108,19 @@ export class MindDragOverlayUtil extends OverlayUtil<DragOverlay> {
 			ctx.lineWidth = 2 * px;
 			ctx.stroke();
 			ctx.lineWidth = 3 * px;
-			const end = curve(ctx, marks.from, marks.node);
-			ctx.beginPath();
-			ctx.arc(end.x, end.y, 4.5 * px, 0, Math.PI * 2);
 			ctx.fillStyle = ink;
-			ctx.fill();
+			for (const node of [marks.node, ...marks.also.map((one) => one.node)]) {
+				const end = curve(ctx, marks.from, node);
+				ctx.beginPath();
+				ctx.arc(end.x, end.y, 4.5 * px, 0, Math.PI * 2);
+				ctx.fill();
+			}
 		} else {
 			// Still hanging where it did: its own line, drawn as the tree draws it, following along.
 			ctx.strokeStyle = line;
 			ctx.lineWidth = STROKES[marks.size ?? 's'] ?? 2;
 			curve(ctx, marks.from, marks.node);
+			for (const one of marks.also) curve(ctx, one.from, one.node);
 			// The place it will take among its siblings: a bar across the gap, with a dot where its line will meet it.
 			const slot = marks.slot;
 			if (slot) {
