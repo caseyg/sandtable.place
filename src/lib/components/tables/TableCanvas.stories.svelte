@@ -15,8 +15,7 @@
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, LECTURE, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns } from '$lib/storybook/voice';
-	import type { VoiceSource } from '$lib/voice-source';
+	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -94,8 +93,7 @@
 		lecturing = true;
 	}
 	// A lecture in a tab, on a table in mind map mode: notes on its points, not a block for each of the lecturer's pauses.
-	const quiet: VoiceSource = { name: 'script', start: async () => () => {} };
-	const notesHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [quiet], refine: scriptedRefine, turn, name: () => 'Casey' });
+		const notesHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey' });
 	notesHost.arrange = true;
 	const lectureNotes = new CallVoices({
 		call: { joined: true, role: 'owner', people: [] },
@@ -103,10 +101,30 @@
 		canvas: () => api?.voice,
 		refine: scriptedRefine,
 		turn,
-		source: () => scriptedSource(LECTURE, 70),
+		source: () => scriptedSource(LECTURE_NOTES, 70),
 		extra: () => [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }]
 	});
 	$effect(() => lectureNotes.sync());
+	// Taking notes on a lecture: Casey's own notes, with one of them selected, while the lecture's sound maps itself beside them.
+	const notingHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey', log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	const noting = new CallVoices({
+		call: { joined: true, role: 'owner', people: [] },
+		voice: notingHost,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(LECTURE, 140),
+		log: (entry) => console.debug('voice log', JSON.stringify(entry)),
+		extra: () => (notingHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
+	});
+	$effect(() => noting.sync());
+	async function onnotingready(ready: TableApi) {
+		onvoiceready(ready);
+		ready.setMindMap(true);
+		const mine = await ready.addMarkdown('# My notes\n- Ask the library about Thursdays\n- Where does the money come from?', { x: 0, y: 0 });
+		await ready.perform({ op: 'select', ids: [mine[1]], zoom: false });
+		await notingHost.start();
+	}
 	// Joining a call with the microphone on: it is written down straight away, in the call's block only, with no notes made of it.
 	const joinRecord = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
 	let joined = $state(false);
@@ -444,6 +462,31 @@ Each morning starts with a short demo, then people work on their own sites.
 		await ready.perform({ op: 'select', ids: made.slice(0, 1), zoom: false });
 	}
 
+	// A long talk taken down as a mind map: a slide with forty notes hung from it, as a lecture leaves them, and the next slide's tree close under it.
+	const talkNotes = [
+		'Syllabi are a record of what is actually taught', 'Faculty write them for their own courses', 'Nobody had collected them at scale', 'We started with what was public on the web',
+		'Crawling department pages, course catalogs and archives', 'Early machine learning made extraction possible', 'Titles, readings and assignments pulled out of each document',
+		'Most of it is in English, but not all', 'Universities abroad publish in English to attract students', 'Many countries keep curricula in their own languages',
+		'A multilingual collection is the next step', 'The database now counts millions of syllabi', 'It can trace what is taught back through the decades',
+		'In most places that history is in boxes, in archives', 'None of it has been digitized', 'Departments consolidate curricula into databases',
+		'Learning management systems hold the rest', 'Most of it is private', 'Tools for analyzing it should be open to small teams', 'Cloud computing made the scale affordable',
+		'What gets taught is a kind of citation', 'Textbooks, introductions, public writing', 'Work that gets no credit in the usual metrics', 'Teaching is where much of it is read',
+		'Citation counts miss that entirely', 'Some fields have almost no journal culture', 'Reading lists show influence over decades', 'They show what is assigned together',
+		'Collected together, a map of the curriculum appears', 'Fields drift and merge over time', 'Some titles stay on syllabi for fifty years', 'Others vanish within a few terms',
+		'The data is open for anyone to explore', 'A new release adds the last two years', 'Questions from the room', 'Thanks and where to find it'
+	];
+	const talk = (title: string, notes: string[], deeper: Record<number, string[]> = {}) =>
+		`# ${title}\n\n${notes.map((note, index) => `- ${note}${(deeper[index] ?? []).map((more) => `\n  - ${more}`).join('')}`).join('\n')}`;
+	async function onlongtalk(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = await ready.addMarkdown(talk('Mapping the college curriculum', talkNotes, { 4: ['Each school publishes them differently'], 9: ['Portuguese', 'Danish'], 20: ['Assignments count as citations', 'So do readings'] }), { x: 0, y: 0 });
+		await ready.addMarkdown(talk('The crawl frontier', ['What the collection looks like over time', 'About half is from the US', 'Trailing what is published each year', 'Coverage grows as methods improve', 'Older years are sparse']), { x: 900, y: 600 });
+		ready.setMindMap(true);
+		await ready.perform({ op: 'select', ids: made.slice(0, 1), zoom: false });
+		ready.zoomToFit();
+	}
+
 	// Text blocks, each made to wrap at 360: the short ones are only as wide as their words.
 	async function ontext(ready: TableApi) {
 		api = ready;
@@ -618,6 +661,14 @@ Each morning starts with a short demo, then people work on their own sites.
 	</div>
 </Story>
 
+<!-- A long talk as a mind map: forty notes off one slide are shared out on both its sides, and the next slide's tree moves down whole when this one grows into it. -->
+<Story asChild name="Mind map of a long talk">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onlongtalk} />
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} mindMap={view.mindMap} onmindmap={(on) => api?.setMindMap(on)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
 <!--
 	Dropping onto a block: drag a sticky, a picture or a card onto another and let go, and the one
 	dropped on becomes an area with the dropped thing inside it, stacked in a column. A sticky or a
@@ -765,6 +816,25 @@ Each morning starts with a short demo, then people work on their own sites.
 			voice={{ status: notesHost.status, level: notesHost.level, notice: notesHost.notice, correct: notesHost.correct, arrange: notesHost.arrange, commands: notesHost.commands, did: notesHost.did, thinking: notesHost.thinking > 0 }}
 			onvoice={notesHost.toggle}
 		/>
+	</div>
+</Story>
+
+<!--
+	Notes on a lecture: the lecture's sound builds its own map, as a collaborator would, while Casey
+	selects and types in theirs. What Casey selects isn't where the lecture's notes go.
+-->
+<Story asChild name="Lecture maps itself beside your notes">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onnotingready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: notingHost.status, level: notingHost.level, notice: notingHost.notice, correct: notingHost.correct, arrange: notingHost.arrange, commands: notingHost.commands, did: notingHost.did, thinking: notingHost.thinking > 0 }}
+			onvoice={notingHost.toggle}
+		/>
+		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
+			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={notingHost.listening} sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: notingHost.listening }} onsound={() => {}} />
+		</div>
 	</div>
 </Story>
 

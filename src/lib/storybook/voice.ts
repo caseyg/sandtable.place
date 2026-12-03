@@ -58,7 +58,7 @@ export const RAMBLE_MAP = [
 ];
 
 /** A lecture heard from a browser tab, cut wherever the lecturer paused, an aside among it. */
-export const LECTURE = [
+export const LECTURE_NOTES = [
 	'so I want to talk about how academics worked',
 	'and the different ways of valuing the work that they did',
 	'because if your primary lens on higher education is journal citation',
@@ -207,6 +207,14 @@ function scriptedCommand(request: VoiceRefineRequest): { text: string; ops: Voic
 }
 
 /** A stand-in for the model: tidies the stories' passages, and says each follows the one before, the last branching from the first. */
+/** A lecture playing in a tab, as the stories hear it. */
+export const LECTURE = ['today we look at how cities share their public rooms', 'libraries lend space as well as books', 'a room booked once a week builds a habit', 'schools open their gyms in the evening'];
+
+/** A microphone that is on and hears nothing: the owner listening while a lecture plays. */
+export function silentSource(): VoiceSource {
+	return { name: 'script', async start() { return () => {}; } };
+}
+
 export async function scriptedRefine(request: VoiceRefineRequest): Promise<VoiceRefineAnswer> {
 	await new Promise((resolve) => setTimeout(resolve, 900));
 	// As the Worker does, each answer says what it used, so the stories' usage counter has something to count.
@@ -238,6 +246,9 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 			const first = hangs[0];
 			return { text, follows: typeof first === 'string' ? first : null, ...(more.length ? { more, hangs: hangs.slice(1) } : {}), usage };
 		}
+		// A lecture shared onto the call: its first passage is its topic, and the rest hang from it, in the lecture's own map.
+		if (heard.includes('public rooms')) return { text: 'How cities share their public rooms', follows: null, usage };
+		if (LECTURE.some((passage) => passage === heard)) return { text: `${request.text.charAt(0).toUpperCase()}${request.text.slice(1)}`, follows: named('public rooms'), usage };
 		if (heard.includes('journals')) return { text: 'Keep my journals updated', follows: named('things i want to do'), usage };
 	}
 	// The convert story's notes each hang from its topic.

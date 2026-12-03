@@ -49,7 +49,7 @@ import type { ScreenBox } from '$lib/anchor-place';
 import { AUTO_LAYOUT, autoLayoutOf, layoutOp, type LineChange, type LineStyle, type SelectionAction, type SelectionArrange } from '$lib/table-menus';
 import { MIND_MAP, mindMapOf } from '$lib/table-mindmap';
 import { arrange, clustersBy, labelIssues, routeArrows, usesArrows, type ArrangeResult, type Edge } from '$lib/table-arrange';
-import { GRID, onGrid, arrowCrossings, columnLayout, columnsLayout, gridLayout, layoutIssues, rowLayout, tidyLayout, type Box, type Placement } from '$lib/table-layout';
+import { GRID, onGrid, arrowCrossings, columnLayout, columnsLayout, gridLayout, layoutIssues, rowLayout, tidyLayout, tidyGroups, type Box, type Placement } from '$lib/table-layout';
 import { tagRef } from '$lib/tag-edits';
 import { canClip, clippingOf, reclipped, isClipping } from '$lib/table-clipping';
 import { quoteSize } from '$lib/table-pieces';
@@ -71,7 +71,7 @@ import { TableCursor } from './TableCursor';
 import { setLiveStatus } from './liveStatus';
 import type { LiveStatus } from '$lib/live-progress';
 import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
-import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
+import { keepInlineFiles, noteKeptFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
 import type { AreaLayout } from '$lib/table-stack';
 import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
@@ -1106,7 +1106,7 @@ const wait = (ms = ANIMATION.animation.duration + 60) => new Promise((resolve) =
  * one of the shapes (an item in a frame) counts as that shape, so frames joined through what
  * they hold are joined.
  */
-function arrangement(editor: Editor, shapes: TLShape[], op: Extract<TableOp, { op: 'arrange' }>, at?: { x: number; y: number }, middles?: Map<string, number>) {
+function arrangement(editor: Editor, shapes: TLShape[], op: Extract<TableOp, { op: 'arrange' }>, at?: { x: number; y: number }, middles?: Map<string, number | { x: number; y: number }>) {
 	const ids = new Set(shapes.map((shape) => shape.id));
 	const within = (id: TLShapeId | string): string | undefined => {
 		const shape = shapeOf(editor, id);
@@ -1120,7 +1120,12 @@ function arrangement(editor: Editor, shapes: TLShape[], op: Extract<TableOp, { o
 	});
 	const edges: Edge[] = links.map(({ from, to }) => ({ from, to }));
 	// A box may be counted as standing at another height (`middles`), where order goes by height: a new branch's place among its siblings.
-	const boxes = roomOf(editor, shapes).map((box) => (middles?.has(box.id) ? { ...box, y: middles.get(box.id)! - box.h / 2 } : box));
+	// Given a point, it stands across there too: a root's branch moved round to its other side.
+	const boxes = roomOf(editor, shapes).map((box) => {
+		const middle = middles?.get(box.id);
+		if (middle === undefined) return box;
+		return typeof middle === 'number' ? { ...box, y: middle - box.h / 2 } : { ...box, x: middle.x - box.w / 2, y: middle.y - box.h / 2 };
+	});
 	const named = op.layout === 'cluster' && op.groups?.length
 		? op.groups.map((group) => ({ ...group, ids: group.ids.flatMap((id) => within(id) ?? []) }))
 		: op.layout === 'cluster' ? clustersBy(shapes.map((shape) => ({ id: short(shape.id), kind: itemOf(editor, shape).type, color: (shape.props as { color?: string }).color })), op.by ?? 'kind', edges) : undefined;
@@ -1236,7 +1241,8 @@ async function arrangeOp(editor: Editor, op: Extract<TableOp, { op: 'arrange' }>
 		const parents = new Set(shapes.map((shape) => shape.parentId));
 		const moving = new Map(plan.result.placements.map((spot) => [spot.id, spot]));
 		const beside = parents.size === 1 ? editor.getSortedChildIdsForParent(shapes[0].parentId).map((id) => editor.getShape(id)!).filter(SOLID) : [];
-		const pushed = unroomed(editor, tidyLayout(roomOf(editor, beside).map((box) => ({ ...box, ...moving.get(box.id) })), plan.gap, moving.keys()).filter((move) => !moving.has(move.id)));
+		// Another tree in the way moves down whole, keeping its shape, rather than a block at a time.
+	const pushed = unroomed(editor, tidyGroups(roomOf(editor, beside).map((box) => ({ ...box, ...moving.get(box.id) })), treesOf(editor, beside), plan.gap, moving.keys()).filter((move) => !moving.has(move.id)));
 		editor.run(() => { place(editor, [...plan.placements, ...pushed]); editor.updateShapes(plan.arrows.shapes); editor.updateBindings(plan.arrows.bindings); });
 		({ result } = plan);
 		count = shapes.length;
@@ -1282,6 +1288,23 @@ function glide(editor: Editor, from: Map<TLShapeId, { x: number; y: number }>, d
 	return () => { if (!over && ours()) set(1); stop(); };
 }
 
+/** Which tree each of these shapes is in: shapes joined by arrows (through what they hold) share a name. */
+function treesOf(editor: Editor, shapes: TLShape[]): (id: string) => string | undefined {
+	const ids = new Set(shapes.map((shape) => shape.id));
+	const top = new Map<string, string>();
+	const find = (id: string): string => { const up = top.get(id); if (!up || up === id) return id; const root = find(up); top.set(id, root); return root; };
+	const holder = (id: TLShapeId) => { const shape = editor.getShape(id); return shape && (ids.has(shape.id) ? shape.id : editor.getShapeAncestors(shape).find((one) => ids.has(one.id))?.id); };
+	for (const arrow of editor.getCurrentPageShapes()) {
+		if (arrow.type !== 'arrow') continue;
+		const ends = getArrowBindings(editor, arrow as TLArrowShape);
+		const a = ends.start && holder(ends.start.toId), b = ends.end && holder(ends.end.toId);
+		if (!a || !b || a === b) continue;
+		const [one, other] = [find(short(a)), find(short(b))];
+		top.set(other, other).set(one, other);
+	}
+	return (id) => (top.has(id) ? find(id) : undefined);
+}
+
 let landing: (() => void) | undefined;
 
 /**
@@ -1289,7 +1312,7 @@ let landing: (() => void) | undefined;
  * staying where it is, whatever they would cover moving down. `middles` counts a block as standing
  * at another height when siblings are put in order.
  */
-function layOutTree(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number>) {
+function layOutTree(editor: Editor, ids: string[], anchor: string, middles?: Map<string, number | { x: number; y: number }>) {
 	landing?.();
 	const shapes = outermost(editor, shapesFor(editor, ids).filter(SOLID));
 	const root = shapeOf(editor, anchor), stood = root && editor.getShapePageBounds(root);
@@ -1304,7 +1327,8 @@ function layOutTree(editor: Editor, ids: string[], anchor: string, middles?: Map
 	const moving = new Map(placements.map((spot) => [spot.id, spot]));
 	const beside = parents.size === 1 ? editor.getSortedChildIdsForParent(shapes[0].parentId).map((id) => editor.getShape(id)!).filter(SOLID) : shapes;
 	// While something is held (a preview mid-drag) nothing else on the table is pushed, and the lines are left to follow.
-	const pushed = unroomed(editor, tidyLayout(roomOf(editor, beside).map((box) => ({ ...box, ...moving.get(box.id) })), plan.gap, moving.keys()).filter((move) => !moving.has(move.id)));
+	// Another tree in the way moves down whole, keeping its shape, rather than a block at a time.
+	const pushed = unroomed(editor, tidyGroups(roomOf(editor, beside).map((box) => ({ ...box, ...moving.get(box.id) })), treesOf(editor, beside), plan.gap, moving.keys()).filter((move) => !moving.has(move.id)));
 	const from = new Map(beside.map((shape) => [shape.id, { x: shape.x, y: shape.y }]));
 	editor.run(() => {
 		place(editor, [...placements, ...pushed], false);
@@ -2079,7 +2103,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			editor.updateInstanceState({ isReadonly: !editable });
 			if (editable) void upgradeLinkBlocks(editor);
 			// Pictures a table still holds inside itself are moved to the site.
-			if (editable && keeperNow.current) void keepInlineFiles(editor, keeperNow.current);
+			if (editable && keeperNow.current) void keepInlineFiles(editor, keeperNow.current).then(() => keeperNow.current && noteKeptFiles(editor, keeperNow.current));
 			// Text blocks combine when one is dropped on another, and divide on Enter.
 			const offText = editable ? installTextBlocks(editor, { pushAside }) : undefined;
 			const offFollow = editable ? installVoiceFollow(editor) : () => {};

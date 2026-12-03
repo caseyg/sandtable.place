@@ -14,7 +14,7 @@
  */
 import { createBindingId, createShapeId, getArrowBindings, renderPlaintextFromRichText, startEditingShapeWithRichText, toRichText, type Editor, type TLArrowBinding, type TLArrowShape, type TLEventInfo, type TLNoteShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import { BLOCK_SHAPE } from '$lib/tables';
-import { bring, cameraOf, worked } from './camera';
+import { bring, cameraOf, follow, worked } from './camera';
 import type { TableOp } from '$lib/table-agent';
 import { autoLayoutOf, layoutOp } from '$lib/table-menus';
 import { mindMapOf, type MindDirection } from '$lib/table-mindmap';
@@ -148,26 +148,17 @@ const plain = (editor: Editor, shape: TLShape) => {
 export function reveal(editor: Editor, id: TLShapeId) {
 	worked(editor, [id]);
 	if (cameraOf(editor) !== 'follow') return bring(editor, [id]);
-	const bounds = editor.getShapePageBounds(id);
-	if (!bounds) return;
-	const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel();
-	const edge = 40 / zoom, foot = 140 / zoom;
-	const dx = bounds.maxX > view.maxX - edge ? bounds.maxX - (view.maxX - edge) : bounds.minX < view.minX + edge ? bounds.minX - (view.minX + edge) : 0;
-	const dy = bounds.maxY > view.maxY - foot ? bounds.maxY - (view.maxY - foot) : bounds.minY < view.minY + edge ? bounds.minY - (view.minY + edge) : 0;
-	if (!dx && !dy) return;
-	const camera = editor.getCamera();
-	editor.setCamera({ x: camera.x - dx, y: camera.y - dy, z: camera.z }, { animation: { duration: 220 } });
+	follow(editor, id);
 }
 
-/** Brings a whole group into view when part of it isn't, zooming out if it has outgrown the view. Never zooms in. */
-function revealAll(editor: Editor, ids: TLShapeId[]) {
+/**
+ * After a group was set out around `newest`: following, the view goes to the newest block, at the
+ * zoom it is at, however large the group has grown; otherwise as the camera is set.
+ */
+function revealAll(editor: Editor, ids: TLShapeId[], newest?: TLShapeId) {
 	worked(editor, ids);
 	if (cameraOf(editor) !== 'follow') return bring(editor, ids);
-	const bounds = editor.getShapesPageBounds(ids);
-	if (!bounds) return;
-	const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel();
-	const inside = bounds.minX >= view.minX && bounds.maxX <= view.maxX && bounds.minY >= view.minY && bounds.maxY <= view.maxY - 140 / zoom;
-	if (!inside) editor.zoomToBounds(bounds, { inset: 120, targetZoom: zoom, animation: { duration: 320 } });
+	follow(editor, newest ?? ids.at(-1));
 }
 
 const boxes = (editor: Editor, except: TLShapeId[] = []): Box[] =>
@@ -313,6 +304,8 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				const slot = under ? childSlot(editor, under, { w: current.props.w, h: SLOT.h }) : undefined;
 				const moved = slot && (Math.round(slot.x) !== Math.round(current.x) || Math.round(slot.y) !== Math.round(current.y)) ? { x: Math.round(slot.x), y: Math.round(slot.y) } : {};
 				editor.updateShape<TLTextShape>({ id: current.id, type: 'text', ...moved, props: { richText: toRichText(words) } });
+				// Following, the words being added stay in view as the draft grows.
+				if (cameraOf(editor) === 'follow') follow(editor, current.id);
 				return short(current.id);
 			}
 			const made = createShapeId();
@@ -379,12 +372,12 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				const join = deps.join;
 				let tied: TLShapeId[] = [];
 				editor.run(() => { join(editor, [link]); tied = tiedAfter(); if (tied.length > 1) void setOut(tied); });
-				if (tied.length > 1) return revealAll(editor, tied);
+				if (tied.length > 1) return revealAll(editor, tied, shape.id);
 			} else if (link) await (deps.join ? deps.join(editor, [link]) : deps.perform({ op: 'connect', links: [link] }, true));
 			const tied = tiedAfter();
 			if (tied.length > 1) {
 				await setOut(tied);
-				return revealAll(editor, tied);
+				return revealAll(editor, tied, shape.id);
 			} else if (parent) {
 				// The first block said about something already on the table goes beside it.
 				const beside = editor.getShapePageBounds(parent)!, size = editor.getShapePageBounds(shape)!;
@@ -396,7 +389,7 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 			if (!editor.getShape(long(id))) return;
 			const tied = tiedTo(editor, long(id), new Set(among.map(long)));
 			if (tied.length > 1) await setOut(tied);
-			revealAll(editor, tied);
+			revealAll(editor, tied, long(id));
 		},
 		pending(id, on) {
 			const shape = own(id);

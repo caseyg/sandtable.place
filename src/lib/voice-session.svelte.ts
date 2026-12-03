@@ -155,6 +155,11 @@ export class VoiceNotes extends VoiceListening {
 	#recent: string[] = [];
 	/** Where the voice note is working: the item it keeps selected, so the next thing said has somewhere to go. */
 	#focus: string | undefined;
+	/**
+	 * Where another voice (a guest, a lecture's shared sound) is working in its own map: the node its
+	 * last note hung from, kept here rather than in the selection, which is the owner's.
+	 */
+	#topic: string | undefined;
 	/** Blocks made stickies after they were spoken, by the id they had as text. */
 	#became = new Map<string, string>();
 	/** Blocks that were wholly a command, and so taken away. */
@@ -215,6 +220,11 @@ export class VoiceNotes extends VoiceListening {
 	/** Whether finished notes are joined and set out as a tree: asked for, or the table is a mind map. */
 	#arranging(canvas: VoiceCanvas) { return this.#arrange || canvas.mindMap(); }
 
+	/** This voice note's own map: what it said and made, by id. */
+	#mine(): Set<string> {
+		return new Set([...this.#session, ...this.#made].filter((id) => !this.#gone.has(id)));
+	}
+
 	/**
 	 * Tells the canvas to show where the next words will land (a ring on the node being built from,
 	 * and the place the next note takes), or to stop. A guest's voice never moves the owner's.
@@ -236,6 +246,8 @@ export class VoiceNotes extends VoiceListening {
 	 */
 	#under(canvas: VoiceCanvas, own: string | undefined): string | undefined {
 		if (this.#loose || !this.#arranging(canvas)) return undefined;
+		// Another voice builds its own map: its next words are drawn where its last note went, never where the owner is pointing.
+		if (this.#options.speaker) return this.#topic && this.#topic !== own && canvas.kind(this.#topic) ? this.#topic : undefined;
 		const chosen = canvas.selected();
 		return chosen.length === 1 && chosen[0] !== own ? chosen[0] : undefined;
 	}
@@ -307,6 +319,7 @@ export class VoiceNotes extends VoiceListening {
 		this.#made = this.#made.map((one) => (one === was ? now : one));
 		if (this.#last?.id === was) this.#last = { ...this.#last, id: now };
 		if (this.#focus === was) this.#focus = now;
+		if (this.#topic === was) this.#topic = now;
 	}
 
 	/**
@@ -448,6 +461,7 @@ export class VoiceNotes extends VoiceListening {
 		this.#made = [];
 		this.#recent = [];
 		this.#focus = undefined;
+		this.#topic = undefined;
 		this.#loose = false;
 		this.#note++;
 		this.#trace = Math.random().toString(36).slice(2, 10);
@@ -770,7 +784,8 @@ export class VoiceNotes extends VoiceListening {
 	 * beside this, unless the speaker moves it ("go deeper", "right", an arrow key, a click).
 	 */
 	#place(canvas: VoiceCanvas, id: string, from: string | undefined, how: { arrange: boolean }, took: { anchor?: string; picked?: boolean; fixed?: boolean; placing?: Promise<void>; words?: string }) {
-		if (!how.arrange || !from || from === id || this.#blank) return;
+		// Another voice's note isn't pinned where its draft was drawn: which of its own notes it follows is the model's to say.
+		if (!how.arrange || !from || from === id || this.#blank || this.#options.speaker) return;
 		// An empty sticky is waiting for words, not to have them hung from it: a model fills it.
 		if (!canvas.texts(500).some((item) => item.id === from)) return;
 		took.anchor = from;
@@ -850,11 +865,15 @@ export class VoiceNotes extends VoiceListening {
 	/** Asks a model about a block: what it should read, what it follows, and whether part of it was a command. Never throws. */
 	async #ask(canvas: VoiceCanvas, block: { id: string; text: string }, before: { id: string; text: string } | undefined, how: { correct: boolean; arrange: boolean; commands: boolean; session: string[] }, took: { ms: number; failed: string; anchor?: string; blank?: string; loose?: boolean; picked?: boolean; moves?: number; fixed?: boolean; placing?: Promise<void>; words?: string } = { ms: 0, failed: '' }): Promise<VoiceRefineAnswer | null> {
 		const session = how.session.filter((id) => !this.#gone.has(id));
-		const others = how.arrange ? canvas.texts().filter((item) => item.id !== block.id) : [];
+		// Another voice (a guest, a lecture's sound) builds its own map, beside the owner's notes rather than into them.
+		const mine = this.#options.speaker ? this.#mine() : undefined;
+		const others = how.arrange ? canvas.texts().filter((item) => item.id !== block.id && (!mine || mine.has(item.id))) : [];
 		if (!this.#options.refine || !(how.correct || how.commands || others.length)) return null;
 		const began = Date.now();
 		try {
-			const seen = how.commands || how.arrange ? await canvas.read() : undefined;
+			const read = how.commands || how.arrange ? await canvas.read() : undefined;
+			// What the owner has selected is where the owner is pointing, not this voice: another voice sees only its own map and nothing selected.
+			const seen = read && mine ? { items: read.items.filter((item) => item.id === block.id || mine.has(item.id) || (item.type === 'arrow' && !!item.from && mine.has(item.from))), selected: [] } : read;
 			const table = seen ? { ...seen, spoken: session } : undefined;
 			// Only a passage that could be a command is sent with the command instructions, most of what a model reads: the rest are answered much sooner.
 			const commanding = how.commands && mightCommand(block.text);
@@ -900,6 +919,13 @@ export class VoiceNotes extends VoiceListening {
 		if (before) before = { ...before, id: this.#now(before.id) };
 		if (took.anchor) took.anchor = this.#now(took.anchor);
 		if (answer?.follows) answer.follows = this.#now(answer.follows);
+		// Another voice hangs its notes only in its own map, and with no word from a model, beside its last note.
+		if (this.#options.speaker && answer) {
+			const mine = this.#mine();
+			if (answer.follows && !mine.has(answer.follows)) answer = { ...answer, follows: undefined };
+			if (answer.hangs) answer = { ...answer, hangs: answer.hangs.map((hung) => (typeof hung === 'string' && !mine.has(this.#now(hung)) ? undefined : hung)) as typeof answer.hangs };
+		}
+		const fallback = this.#options.speaker && this.#topic && this.#topic !== block.id && !this.#gone.has(this.#topic) ? this.#topic : before && !this.#gone.has(before.id) ? before.id : undefined;
 		// What was made of the passage, for the log.
 		const made: VoiceLogEntry = { was: 'note, as heard', text: block.text };
 		const session = how.session.map((id) => this.#now(id)).filter((id) => !this.#gone.has(id));
@@ -936,7 +962,7 @@ export class VoiceNotes extends VoiceListening {
 			if (rewritten && answer?.more?.length) made.more = answer.more.length;
 			// With no opinion from a model, a block follows the one spoken before it.
 			// What is selected is the topic being spoken about; otherwise the model says, and failing that the block before.
-			const follows = how.arrange && took.fixed ? took.anchor : how.arrange && took.loose ? null : (how.arrange && took.anchor && took.anchor !== block.id ? took.anchor : answer && answer.follows !== undefined ? answer.follows : before && !this.#gone.has(before.id) ? before.id : undefined);
+			const follows = how.arrange && took.fixed ? took.anchor : how.arrange && took.loose ? null : (how.arrange && took.anchor && took.anchor !== block.id ? took.anchor : answer && answer.follows !== undefined ? answer.follows : fallback);
 			if (how.arrange && took.anchor && follows === took.anchor) made.branch_of = 'the selection';
 			// A sticky when stickies were asked for, or when it is added from one.
 			const from = (how.arrange ? follows : undefined) ?? took.anchor ?? before?.id;
@@ -1029,8 +1055,9 @@ export class VoiceNotes extends VoiceListening {
 	 * said will be about. A selection made by hand meanwhile is left alone: that is the speaker pointing.
 	 */
 	async #work(canvas: VoiceCanvas, id: string, from?: string) {
-		// The selection is the owner's: a guest's voice never moves it.
-		if (!this.listening || this.#options.speaker) return;
+		if (!this.listening) return;
+		// The selection is the owner's: another voice keeps where it is working to itself, as a collaborator would.
+		if (this.#options.speaker) return void (this.#topic = id);
 		const chosen = (await canvas.read()).selected;
 		// `from`: the node picked by hand that this note was built from, which the voice note now carries on from.
 		if (chosen.length && !(chosen.length === 1 && (chosen[0] === this.#focus || (from && chosen[0] === from)))) return;
