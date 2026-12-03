@@ -71,7 +71,7 @@ import { TableCursor } from './TableCursor';
 import { setLiveStatus } from './liveStatus';
 import type { LiveStatus } from '$lib/live-progress';
 import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
-import { keepInlineFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
+import { keepInlineFiles, noteKeptFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
 import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayout, stacks } from './areaStacks';
 import type { AreaLayout } from '$lib/table-stack';
 import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
@@ -2079,7 +2079,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			editor.updateInstanceState({ isReadonly: !editable });
 			if (editable) void upgradeLinkBlocks(editor);
 			// Pictures a table still holds inside itself are moved to the site.
-			if (editable && keeperNow.current) void keepInlineFiles(editor, keeperNow.current);
+			if (editable && keeperNow.current) void keepInlineFiles(editor, keeperNow.current).then(() => keeperNow.current && noteKeptFiles(editor, keeperNow.current));
 			// Text blocks combine when one is dropped on another, and divide on Enter.
 			const offText = editable ? installTextBlocks(editor, { pushAside }) : undefined;
 			const offFollow = editable ? installVoiceFollow(editor) : () => {};

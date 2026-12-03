@@ -23,6 +23,8 @@
 		embedded?: boolean;
 		/** The owner's token for changes: with it, files set down on the table are kept on the site. */
 		keeper?: string;
+		/** The table's id: pictures set down on it are kept among the owner's saves too, named for it. */
+		table?: string;
 		/** Told at each change; `document` reads the canvas as it then is, when it is wanted (to save it). */
 		onchange?: (document: () => unknown) => void;
 		onready?: (api: TableApi) => void;
@@ -35,7 +37,7 @@
 		class?: string;
 	}
 
-	let { document, editable = false, embedded = false, keeper, onchange, onready, onmenu, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
+	let { document, editable = false, embedded = false, keeper, table, onchange, onready, onmenu, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
 
 	let host: HTMLDivElement;
 	let api: TableApi | undefined;
@@ -70,7 +72,7 @@
 						document: $state.snapshot(document),
 						editable,
 						embedded,
-						keeper: keeper ? { csrf: keeper } : undefined,
+						keeper: keeper ? { csrf: keeper, ...(table ? { table } : {}) } : undefined,
 						licenseKey: tldrawLicenseKey(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, siteKey),
 						onChange: (next: () => unknown) => onchange?.(next),
 						onMenu: (point: { x: number; y: number }) => menu(point),

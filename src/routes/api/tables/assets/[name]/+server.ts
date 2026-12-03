@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { ASSET_COPY, ASSET_MAX_BYTES, assetHash, assetKey, assetSrc, keepsType, validAssetName } from '$lib/table-assets';
-import { PRIVATE, signedInWrite } from '$lib/server/tables-api';
+import { ownerWrite, PRIVATE, signedInWrite } from '$lib/server/tables-api';
+import { sourceBackend } from '$lib/server/sources/access';
 
 export const prerender = false;
 
@@ -59,4 +60,25 @@ export const PUT: RequestHandler = async ({ params, url, request, platform }) =>
 	} else if ((await assetHash(bytes)) !== params.name) return refuse('The file isn’t what its name says.');
 	await bucket.put(assetKey(params.name, copy), bytes, { httpMetadata: { contentType: type } });
 	return Response.json({ src: assetSrc(params.name) }, { headers: PRIVATE });
+};
+
+/**
+ * Says a picture kept here was just set down on one of the signed-in person's own tables
+ * (`{ table, title }`: the table's id and the file's name on their device), so it is kept among
+ * their saves too (`$lib/server/sources/uploads`): listed in the drawer, found by search, and read
+ * and compared as their AI choices allow. Answers at once with 202; that work goes on after.
+ */
+export const POST: RequestHandler = async ({ params, request, platform }) => {
+	if (!validAssetName(params.name)) return Response.json({ error: 'That isn’t a file’s name.' }, { status: 400, headers: PRIVATE });
+	const body = (await request.json().catch(() => null)) as { table?: unknown; title?: unknown } | null;
+	const allowed = await ownerWrite(request, platform?.env, typeof body?.table === 'string' ? body.table.slice(0, 100) : '');
+	if (allowed instanceof Response) return allowed;
+	const backend = sourceBackend(platform?.env, allowed.viewer.id);
+	if (!backend?.keepUpload) return Response.json({ kept: false }, { status: 202, headers: PRIVATE });
+	const keeping = backend.keepUpload(allowed.viewer.id, { name: params.name, title: body?.title, place: allowed.table.name }).catch((error) => {
+		console.error(JSON.stringify({ event: 'source_upload_failed', message: String((error as Error)?.message ?? error).slice(0, 160) }));
+		return null;
+	});
+	(platform as { ctx?: ExecutionContext } | undefined)?.ctx?.waitUntil(keeping);
+	return Response.json({ kept: true }, { status: 202, headers: PRIVATE });
 };
