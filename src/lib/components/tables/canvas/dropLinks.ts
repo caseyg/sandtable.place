@@ -97,12 +97,14 @@ export function descendantsOf(editor: Editor, ids: TLShapeId[]): TLShapeId[] {
  * the tree it joined are set out again. What hung from each comes with it.
  */
 export function moveUnder(editor: Editor, ids: TLShapeId[], target: TLShapeId, deps: DropLinkDeps): boolean {
-	const moving = ids.filter((id) => id !== target && editor.getShape(id));
+	const carried = ids.filter((id) => id !== target && editor.getShape(id));
+	// Of several carried together, only the top of each branch is moved: one under another stays under it.
+	const moving = carried.filter((id) => !carried.some((other) => other !== id && descendantsOf(editor, [other]).includes(id)));
 	if (!moving.length || !editor.getShape(target)) return false;
 	const left: TLShapeId[] = [];
 	editor.run(() => {
 		for (const [from, to, arrow] of ties(editor)) {
-			if (!moving.includes(to) || from === target || moving.includes(from)) continue;
+			if (!moving.includes(to) || from === target || carried.includes(from)) continue;
 			editor.deleteShapes([arrow]);
 			left.push(from);
 		}
