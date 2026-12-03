@@ -79,8 +79,12 @@ export function mindNeighbour(editor: Editor, id: string, direction: MindDirecti
  * mind map layout will put it (the way its branch runs; off a root, the right side until it holds
  * half the height), under the last of what already hangs on that side. A voice note writes its words there
  * while they arrive, and shows the place before they do.
+ *
+ * Nothing already standing there is covered: words still arriving in someone else's voice (the
+ * computer's sound, a guest) or a note not yet hung lie where the place was, so it moves down past
+ * them. `ignore` is what is being placed, which is no obstacle to itself.
  */
-export function childSlot(editor: Editor, id: string, size: { w: number; h: number }): { x: number; y: number } | undefined {
+export function childSlot(editor: Editor, id: string, size: { w: number; h: number }, ignore: string[] = []): { x: number; y: number } | undefined {
 	const shape = editor.getShape(long(id));
 	const bounds = isNode(shape) ? editor.getShapePageBounds(shape) : undefined;
 	if (!shape || !bounds) return undefined;
@@ -90,9 +94,23 @@ export function childSlot(editor: Editor, id: string, size: { w: number; h: numb
 	const lefts = children.filter((child) => child.midX < bounds.midX), rights = children.filter((child) => child.midX >= bounds.midX);
 	const left = growsLeft(graph, short(shape.id), bounds.midX, lefts.length, rights.length);
 	const side = left ? lefts : rights;
-	if (!side.length) return { x: left ? bounds.minX - GRID * 4 - size.w : bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 };
-	const x = left ? Math.max(...side.map((child) => child.maxX)) - size.w : Math.min(...side.map((child) => child.minX));
-	return { x, y: Math.max(...side.map((child) => child.maxY)) + GRID };
+	const spot = !side.length
+		? { x: left ? bounds.minX - GRID * 4 - size.w : bounds.maxX + GRID * 4, y: bounds.midY - size.h / 2 }
+		: { x: left ? Math.max(...side.map((child) => child.maxX)) - size.w : Math.min(...side.map((child) => child.minX)), y: Math.max(...side.map((child) => child.maxY)) + GRID };
+	return clearOf(editor, shape.parentId, spot, size, ignore);
+}
+
+/** A place moved down, a step at a time, until no block of that table (or area) stands in it. */
+export function clearOf(editor: Editor, parentId: TLShape['parentId'], spot: { x: number; y: number }, size: { w: number; h: number }, ignore: string[] = []): { x: number; y: number } {
+	const skip = new Set(ignore.map(long));
+	const blocks = editor.getSortedChildIdsForParent(parentId).filter((one) => !skip.has(one)).map((one) => editor.getShape(one)).filter(isNode).flatMap((one) => editor.getShapePageBounds(one) ?? []);
+	let { x, y } = spot;
+	for (let tries = 0; tries < 50; tries++) {
+		const over = blocks.filter((one) => one.minX < x + size.w && one.maxX > x && one.minY < y + size.h && one.maxY > y);
+		if (!over.length) break;
+		y = Math.max(...over.map((one) => one.maxY)) + GRID;
+	}
+	return { x, y };
 }
 
 /**

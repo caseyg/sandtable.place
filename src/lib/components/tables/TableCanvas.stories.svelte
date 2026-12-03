@@ -9,13 +9,14 @@
 	import { layoutOp } from '$lib/table-menus';
 	import type { TableApi, TableState, TableTool } from './canvas/TableEditor';
 	import { VoiceNotes } from '$lib/voice-session.svelte';
+	import type { VoiceSource } from '$lib/voice-source';
 	import { CallVoices, inTurn } from '$lib/call-voices.svelte';
 	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
 	import type { TranscriptView } from './canvas/transcriptBlocks';
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns } from '$lib/storybook/voice';
+	import { COMMANDS, CONVERT, DRAWER, LONG_SENTENCES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -122,6 +123,21 @@
 	// Thinking aloud without pausing: one long turn, let go a few sentences at a time.
 	const oneBreath = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedTurns()], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	oneBreath.arrange = true;
+	// A talk heard through the computer's sound while the owner's own voice note listens, quiet, with a node picked:
+	// its long sentences go a few at a time, each written where the next note goes, under the picked node.
+	const quiet: VoiceSource = { name: 'script', start: async () => () => {} };
+	const owner = new VoiceNotes({ canvas: () => api?.voice, sources: () => [quiet], refine: scriptedRefine });
+	const computerSound = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedTurns([LONG_SENTENCES], 140)], refine: async (request) => (await new Promise((resolve) => setTimeout(resolve, 2500)), scriptedRefine(request)), speaker: { name: 'Computer sound' } });
+	owner.arrange = computerSound.arrange = true;
+	function startTalk() {
+		owner.toggle();
+		computerSound.toggle();
+	}
+	function ontalkready(ready: TableApi) {
+		onvoicemindmap(ready);
+		const id = ready.voice.write(undefined, 'Student work as data', undefined);
+		ready.voice.show([id], false);
+	}
 	// Lists said with cleanup off: no model maps them, and each still becomes its parts.
 	const listsAloud = new VoiceNotes({ canvas: () => api?.voice, sources: () => [scriptedSource(['groceries for the week', 'apples, bananas, pears, oranges', 'one, two, three, four'])], refine: scriptedRefine, log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	listsAloud.arrange = true;
@@ -894,6 +910,19 @@ Each morning starts with a short demo, then people work on their own sites.
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
 			voice={{ status: oneBreath.status, level: oneBreath.level, notice: oneBreath.notice, correct: oneBreath.correct, arrange: oneBreath.arrange, commands: oneBreath.commands, did: oneBreath.did, thinking: oneBreath.thinking > 0, usage: oneBreath.usageView, words: oneBreath.words, shape: oneBreath.shape }}
 			onvoice={oneBreath.toggle} onvoicecorrect={(on) => (oneBreath.correct = on)} onvoicearrange={(on) => (oneBreath.arrange = on)} onvoicecommands={(on) => (oneBreath.commands = on)} onvoicemeter={(on) => (oneBreath.meter = on)} onvoicewords={(words) => (oneBreath.words = words)} onvoiceshape={(shape) => (oneBreath.shape = shape)}
+		/>
+	</div>
+</Story>
+
+<!-- Shared computer sound on a mind map, with a node picked: the place for the next note never lies over the talk's words, and its passages never lie over each other. -->
+<Story asChild name="Voice shared sound mind map">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={ontalkready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: owner.status, level: owner.level, notice: owner.notice, correct: owner.correct, arrange: owner.arrange, commands: owner.commands, did: owner.did, thinking: computerSound.thinking > 0, usage: owner.usageView, words: owner.words, shape: owner.shape }}
+			onvoice={startTalk}
 		/>
 	</div>
 </Story>
