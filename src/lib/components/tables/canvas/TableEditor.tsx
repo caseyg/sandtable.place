@@ -37,6 +37,7 @@ import {
 import 'tldraw/tldraw.css';
 import { linesOf, type LinkedJoin, type LinkLine } from '$lib/page-links';
 import { linkPreview, LinkPreviewOverlayUtil } from './linkPreview';
+import { CanvasCommands, canvasCommandOverrides, canvasCommandsOpen, setCanvasCommands } from './canvasCommands';
 import { BLOCK_SHAPE, LINK_MARK, blockKey, linkBlock, linksOut, nextPlaced, placedKeys, placedTest, type Block, type LinkAs } from '$lib/tables';
 import { linkedBlock, richerBlock } from '$lib/table-sources';
 /** A selected thing as the page describes it: its id, kind, and title or first words. */
@@ -174,6 +175,8 @@ export interface TableApi {
 	addSummary(id: string, markdown: string): Promise<string[]>;
 	/** Closes a transcript opened by double-click. */
 	closeTranscript(): void;
+	/** Opens or closes tldraw's own command palette on the canvas (`./canvasCommands`); answers whether it is open. */
+	canvasCommands(open?: boolean): boolean;
 	/** Keeps the table in step with everyone else changing it, until the function returned is called (`./tableSync`). */
 	sync(options: TableSyncOptions): () => void;
 	/** Says who else is on the table and what each sees (`./follow`), so their views can be followed. */
@@ -387,9 +390,10 @@ function clippingState(blocks: SiteBlockShape[]): TableState['clipping'] {
  * tldraw's own menu is left out: the table has the site's. tldraw wraps the canvas in its menu to hear
  * a right-click or a long press, so without it the canvas is drawn bare, a right-click reaches the page
  * as any other does, and a long press is heard here (`installLongPressMenu`). The others' pointers are
- * tldraw's collaborator cursors, in the site's look (`./TableCursor`).
+ * tldraw's collaborator cursors, in the site's look (`./TableCursor`). tldraw's command palette goes with
+ * its hidden interface, so the table puts it back in front of the canvas (`./canvasCommands`).
  */
-const components = { ContextMenu: null, CollaboratorCursor: TableCursor };
+const components = { ContextMenu: null, CollaboratorCursor: TableCursor, InFrontOfTheCanvas: CanvasCommands };
 
 /**
  * A finger held still on the canvas asks for the menu, as a right-click does: a phone sends no
@@ -544,6 +548,10 @@ function apiFor(editor: Editor): TableApi {
 		},
 		closeTranscript() {
 			if (isTranscript(editor, editor.getEditingShapeId())) editor.setEditingShape(null);
+		},
+		canvasCommands(open) {
+			if (open !== undefined) setCanvasCommands(editor, open);
+			return canvasCommandsOpen(editor);
 		},
 		setTool(tool, geo) {
 			if (tool === 'geo' && geo) editor.setStyleForNextShapes(GeoShapeGeoStyle, geo as TLGeoShapeGeoStyle);
@@ -2126,5 +2134,5 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 	);
 
 	const snapshot = document ? ({ document } as unknown as TLEditorSnapshot) : undefined;
-	return <Tldraw hideUi options={OPTIONS} getShapeVisibility={mindDragVisibility} assets={assets} shapeUtils={shapeUtils} overlayUtils={overlayUtils} components={components} snapshot={snapshot} licenseKey={licenseKey} onMount={onMount} />;
+	return <Tldraw hideUi options={OPTIONS} getShapeVisibility={mindDragVisibility} assets={assets} shapeUtils={shapeUtils} overlayUtils={overlayUtils} components={components} overrides={canvasCommandOverrides} snapshot={snapshot} licenseKey={licenseKey} onMount={onMount} />;
 }
