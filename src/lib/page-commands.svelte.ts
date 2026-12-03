@@ -14,7 +14,7 @@ export interface PageCommands {
 	search?: (query: string, signal: AbortSignal) => Promise<CommandOption[]>;
 }
 
-/** The site's command palette, for a page's own button to open (a "Search" row showing ⌘K). */
+/** The site's command palette: whether it is open, for a page's own button to open (a "Search" row showing ⌘K) or a page to close. */
 export const sitePalette = $state({ open: false });
 
 const registered = $state<{ entries: { key: symbol; commands: () => PageCommands[] }[] }>({ entries: [] });

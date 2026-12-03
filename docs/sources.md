@@ -34,6 +34,10 @@ Everything in the copy is private unless a plugin says otherwise (only Casey's o
 
 `/api/sources` also serves the tables Add menu, still for the owner only: `?since=<ISO time>` lists what was saved since then, newest first, as blocks with their times (the menu's Recent feed, `src/lib/table-feed.ts`), and `POST /api/sources/alike` with `{ seeds: [{ url?, words?, picture? }] }` answers what is like the things selected on a table by the stored vectors (`alike` in `embed.ts`). A block is asked about by its address, or by its words when the copy doesn't hold it; a picture by how it looks and by the words read in it; a sticky or text box by its words. Up to 12 things are asked about at once, and the answers are put together by rank (reciprocal rank fusion), so what is near several of them comes first.
 
+### Pictures set down on a table
+
+A picture the owner drops, pastes or uploads onto one of their own tables is kept among their saves too, as source `uploads` (`uploads.ts`): `POST /api/tables/assets/<name>` with `{ table, title }` once the file is kept, and once for each picture already on a table the first time it is opened in a browser (`noteKeptFiles`). It is private, never in the shared cache, one save however many tables it is on, with each table as one of its places. With reading pictures on, its words are read straight away; with finding similar on, its likeness is worked out straight away. The file is read from where the table keeps it (`ownPicture`), never fetched from the site's own address. It then shows in the Add menu's Recent and search (filter Uploads), and as a Similar result; selecting it on a table leaves it out of its own Similar list.
+
 ## Sending from a table, and what isn't in your places yet
 
 The one time Sandtable writes to a linked service is when a person picks a place from a table's
