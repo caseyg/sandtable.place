@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CAMERA_CHOICES, followStep, keepCamera, keptCamera } from '../src/lib/table-camera';
+import { CAMERA_CHOICES, followStep, keepCamera, keptCamera, panTo } from '../src/lib/table-camera';
 
 const view = { minX: 0, minY: 0, maxX: 1000, maxY: 800 };
 const box = (x: number, y: number, w = 200, h = 100) => ({ minX: x, minY: y, maxX: x + w, maxY: y + h });
@@ -40,5 +40,19 @@ describe('following', () => {
 	test('zooms out for what has outgrown the view', () => {
 		expect(followStep(view, box(0, 0, 2000, 300), 40, 140)).toBe('zoom');
 		expect(followStep(view, box(0, 0, 300, 700), 40, 140)).toBe('zoom');
+	});
+});
+
+describe('following the newest block', () => {
+	test('leaves the view alone when the block is in it', () => {
+		expect(panTo(view, box(300, 300), 40, 140)).toBeNull();
+	});
+	test('pans only as far as it takes', () => {
+		expect(panTo(view, box(900, 300), 40, 140)).toEqual({ dx: 140, dy: 0 });
+		expect(panTo(view, box(300, 650), 40, 140)).toEqual({ dx: 0, dy: 90 });
+	});
+	test('never zooms: a block taller than the view shows its end, one wider its start', () => {
+		expect(panTo(view, box(300, 0, 300, 1000), 40, 140)).toEqual({ dx: 0, dy: 340 });
+		expect(panTo(view, box(-500, 300, 2000, 100), 40, 140)).toEqual({ dx: -540, dy: 0 });
 	});
 });
