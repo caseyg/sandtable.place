@@ -52,6 +52,19 @@ export function followStep(view: Rect, bounds: Rect, edge: number, foot: number)
 	return dx || dy ? { dx, dy } : null;
 }
 
+/**
+ * Following one block, the newest: how far to pan to show it, never zooming. Nothing when it is in
+ * view. A block larger than the view shows its start across and its end down, where the words
+ * being added are.
+ */
+export function panTo(view: Rect, bounds: Rect, edge: number, foot: number): { dx: number; dy: number } | null {
+	const room = { minX: view.minX + edge, minY: view.minY + edge, maxX: view.maxX - edge, maxY: view.maxY - foot };
+	const wide = bounds.maxX - bounds.minX > room.maxX - room.minX, tall = bounds.maxY - bounds.minY > room.maxY - room.minY;
+	const dx = wide ? bounds.minX - room.minX : bounds.maxX > room.maxX ? bounds.maxX - room.maxX : bounds.minX < room.minX ? bounds.minX - room.minX : 0;
+	const dy = tall ? bounds.maxY - room.maxY : bounds.maxY > room.maxY ? bounds.maxY - room.maxY : bounds.minY < room.minY ? bounds.minY - room.minY : 0;
+	return Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5 ? { dx, dy } : null;
+}
+
 function safeStorage(): Storage | undefined {
 	try {
 		return typeof localStorage === 'undefined' ? undefined : localStorage;

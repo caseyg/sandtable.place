@@ -15,7 +15,7 @@
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns } from '$lib/storybook/voice';
+	import { COMMANDS, CONVERT, DRAWER, LECTURE, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -91,6 +91,26 @@
 	function onlectureready(ready: TableApi) {
 		onvoiceready(ready);
 		lecturing = true;
+	}
+	// Taking notes on a lecture: Casey's own notes, with one of them selected, while the lecture's sound maps itself beside them.
+	const notingHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey', log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
+	const noting = new CallVoices({
+		call: { joined: true, role: 'owner', people: [] },
+		voice: notingHost,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(LECTURE, 140),
+		log: (entry) => console.debug('voice log', JSON.stringify(entry)),
+		extra: () => (notingHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
+	});
+	$effect(() => noting.sync());
+	async function onnotingready(ready: TableApi) {
+		onvoiceready(ready);
+		ready.setMindMap(true);
+		const mine = await ready.addMarkdown('# My notes\n- Ask the library about Thursdays\n- Where does the money come from?', { x: 0, y: 0 });
+		await ready.perform({ op: 'select', ids: [mine[1]], zoom: false });
+		await notingHost.start();
 	}
 	// Joining a call with the microphone on: it is written down straight away, in the call's block only, with no notes made of it.
 	const joinRecord = new TranscriptKeeper({ canvas: () => api?.transcript, table: 'story' });
@@ -769,6 +789,25 @@ Each morning starts with a short demo, then people work on their own sites.
 		/>
 		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
 			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={lectureHost.listening} sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: lectureHost.listening }} onsound={() => {}} />
+		</div>
+	</div>
+</Story>
+
+<!--
+	Notes on a lecture: the lecture's sound builds its own map, as a collaborator would, while Casey
+	selects and types in theirs. What Casey selects isn't where the lecture's notes go.
+-->
+<Story asChild name="Lecture maps itself beside your notes">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onnotingready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: notingHost.status, level: notingHost.level, notice: notingHost.notice, correct: notingHost.correct, arrange: notingHost.arrange, commands: notingHost.commands, did: notingHost.did, thinking: notingHost.thinking > 0 }}
+			onvoice={notingHost.toggle}
+		/>
+		<div style="position: absolute; top: 12px; right: 12px; z-index: 300;">
+			<CallDock status="joined" role="owner" people={[]} self={{ name: 'You', audio: true, video: false }} listening={notingHost.listening} sound={{ shareable: true, sharing: true, name: 'Tab sound', writing: notingHost.listening }} onsound={() => {}} />
 		</div>
 	</div>
 </Story>
