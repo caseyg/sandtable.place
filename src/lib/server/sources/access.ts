@@ -25,6 +25,7 @@ import type { SourceEstimate } from '../../source-estimate';
 import type { SourceSurvey } from './types';
 import type { AiChoice } from '../../ai-features';
 import type { LiveProgress } from '../../live-progress';
+import { UPLOADS } from './uploads';
 import type { NewChannel, SendDestination, SendResult, WhereKept } from './send';
 
 /** What holds the index: the `SourceStore` Durable Object in the Worker, a local database in tests and replays. */
@@ -80,6 +81,8 @@ export interface SourceBackend {
 	linkedPages?(url: string, others: string[]): Promise<{ to: string[]; from: string[] }>;
 	/** Keeps the person's AI choice beside their copy, so what is off is never sent (`$lib/ai-features`). */
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
+	/** Keeps a picture the person set down on one of their tables among their saves (`uploads.ts`); answers its key. */
+	keepUpload?(owner: string, given: unknown): Promise<string | null>;
 	/** Where each of these documents stands, with its block as it reads now (`$lib/live-progress`), for the owner alone. */
 	progress?(keys: string[]): Promise<LiveProgress[]>;
 }
@@ -143,6 +146,12 @@ const clip = (value: string, max: number) => (value.length <= max ? value : `${v
  * the table publishes exactly this. A private document's card says so.
  */
 export function sourceBlock(hit: SourceHit): Block {
+	// A picture set down on a table: shown as the picture it is, named for where it was set down.
+	if (hit.source === UPLOADS) {
+		const meta = ['Uploaded', hit.places?.[0], hit.date].filter(Boolean).join(' · ');
+		const excerpt = hit.excerpt ? clip(hit.excerpt, 300) : undefined;
+		return { kind: 'image', url: hit.url, title: hit.title, meta, ...(excerpt ? { excerpt } : {}), image: hit.image ?? hit.url, icon: '🖼️' };
+	}
 	const plugin = sourcePlugin(hit.source);
 	const excerpt = hit.excerpt ? clip(hit.excerpt, 300) : undefined;
 	const meta = [plugin?.name ?? hit.source, hit.site, hit.date].filter(Boolean).join(' · ');

@@ -11,7 +11,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { readableMarkdown } from '../net/fetch-page';
-import { alike, embedPending, EMBED_MODEL, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
+import { alike, embedPending, EMBED_MODEL, imageWords, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
 import { keepPending, type KeptPicture } from './pictures';
 import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument, type StoredRecord } from './index';
 import { readPageText } from './page';
@@ -32,6 +32,8 @@ import { fillThin, syncSource, syncStatus, type RawStore, type SyncReport } from
 import { fromHook, READWISE_EVENTS } from './plugins/readwise';
 import { sameSecret } from './hooks';
 import { linkedOnTable } from './linked';
+import { cleanUpload, ownPicture, uploadDocument, UPLOADS } from './uploads';
+import { assetKey } from '../../table-assets';
 
 export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
@@ -136,7 +138,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		this.raw = env;
 		// Everything below reads `this.env`, so it sees only this person's part of the bucket.
 		const owner = this.index.state<string>(OWNER);
-		this.env = { ...env, STATE: owner && env.STATE ? (personBucket(env.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(env.STATE) };
+		this.env = { ...env, STATE: owner && env.STATE ? (personBucket(env.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(env.STATE), ownPicture: ownPicture(env.STATE) };
 	}
 
 	private links(): Partial<Record<SourceId, SourceLink>> { return this.index.state<Partial<Record<SourceId, SourceLink>>>(LINKS) ?? {}; }
@@ -157,7 +159,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (had && had !== owner) throw new Error('This copy belongs to someone else.');
 		if (!had) {
 			this.index.setState(OWNER, owner);
-			this.env = { ...this.raw, STATE: this.raw.STATE ? (personBucket(this.raw.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(this.raw.STATE) };
+			this.env = { ...this.raw, STATE: this.raw.STATE ? (personBucket(this.raw.STATE, owner) as R2Bucket) : undefined, COMMONS: commons(this.raw.STATE), ownPicture: ownPicture(this.raw.STATE) };
 		}
 	}
 
@@ -321,6 +323,33 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (brought.highlights?.length) this.index.upsertHighlights(brought.highlights, 'readwise');
 		await this.tick({ live: true });
 		return { status: 200, added: counts.added };
+	}
+
+	/**
+	 * A picture the person set down on one of their tables (`uploads.ts`): kept among their saves, so
+	 * the drawer lists it and search finds it. With reading pictures on, its words are read now; with
+	 * finding similar on, its likeness is worked out now. Nothing is sent to a model they turned off.
+	 * Answers the save's key, or null when the file isn't one the site keeps.
+	 */
+	async keepUpload(owner: string, given: unknown): Promise<string | null> {
+		this.claim(owner);
+		const upload = cleanUpload(given);
+		if (!upload || !(await this.raw.STATE?.head(assetKey(upload.name)))) return null;
+		const key = `${UPLOADS}:${upload.name}`;
+		const had = this.index.stored(key);
+		const document = uploadDocument(upload, had && { created: had.created, places: had.places, title: had.title });
+		this.index.upsert([document]);
+		const ai = this.ai();
+		if (!this.env.AI || (!ai.pictures && !ai.similar)) return key;
+		const work = this.work();
+		const began = Date.now();
+		// Read first: the words found are part of what its likeness is worked out from.
+		const read = ai.pictures ? await imageWords(this.index, work, document.image!).then(() => true, () => false) : false;
+		const cooperative = !!(work as EmbedEnv).COOP;
+		const embedded = await embedPending(this.index, work, { text: !!ai.similar, images: !!ai.pictures && !cooperative, keys: [key] }).catch(() => ({ text: 0, images: 0 }));
+		// Counts only: never a file's name, a table's or what was read.
+		console.log(JSON.stringify({ event: 'source_upload', read, embedded: embedded.text, images: embedded.images, ms: Date.now() - began }));
+		return key;
 	}
 
 	/** Takes out of the copy what no longer fits a link's choice, and has what it now reaches further for fetched. */
