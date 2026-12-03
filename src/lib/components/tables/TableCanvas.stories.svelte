@@ -445,6 +445,31 @@ Each morning starts with a short demo, then people work on their own sites.
 		await ready.perform({ op: 'select', ids: made.slice(0, 1), zoom: false });
 	}
 
+	// A long talk taken down as a mind map: a slide with forty notes hung from it, as a lecture leaves them, and the next slide's tree close under it.
+	const talkNotes = [
+		'Syllabi are a record of what is actually taught', 'Faculty write them for their own courses', 'Nobody had collected them at scale', 'We started with what was public on the web',
+		'Crawling department pages, course catalogs and archives', 'Early machine learning made extraction possible', 'Titles, readings and assignments pulled out of each document',
+		'Most of it is in English, but not all', 'Universities abroad publish in English to attract students', 'Many countries keep curricula in their own languages',
+		'A multilingual collection is the next step', 'The database now counts millions of syllabi', 'It can trace what is taught back through the decades',
+		'In most places that history is in boxes, in archives', 'None of it has been digitized', 'Departments consolidate curricula into databases',
+		'Learning management systems hold the rest', 'Most of it is private', 'Tools for analyzing it should be open to small teams', 'Cloud computing made the scale affordable',
+		'What gets taught is a kind of citation', 'Textbooks, introductions, public writing', 'Work that gets no credit in the usual metrics', 'Teaching is where much of it is read',
+		'Citation counts miss that entirely', 'Some fields have almost no journal culture', 'Reading lists show influence over decades', 'They show what is assigned together',
+		'Collected together, a map of the curriculum appears', 'Fields drift and merge over time', 'Some titles stay on syllabi for fifty years', 'Others vanish within a few terms',
+		'The data is open for anyone to explore', 'A new release adds the last two years', 'Questions from the room', 'Thanks and where to find it'
+	];
+	const talk = (title: string, notes: string[], deeper: Record<number, string[]> = {}) =>
+		`# ${title}\n\n${notes.map((note, index) => `- ${note}${(deeper[index] ?? []).map((more) => `\n  - ${more}`).join('')}`).join('\n')}`;
+	async function onlongtalk(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		const made = await ready.addMarkdown(talk('Mapping the college curriculum', talkNotes, { 4: ['Each school publishes them differently'], 9: ['Portuguese', 'Danish'], 20: ['Assignments count as citations', 'So do readings'] }), { x: 0, y: 0 });
+		await ready.addMarkdown(talk('The crawl frontier', ['What the collection looks like over time', 'About half is from the US', 'Trailing what is published each year', 'Coverage grows as methods improve', 'Older years are sparse']), { x: 900, y: 600 });
+		ready.setMindMap(true);
+		await ready.perform({ op: 'select', ids: made.slice(0, 1), zoom: false });
+		ready.zoomToFit();
+	}
+
 	// Text blocks, each made to wrap at 360: the short ones are only as wide as their words.
 	async function ontext(ready: TableApi) {
 		api = ready;
@@ -615,6 +640,14 @@ Each morning starts with a short demo, then people work on their own sites.
 	<div class="frame">
 		<TableCanvas document={null} editable onready={onmindmap} />
 		<div class="keys"><MindMapHelp active={view.mindMap} /></div>
+		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} mindMap={view.mindMap} onmindmap={(on) => api?.setMindMap(on)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
+	</div>
+</Story>
+
+<!-- A long talk as a mind map: forty notes off one slide are shared out on both its sides, and the next slide's tree moves down whole when this one grows into it. -->
+<Story asChild name="Mind map of a long talk">
+	<div class="frame">
+		<TableCanvas document={null} editable onready={onlongtalk} />
 		<TableControls editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo} geo={view.geo} ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} selection={view.selection} onlayout={(value, scope) => { const op = layoutOp(value, scope, view.selection.map((item) => item.id)); if (op) void api?.perform(op); }} autoLayout={view.autoLayout} onautolayout={(value) => api?.setAutoLayout(value)} mindMap={view.mindMap} onmindmap={(on) => api?.setMindMap(on)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()} />
 	</div>
 </Story>
