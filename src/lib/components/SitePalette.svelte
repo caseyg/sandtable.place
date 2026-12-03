@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { accountSession } from '$lib/account-client';
 	import { pageCommands, sitePalette } from '$lib/page-commands.svelte';
@@ -8,12 +9,15 @@
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 	let query = $state('');
 
-	// A page's own button can open the palette (`sitePalette`), and closing it here is seen there.
+	// `sitePalette.open` says whether the palette is open, however it was opened: a page's own button
+	// can open it there, and a page can close it there (a table opening tldraw's palette in its place).
 	$effect(() => {
-		if (sitePalette.open) open = true;
+		const wanted = sitePalette.open;
+		untrack(() => (open = wanted));
 	});
 	$effect(() => {
-		if (!open) sitePalette.open = false;
+		const shown = open;
+		untrack(() => (sitePalette.open = shown));
 	});
 
 	let who = $state({ signedIn: false, admin: false });
