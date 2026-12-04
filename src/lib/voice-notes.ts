@@ -257,8 +257,13 @@ export interface VoiceRefineRequest {
 	 */
 	map?: boolean;
 	/**
+<<<<<<< HEAD
 	 * With `map`: the branches are notes taken on what was said (the voice menu's "Summarize
 	 * points", on unless switched off; a lecture's sound and guests follow the owner's choice): each point as a short headline with its reasons and examples
+=======
+	 * With `map`: someone else is talking (a lecture's sound, a guest on a call), so the branches are
+	 * notes taken on what they say: each point as a short headline with its reasons and examples
+>>>>>>> 407a26c537dd65513a937ffdc60433972aaeee6c
 	 * under it, a point already listed added to rather than written again, asides left out. Casey,
 	 * 2026-12-03: a lecture made "a block for every speaker pause" of whole sentences.
 	 */
@@ -1013,10 +1018,17 @@ export function mapOutline(request: VoiceRefineRequest): string {
 }
 
 /**
+<<<<<<< HEAD
  * What a mind map is asked for when its notes are summaries (`VoiceRefineRequest.summarize`):
  * the gist, structured, as a good listener's notes are, not a line for each breath.
  */
 const SUMMARY_MAP = `"map": notes on the passage, taken as a good listener takes them, never the speaker’s sentences copied out, as branches of a mind map: a list of {"text","under"} and, to add to a listed point, {"text","into"}. The passage is speech (someone thinking aloud, or a lecture, a talk, a guest on a call), cut wherever they paused, so it may start or stop mid-thought. "text" is a short note in your own plain words, at most 10 words, sentence case, no full stop: the point made, not how it was said ("so what I want to say is that journal citation is basically the only thing that gets counted" is "Only journal citations get counted"). Keep names, numbers, terms of art and titles exactly. Fix speech-to-text mistakes (judge by the context). Add nothing the speaker did not say.
+=======
+ * What a mind map is asked for when it is notes on someone else's talk (`VoiceRefineRequest.summarize`):
+ * the gist, structured, as a good listener's notes are, not a line for each breath.
+ */
+const SUMMARY_MAP = `"map": notes on the passage, taken as a good listener takes them, as branches of a mind map: a list of {"text","under"} and, to add to a listed point, {"text","into"}. The passage is someone else talking (a lecture, a talk, a guest), cut wherever they paused, so it may start or stop mid-thought. "text" is a short note in your own plain words, at most 10 words, sentence case, no full stop: the point made, not how it was said ("so what I want to say is that journal citation is basically the only thing that gets counted" is "Only journal citations get counted"). Keep names, numbers, terms of art and titles exactly. Fix speech-to-text mistakes (judge by the context). Add nothing the speaker did not say.
+>>>>>>> 407a26c537dd65513a937ffdc60433972aaeee6c
 Give the notes structure: a point is one entry, and what backs it up hangs under it, an entry each: its reasons, examples, cases, steps, consequences, and the items of any list ("work like writing a textbook, an introduction to something or a public essay gets no credit" is [{"text":"Some work gets no credit","under":null},{"text":"Writing a textbook","under":0},{"text":"Writing an introduction","under":0},{"text":"Writing a public essay","under":0}]). A contrast or a question the speaker raises is a point of its own. Most passages are one point with its details, or a detail or two of a point already listed.
 "under" is what the entry hangs from: the id of the listed item it is a detail of or a point about; or the place in this same list of an earlier entry (0 is the first); or null only for the first note of the talk or a wholly new subject. A new point on the subject of the talk hangs from the item the talk is about (the top of the mind map), side by side with the other points, never chained under the point said just before unless it is a detail of that very point.
 "into": the id of a listed note this passage only carries on or says again; "text" is then that note rewritten to take in what is new, still at most 10 words. Use it when nothing new enough for an entry of its own was said, so the map gains no repeated note.

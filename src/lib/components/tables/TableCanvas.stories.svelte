@@ -16,7 +16,11 @@
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
+<<<<<<< HEAD
 	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, LONG_SENTENCES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
+=======
+	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
+>>>>>>> 407a26c537dd65513a937ffdc60433972aaeee6c
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';

@@ -898,7 +898,11 @@ export class VoiceNotes extends VoiceListening {
 			// the ring and the place shown for the next note are where it goes, not a model's guess.
 			else if (pointed && !took.loose && (!working || how.arrange) && pointed.type !== 'arrow' && pointed.type !== 'frame') { took.anchor = pointed.id; took.picked = !working; }
 			if (table && working) table.selected = table.selected.filter((id) => id !== working);
+<<<<<<< HEAD
 			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true, ...(this.#summarize ? { summarize: true } : {}) } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
+=======
+			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true, ...(this.#options.speaker ? { summarize: true } : {}) } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
+>>>>>>> 407a26c537dd65513a937ffdc60433972aaeee6c
 			took.ms = Date.now() - began;
 			if (!answer) took.failed = 'no model';
 			if (answer?.usage) { const used = answer.usage; this.#spend((usage) => addText(usage, used)); }
