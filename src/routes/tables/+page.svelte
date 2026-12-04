@@ -192,7 +192,7 @@
 
 	// Choosing several of your tables, to delete them together: started by a long press on one.
 	let selected = $state<string[] | null>(null);
-	// Long-press or right-click a table: rename, invite, copy as Markdown, delete.
+	// Long-press or right-click a table: rename, duplicate, invite, copy as Markdown, delete.
 	let cardMenu = $state<TableCardMenu>();
 	const openMenu = (table: TableSummary, point: { x: number; y: number; touch: boolean }) => {
 		// A long press on one of your own tables selects it, and the others show ticks to tap; its own
@@ -213,6 +213,12 @@
 	const deleted = (id: string) => {
 		session.tables = session.tables?.filter((one) => one.id !== id);
 		session.published = (session.published ?? data.tables).filter((one) => one.id !== id);
+	};
+
+	// A copy is a new draft of your own: it goes at the top of your tables.
+	const duplicated = (table: TableSummary) => {
+		session.tables = [table, ...(session.tables ?? []).filter((one) => one.id !== table.id)];
+		void refreshWords();
 	};
 
 	const toggle = (table: TableSummary) => {
@@ -260,7 +266,7 @@
 	</Section>
 </Page>
 
-<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onaction={() => (selected = null)} />
+<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onduplicated={duplicated} onaction={() => (selected = null)} />
 {#if selected}
 	<TableSelectionDock {session} tables={mine.filter((table) => selected!.includes(table.id))} ondeleted={(id) => { deleted(id); selected = selected?.filter((one) => one !== id) ?? null; }} ondone={() => (selected = null)} onmore={(table, point) => cardMenu?.openFor(table as TableSummary, point)} />
 {/if}
