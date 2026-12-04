@@ -297,13 +297,18 @@
 	let quickAt = $state<{ x: number; y: number } | null>(null);
 	/** Where on the table the Add menu, opened from the ring for a link, sets down what is added next. */
 	let addAt: { x: number; y: number } | undefined;
-	function quickPick(kind: QuickAddKind) {
+	/** What the Add menu's search box holds: the ring sets it when a search is begun by typing. */
+	let pickerQuery = $state('');
+	function quickPick(kind: QuickAddKind, typed?: string) {
 		const at = quickAt;
 		quickAt = null;
 		if (!at || !api) return;
-		if (kind !== 'link') return api.write(kind, at);
+		if (kind === 'text' || kind === 'note') return api.write(kind, at);
 		addAt = api.tablePoint(at.x, at.y) ?? undefined;
+		if (kind === 'recent') return showRecent();
 		// Nothing is selected, so Add opens to search, with the cursor in the box: a link can be pasted there.
+		pickerTab = 'site';
+		if (typed !== undefined) pickerQuery = typed;
 		if (adding) picker?.focusSearch();
 		else add();
 	}
@@ -1678,7 +1683,7 @@
 			<div class="dock dock--keys"><MindMapHelp active={view.mindMap} bind:open={mindKeys} /></div>
 		{/if}
 		{#if working && quickAt}
-			<QuickAdd at={quickAt} onpick={quickPick} onclose={() => (quickAt = null)} />
+			<QuickAdd at={quickAt} recent={!!session.user && !!recent} onpick={quickPick} onclose={() => (quickAt = null)} />
 		{/if}
 		{#if working && adding}
 			<!-- One picker in two places: a menu over the table, or a sidebar the table makes room for. It keeps what it was showing when it moves. -->
@@ -1705,6 +1710,7 @@
 					onpin={pin}
 					{prefer}
 					bind:tab={pickerTab}
+					bind:query={pickerQuery}
 					numbered={voice.listening && voice.commands}
 					onlisted={(blocks, busy) => (listed = { blocks, busy })}
 					onadd={(blocks) => addListed(blocks)}
