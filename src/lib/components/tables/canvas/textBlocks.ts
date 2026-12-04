@@ -187,6 +187,9 @@ function snug(editor: Editor, shape: TLShape, above: TLShape | undefined) {
 	if (spot.x === start.x && spot.y < here.y) moveTo(editor, shape, spot);
 }
 
+/** What a new tree is given clear of other things where it starts: its note and a few branches beside it. */
+const TREE_ROOM = { w: GRID * 32, h: GRID * 6 };
+
 /** Whether an arrow ends at a shape: it hangs from something in a mind map. */
 const hangs = (editor: Editor, id: TLShapeId) => editor.getBindingsToShape<TLArrowBinding>(id, 'arrow').some((binding) => binding.props.terminal === 'end');
 
@@ -205,7 +208,9 @@ function newRoot(editor: Editor, shape: TLShape, session: string[]): boolean {
 	const size = editor.getShapePageBounds(shape);
 	if (!bounds.length || !roots.length || !size) return false;
 	const start = { x: onGrid(Math.min(...roots.map((box) => box.x))), y: upToGrid(Math.max(...bounds.map((box) => box.maxY)) + GAP * 3) };
-	moveTo(editor, shape, freeSpot(boxes(editor, [shape.id]), size, start));
+	// Room for the branches too, to its right: a call's block or anything else beside the place would push them far below their note.
+	const room = { w: Math.max(size.w, TREE_ROOM.w), h: Math.max(size.h, TREE_ROOM.h) };
+	moveTo(editor, shape, freeSpot(boxes(editor, [shape.id]), room, start));
 	return true;
 }
 

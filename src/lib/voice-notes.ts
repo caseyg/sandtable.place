@@ -283,6 +283,13 @@ export interface VoiceRefineRequest {
 	focus?: string;
 	/** Words the speaker uses, spelled their way (names, products), for what was misheard. */
 	words?: string[];
+	/**
+	 * Look back over the map a talk has made so far (`table`) and sort its trees by subject: trees
+	 * on one subject are gathered under it, as `connect` (and `add_note`) operations. Casey,
+	 * 2026-12-04: a call's notes were each a tree of their own, Compute here and Compute working
+	 * group there, and nothing went back to group them.
+	 */
+	regroup?: boolean;
 }
 
 /** One thing on the table as a command is told of it. */
@@ -789,7 +796,7 @@ export function refineLog(request: VoiceRefineRequest, reply: string, answer: Vo
 		kind: 'refine',
 		...(request.trace ? { trace: request.trace } : {}),
 		ms: took.ms, model: took.model, tokens_in: took.input, tokens_out: took.output,
-		asked: [request.correct ? (request.map ? (request.summarize ? 'notes on a talk' : 'map') : request.split ? 'notes' : 'correct') : '', request.connect ? 'follows' : '', request.commands ? 'commands' : ''].filter(Boolean),
+		asked: [request.regroup ? 'regroup' : '', request.correct ? (request.map ? (request.summarize ? 'notes on a talk' : 'map') : request.split ? 'notes' : 'correct') : '', request.connect ? 'follows' : '', request.commands ? 'commands' : ''].filter(Boolean),
 		heard: logged(request.text),
 		text: logged(answer.text),
 		...(answer.more?.length ? { more: answer.more.slice(0, 12).map((one) => logged(one, 160)) } : {}),
@@ -958,7 +965,9 @@ export function cleanRefine(body: unknown): VoiceRefineRequest | null {
 	if (!body || typeof body !== 'object') return null;
 	const data = body as Record<string, unknown>;
 	const text = spoken(data.text).slice(0, VOICE_TEXT_MAX);
-	const table = data.commands ? cleanTable(data.table) : undefined;
+	const table = data.commands || data.regroup ? cleanTable(data.table) : undefined;
+	// Sorting a map by subject needs only the map.
+	if (data.regroup) return table ? { text: '', correct: false, connect: false, regroup: true, table, ...(typeof data.trace === 'string' && TRACE.test(data.trace) ? { trace: data.trace } : {}) } : null;
 	if (!text || (!data.correct && !data.connect && !table)) return null;
 	const items = (Array.isArray(data.items) ? data.items : [])
 		.flatMap((item) => {
@@ -990,7 +999,7 @@ function tableLines(table: VoiceTable, own?: string, focus?: string): string {
  * What is on the canvas as an outline, each item indented under what an arrow hangs it from: how a
  * mind map reads, so a model can see which topic a new point belongs to.
  */
-export function mapOutline(request: VoiceRefineRequest): string {
+export function mapOutline(request: VoiceRefineRequest, plain = false): string {
 	const things = (request.table?.items ?? []).filter((item) => item.type !== 'arrow' && item.type !== 'frame' && item.id !== request.id && item.text);
 	const flat = things.length ? things.map((item) => ({ id: item.id, text: item.text! })) : (request.items ?? []);
 	if (!flat.length) return '';
@@ -1003,13 +1012,59 @@ export function mapOutline(request: VoiceRefineRequest): string {
 		if (seen.has(id) || depth > 8) return;
 		seen.add(id);
 		const item = flat.find((one) => one.id === id)!;
-		lines.push(`${'  '.repeat(depth)}- ${id}: ${item.text.replace(/\s+/g, ' ').slice(0, 80)}${id === request.focus ? ' (adding here)' : ''}${id === last ? ' (said just before)' : ''}`);
+		lines.push(`${'  '.repeat(depth)}- ${id}: ${item.text.replace(/\s+/g, ' ').slice(0, 80)}${plain ? '' : `${id === request.focus ? ' (adding here)' : ''}${id === last ? ' (said just before)' : ''}`}`);
 		for (const child of flat) if (under.get(child.id) === id) walk(child.id, depth + 1);
 	};
 	for (const item of flat) if (!under.has(item.id)) walk(item.id, 0);
 	// Anything left hangs in a loop of arrows: listed all the same.
 	for (const item of flat) walk(item.id, 0);
 	return lines.join('\n');
+}
+
+/**
+ * Looking back over a talk's map: its trees sorted by subject, a list a small model gets right far
+ * more often than picking a parent for each tree (tried on Workers AI's Llama 3.3, 2026-12-04:
+ * asked for parents it hung Compute from "Mechanics open"; asked for subjects it put Compute and
+ * Compute working group together, and the meeting's mechanics together).
+ */
+const REGROUP = `You keep the mind map of notes taken on a talk in order, as a good note-taker does when the talk comes back to a subject. You are given the map so far: a line per note, its id and words, indented under the note it hangs from. A note at the left edge starts a tree of its own; the notes under it are shown to tell you what that tree is about.
+Sort the trees by what they are about. Reply with one JSON object and nothing else: {"subjects":[{"text","ids"}]}: each subject the talk has covered, "text" naming it in one to four words, sentence case, and "ids" the notes at the left edge whose trees are about it, ids written exactly as listed ("b4"). Every note at the left edge is in exactly one subject. Trees about one subject (its parts, its steps, who is working on it, the same subject named again) go together; a tree about something else is a subject of its own. A subject with one tree is fine.`;
+
+/**
+ * The trees of a map gathered by subject (`VoiceRefineRequest.regroup`), as operations: where one of
+ * a subject's trees is named for it ("Compute" among "Compute" and "Compute working group") the
+ * others hang from it; otherwise a note naming the subject is made where the first tree began, and
+ * they all hang from that. Only trees (notes nothing hangs from) move, and only two or more at once.
+ */
+export function regroupOps(value: unknown, table: VoiceTable): VoiceOp[] {
+	const notes = table.items.filter((item) => item.type !== 'arrow' && item.type !== 'frame' && item.text);
+	const hung = new Set(table.items.filter((item) => item.type === 'arrow' && item.from && item.to).map((item) => item.to!));
+	const roots = new Map(notes.filter((item) => !hung.has(item.id)).map((item) => [item.id, item]));
+	const subjects = Array.isArray(value) ? value.slice(0, 12) : [];
+	const used = new Set<string>();
+	const ops: VoiceOp[] = [];
+	for (const subject of subjects) {
+		const words = spoken((subject as { text?: unknown } | null)?.text).replace(/[.]$/, '').slice(0, 60);
+		const said = (subject as { ids?: unknown } | null)?.ids;
+		const ids = [...new Set((Array.isArray(said) ? said : []).map((one) => (typeof one === 'number' ? `b${one}` : idOf(one))))].filter((id) => roots.has(id) && !used.has(id));
+		if (ids.length < 2 || !words) continue;
+		for (const id of ids) used.add(id);
+		const name = letters(words);
+		// A tree named for the subject: its words are the subject's, or the subject's are its ("Compute", "Compute group").
+		const head = ids.find((id) => {
+			const own = letters(roots.get(id)!.text!);
+			return own.length > 0 && (own.every((word) => name.includes(word)) || name.every((word) => own.includes(word)));
+		});
+		if (head) {
+			ops.push({ op: 'connect', links: ids.filter((id) => id !== head).map((to) => ({ from: head, to })) });
+			continue;
+		}
+		const first = roots.get(ids[0])!;
+		const as = `new${ops.filter((op) => op.op === 'add_note').length + 1}`;
+		ops.push({ op: 'add_note', text: capital(words), style: 'text', at: { x: first.x, y: first.y }, as });
+		ops.push({ op: 'connect', links: ids.map((to) => ({ from: as, to })) });
+	}
+	return cleanVoiceOps(ops, table);
 }
 
 /**
@@ -1026,6 +1081,7 @@ Leave out what is not part of the content: asides, greetings, jokes, housekeepin
 
 /** The question, as a system prompt and a message. The passage is data: the model is told never to act on it, but for a request to change the canvas when commands are heard. */
 export function refinePrompt(request: VoiceRefineRequest): { system: string; user: string } {
+	if (request.regroup) return { system: REGROUP, user: `The mind map so far:\n${mapOutline(request, true)}` };
 	const commands = !!request.commands && !!request.table;
 	const besides = commands ? ' Leave out only the part that is a command (below) and keep everything said besides it, small talk included: of "okay cool so this is a new block can you connect these two" the text is "Okay, cool. So this is a new block." It is "" only when the whole passage is a command.' : '';
 	const fields = [
@@ -1240,6 +1296,10 @@ function splitLists(branches: { text: string; under: string | number | null }[])
 /** A model's reply as an answer. Whatever can't be trusted falls back: the words as heard, no opinion on what it follows, nothing done. */
 export function parseRefine(reply: string, request: VoiceRefineRequest): VoiceRefineAnswer {
 	const data = firstObject(reply);
+	if (request.regroup) {
+		const ops = data && request.table ? regroupOps(data.subjects, request.table) : [];
+		return ops.length ? { text: '', ops } : { text: '', none: true };
+	}
 	// A model sometimes "removes" the passage's own block to say it wasn't a note: empty notes already say that, and the block is not its to remove.
 	const ops = (request.commands && data ? cleanVoiceOps(data.ops, request.table) : []).flatMap((op) => {
 		if (op.op !== 'remove' || !request.id) return [op];
