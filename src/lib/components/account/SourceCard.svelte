@@ -33,6 +33,7 @@
 		connectReady?: boolean;
 		/** Begins signing in, with what to include once it is linked (how far back). */
 		onconnect?: (input: string, scope: SourceScope) => unknown;
+		/** Saves the link; resolves to an error message when it didn't save. */
 		onlink: (given: LinkGiven) => unknown;
 		onunlink: () => unknown;
 		onsurvey: () => unknown;
@@ -142,14 +143,19 @@
 		return chosen;
 	}
 
-	function save(event: SubmitEvent) {
+	/** Why the last Save didn't go through, shown on the card where it was pressed. */
+	let saveError = $state('');
+	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		const given: LinkGiven = { scope: scope() };
 		if (info.ask.kind === 'account') given.account = account;
 		if (info.ask.kind === 'urls') given.urls = urls.split(/\s+/).filter(Boolean);
 		if (info.ask.kind === 'token' && token.trim()) given.token = token.trim();
-		void onlink(given);
-		token = '';
+		saveError = '';
+		const result = await onlink(given);
+		// The token stays in the box when it wasn't saved, so it can be fixed rather than pasted again.
+		if (typeof result === 'string' && result) saveError = result;
+		else token = '';
 	}
 
 	function togglePlace(id: string, on: boolean) {
@@ -290,6 +296,7 @@
 			<p class="muted small">Get it from <a href="https://readwise.io/access_token" target="_blank" rel="noopener noreferrer">readwise.io/access_token</a>: sign in to Readwise there and press Get Access Token, then copy it here.</p>
 			<TextField label={info.ask.label} placeholder={link?.hasToken ? 'Saved. Paste a new one to replace it.' : info.ask.placeholder} hint="It is never shown again, and removing Readwise deletes it." type="password" mono bind:value={token} autocomplete="off" />
 		{/if}
+		{#if saveError}<Notice tone="error" role="alert">{saveError}</Notice>{/if}
 
 		{#if linked && survey}
 			{#if survey.problem}
@@ -304,7 +311,7 @@
 			{#if info.id === 'raindrop'}
 				<!-- Saved as soon as it is switched: whether private bookmarks come in is not a detail to leave unsaved. -->
 				<div class="private-choice">
-					<Switch bind:checked={() => withPrivate, (on) => { withPrivate = on; void onlink({ scope: scope() }); }} disabled={busy}>Also read Unsorted and private collections</Switch>
+					<Switch bind:checked={() => withPrivate, (on) => { withPrivate = on; void Promise.resolve(onlink({ scope: scope() })).then((result) => { saveError = typeof result === 'string' ? result : ''; }); }} disabled={busy}>Also read Unsorted and private collections</Switch>
 					<p class="muted small">{withPrivate ? 'Your private bookmarks are copied too. Only you see them: they never show to people you share a table with.' : 'Off: only public collections are read, so saves to Unsorted or a private collection don’t come in.'}</p>
 				</div>
 			{/if}

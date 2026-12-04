@@ -100,7 +100,8 @@
 		}
 	}
 
-	async function act(source: SourceId | 'all', body: Record<string, unknown>) {
+	/** Does what a card asks; resolves to the error, if any. A Save's error is shown on its own card, the rest up top. */
+	async function act(source: SourceId | 'all', body: Record<string, unknown>): Promise<string | undefined> {
 		problem = '';
 		busy = source;
 		try {
@@ -108,7 +109,9 @@
 			overview = { ...overview, ...result, available: true };
 			if (body.action !== 'survey') await load();
 		} catch (cause) {
-			problem = (cause as Error).message;
+			const message = (cause as Error).message;
+			if (body.action !== 'link') problem = message;
+			return message;
 		} finally {
 			busy = null;
 		}

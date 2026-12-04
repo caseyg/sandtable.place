@@ -4,7 +4,8 @@ import { sourceBackend } from '$lib/server/sources/access';
 import { setIndexing } from '$lib/server/sources/indexing';
 import { aiOf } from '$lib/server/ai-settings';
 import { dropHook, makeHook } from '$lib/server/sources/hooks';
-import { cleanAccount, cleanUrls, isSourceId, NOT_CONNECTED, sourceInfo, type LinkGiven } from '$lib/source-links';
+import { readwiseTakes } from '$lib/server/sources/plugins/readwise';
+import { cleanAccount, cleanToken, cleanUrls, isSourceId, NOT_CONNECTED, sourceInfo, type LinkGiven } from '$lib/source-links';
 
 export const prerender = false;
 
@@ -89,8 +90,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			given.urls = urls;
 		}
 		if (info.ask.kind === 'token' && typeof body?.token === 'string' && body.token.trim()) {
-			const token = body.token.trim();
-			if (!/^[A-Za-z0-9]{20,100}$/.test(token)) return fail('That doesn’t look like a Readwise access token.');
+			const token = cleanToken(body.token);
+			if (!token) return fail('That doesn’t look like a Readwise access token. Copy it again from readwise.io/access_token.');
+			if ((await readwiseTakes(token)) === false) return fail('Readwise didn’t accept that token. Copy it again from readwise.io/access_token: a token made there before may have been replaced.');
 			given.token = token;
 		}
 		return Response.json(await backend.link(viewer.id, given), { headers: PRIVATE });
