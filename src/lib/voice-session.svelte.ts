@@ -153,6 +153,8 @@ export class VoiceNotes extends VoiceListening {
 	#heading = '';
 	/** Stickies this voice note made or filled: part of its map, though they aren't text blocks. */
 	#made: string[] = [];
+	/** The trees of this voice's map when it was last looked back over, so it is asked again only once they change. */
+	#grouped = '';
 	/** What was said and done lately in this voice note, a line each: what "it" and "the other direction" are read against. */
 	#recent: string[] = [];
 	/** Where the voice note is working: the item it keeps selected, so the next thing said has somewhere to go. */
@@ -764,7 +766,12 @@ export class VoiceNotes extends VoiceListening {
 			canvas.pending(id, true);
 		}
 		this.#settling = this.#settling
-			.then(() => (this.#options.turn ?? ((work) => work()))(() => this.#finish(canvas, { id, text }, before, how, answer, took)))
+			.then(() => (this.#options.turn ?? ((work) => work()))(async () => {
+				const made = await this.#finish(canvas, { id, text }, before, how, answer, took);
+				// Another voice's map is looked back over once a passage is down, while nothing else is being written.
+				if (how.arrange) await this.#regroup(canvas);
+				return made;
+			}))
 			.then((made) => {
 				// The call's record keeps what became a note, as it reads now: a command isn't something said in the meeting.
 				if (took.words && String(made.was).startsWith('note')) this.#options.record?.()?.add(this.#by(), took.words, said);
@@ -1031,6 +1038,40 @@ export class VoiceNotes extends VoiceListening {
 		const touched = done.flatMap((op) => (op.op === 'add_note' || op.op === 'add_shape' ? (op.made ? [op.made] : []) : op.op === 'edit' ? op.edits.map((edit) => edit.id) : [])).at(-1);
 		if (touched) await this.#work(canvas, touched);
 		return made;
+	}
+
+	/**
+	 * Looks back over the map another voice (a lecture, a call's tab sound, a guest) has made, once
+	 * it has three trees or more: trees on one subject are gathered under it, by a model that sorts
+	 * them. Casey, 2026-12-04: a call's notes were each a tree of their own, Compute here and Compute
+	 * working group further down, and nothing went back to group them. Never throws.
+	 */
+	async #regroup(canvas: VoiceCanvas) {
+		if (!this.#options.speaker || !this.#options.refine) return;
+		try {
+			const mine = this.#mine();
+			const read = await canvas.read();
+			const items = read.items.filter((item) => (item.type === 'arrow' ? !!item.from && !!item.to && mine.has(item.from) && mine.has(item.to) : mine.has(item.id) && !!item.text));
+			const hung = new Set(items.filter((item) => item.type === 'arrow').map((item) => item.to));
+			const roots = items.filter((item) => item.type !== 'arrow' && !hung.has(item.id)).map((item) => item.id);
+			const key = [...roots].sort().join(' ');
+			if (roots.length < 3 || key === this.#grouped) return;
+			this.#grouped = key;
+			const began = Date.now();
+			const answer = await this.#options.refine({ text: '', correct: false, connect: false, regroup: true, table: { items, selected: [], spoken: [] }, trace: `${this.#trace}.${this.#passages}g` });
+			if (answer?.usage) { const used = answer.usage; this.#spend((usage) => addText(usage, used)); }
+			const ops = answer?.ops ?? [];
+			if (!ops.length) return this.#log('regroup', { trees: roots.length, moved: 0, ask_ms: Date.now() - began });
+			const done = await canvas.run(ops);
+			for (const op of done) if (op.op === 'add_note' && op.made) this.#made.push(op.made);
+			// Each subject set out again from its top, the trees it gathered now its branches.
+			const named = new Map(done.flatMap((op) => (op.op === 'add_note' && op.as && op.made ? [[op.as, op.made] as const] : [])));
+			const heads = [...new Set(done.flatMap((op) => (op.op === 'connect' && op.links[0] ? [named.get(op.links[0].from) ?? op.links[0].from] : [])))].map((id) => this.#now(id));
+			for (const head of heads) await canvas.map(head, [...this.#mine()]);
+			this.#log('regroup', { trees: roots.length, moved: done.reduce((count, op) => count + (op.op === 'connect' ? op.links.length : 0), 0), subjects: heads.length, ask_ms: Date.now() - began });
+		} catch (error) {
+			this.#log('regroup', { failed: String((error as Error)?.message ?? error).slice(0, 200) });
+		}
 	}
 
 	/** Writes a passage into an empty sticky that was waiting for it, in place of a block of its own. False when the sticky is gone or no longer empty. */

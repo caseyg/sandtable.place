@@ -1,4 +1,4 @@
-import type { VoiceOp, VoiceRefineAnswer, VoiceRefineRequest } from '$lib/voice-notes';
+import { regroupOps, type VoiceOp, type VoiceRefineAnswer, type VoiceRefineRequest } from '$lib/voice-notes';
 import type { VoiceSource } from '$lib/voice-source';
 
 /** What a story's voice note "hears": each passage arrives a word at a time, then a pause. */
@@ -265,6 +265,26 @@ export const MEETING_NOTES: { before: [string, string | number | null][][]; afte
 	]
 };
 
+/** The 11:43 call (Casey, 2026-12-04), retold: a passage for each note the tab sound's map got, in order. */
+export const CALL_NOTES: { said: string; notes: [string, string | number | null][] }[] = [
+	{ said: 'okay the mechanics are open now so we can get going', notes: [['Mechanics open', null]] },
+	{ said: 'the agenda document is linked in the chat and it is open to all so please add a discussion item', notes: [['Agenda document', null], ['Linked in chat', 0], ['Open to all', 0], ['Add discussion item', 0]] },
+	{ said: 'add the infrastructure items to the inbox, we will have the guarantees discussion and a rough prioritization', notes: [['Add infrastructure items', null], ['To the inbox', 0], ['Guarantees discussion', 0], ['Rough prioritization', 0]] },
+	{ said: 'and then compute, we finally have time to turn to it', notes: [['Compute', null], ['Time to turn to it', 0]] },
+	{ said: 'tara is on a train so she may be unable to speak, rob will speak instead', notes: [['Tara on train', null], ['May be unable to speak', 0], ['Rob to speak instead', 0]] },
+	{ said: 'oh tara is here and speaking now, she is our compute steward', notes: [['Tara speaking', null], ['Compute steward', 0]] },
+	{ said: 'so the compute working group has been talking about providers, inference providers, and the first survey insight is that people want to own their compute', notes: [['Compute working group', null], ['About providers', 0], ['Inference providers', 1], ['First survey insight', 1], ['Owning compute', 3]] },
+	{ said: 'there was chatter in the compute matrix room about buying our own hardware in haifa and cooperating with other co-ops', notes: [['Compute matrix chatter', 'owning compute'], ['Buying own hardware', 0], ['Haifa', 1], ['Cooperating with co-ops', 0]] },
+	{ said: 'or we reuse existing infrastructure, there have been many proposals', notes: [['Reuse existing infrastructure', 'owning compute'], ['Many proposals', 'owning compute']] }
+];
+
+/** How Workers AI's Llama 3.3 sorted the call's trees by subject, looking back over the map (2026-12-04). */
+export const CALL_SUBJECTS: Record<string, string> = {
+	'mechanics open': 'Meeting mechanics', 'agenda document': 'Meeting mechanics', 'add infrastructure items': 'Meeting mechanics',
+	'tara on train': 'Tara speaking', 'tara speaking': 'Tara speaking',
+	compute: 'Compute group', 'compute working group': 'Compute group'
+};
+
 /** A microphone that is on and hears nothing: the owner listening while a lecture plays. */
 export function silentSource(): VoiceSource {
 	return { name: 'script', async start() { return () => {}; } };
@@ -274,6 +294,16 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 	await new Promise((resolve) => setTimeout(resolve, 900));
 	// As the Worker does, each answer says what it used, so the stories' usage counter has something to count.
 	const usage = { provider: 'story', model: 'stand-in', input: 600 + request.text.length, output: 40, usd: 0.00008 };
+	// Looking back over a talk's map: its trees sorted by subject as the model sorted the 11:43 call's.
+	if (request.regroup && request.table) {
+		const subjects = new Map<string, string[]>();
+		for (const item of request.table.items) {
+			const subject = item.type !== 'arrow' && item.text ? CALL_SUBJECTS[item.text.toLowerCase()] : undefined;
+			if (subject) subjects.set(subject, [...(subjects.get(subject) ?? []), item.id]);
+		}
+		const ops = regroupOps([...subjects].map(([text, ids]) => ({ text, ids })), request.table);
+		return ops.length ? { text: '', ops, usage } : { text: '', none: true, usage };
+	}
 	const command = scriptedCommand(request);
 	if (command) return { ...command, usage };
 	// A mind map is asked for: the stories' ramble as short branches, each hung from its topic.
@@ -281,9 +311,10 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 		const heard = request.text.toLowerCase();
 		const named = (words: string) => request.table?.items.find((item) => item.text?.toLowerCase().includes(words))?.id ?? request.items?.find((item) => item.text.toLowerCase().includes(words))?.id ?? null;
 		// A meeting's notes, as the model answered them: every passage heard in this request, in order.
-		const meeting = MEETING.flatMap((passage, at) => (heard.includes(passage.toLowerCase()) ? [at] : []));
+		const call = CALL_NOTES.some((one) => heard.includes(one.said));
+		const meeting = call ? CALL_NOTES.flatMap((one, at) => (heard.includes(one.said) ? [at] : [])) : MEETING.flatMap((passage, at) => (heard.includes(passage.toLowerCase()) ? [at] : []));
 		if (request.summarize && meeting.length) {
-			const notes = MEETING_NOTES[globalThis.location?.search.includes('before') ? 'before' : 'after'];
+			const notes = call ? CALL_NOTES.map((one) => one.notes) : MEETING_NOTES[globalThis.location?.search.includes('before') ? 'before' : 'after'];
 			// A listed note by its words, exactly: "charter" is Charter, not Charter update ideas.
 			const exact = (words: string) => request.table?.items.find((item) => item.text?.toLowerCase() === words)?.id ?? request.items?.find((item) => item.text.toLowerCase() === words)?.id ?? null;
 			const entries: [string, string | number | null][] = [];

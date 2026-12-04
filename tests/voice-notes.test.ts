@@ -766,6 +766,48 @@ describe('notes on someone else’s talk', () => {
 	});
 });
 
+describe('looking back over a talk’s map', () => {
+	// The 11:43 call's map, as it was left (Casey, 2026-12-04): a tree for nearly every passage.
+	const note = (id: string, text: string, y: number) => ({ id, type: 'text', text, x: 0, y, w: 120, h: 30 });
+	const arrow = (id: string, from: string, to: string) => ({ id, type: 'arrow', x: 0, y: 0, w: 0, h: 0, from, to });
+	const table = {
+		items: [note('b1', 'Mechanics open', 0), note('b2', 'Agenda document', 60), note('b3', 'Linked in chat', 60), arrow('a1', 'b2', 'b3'), note('b6', 'Add infrastructure items', 120), note('b10', 'Compute', 180), note('b11', 'Time to turn to it', 180), arrow('a2', 'b10', 'b11'), note('b12', 'Tara on train', 240), note('b15', 'Tara speaking', 300), note('b17', 'Compute working group', 360)],
+		selected: [],
+		spoken: []
+	};
+	const request = cleanRefine({ text: '', regroup: true, table })!;
+
+	test('asks for the trees sorted by subject, with only the map', () => {
+		expect(request).toMatchObject({ regroup: true, text: '' });
+		const { system, user } = refinePrompt(request);
+		expect(system).toContain('"subjects"');
+		expect(user).toContain('- b10: Compute\n  - b11: Time to turn to it');
+		expect(user).not.toContain('said just before');
+		expect(cleanRefine({ text: '', regroup: true })).toBeNull();
+	});
+
+	test('a subject one tree is named for gathers the others under that tree', () => {
+		const answer = parseRefine('{"subjects":[{"text":"Compute group","ids":["b10","b17"]},{"text":"Charter","ids":["b1"]}]}', request);
+		expect(answer).toEqual({ text: '', ops: [{ op: 'connect', links: [{ from: 'b10', to: 'b17' }] }] });
+	});
+
+	test('a subject no tree is named for gets a note of its own, where the first tree began', () => {
+		const answer = parseRefine('{"subjects":[{"text":"Meeting mechanics","ids":["b1","b2","b6"]}]}', request);
+		expect(answer.ops).toEqual([
+			{ op: 'add_note', text: 'Meeting mechanics', style: 'text', at: { x: 0, y: 0 }, as: 'new1' },
+			{ op: 'connect', links: [{ from: 'new1', to: 'b1' }, { from: 'new1', to: 'b2' }, { from: 'new1', to: 'b6' }] }
+		]);
+	});
+
+	test('only trees move, each once, and never on their own', () => {
+		// b11 hangs from Compute already and b99 isn't on the table, so "Tara" is one tree and nothing to gather.
+		expect(parseRefine('{"subjects":[{"text":"Tara","ids":["b12","b11","b99"]},{"text":"Nothing","ids":[]}]}', request)).toEqual({ text: '', none: true });
+		// A tree named twice goes with the first subject only.
+		const answer = parseRefine('{"subjects":[{"text":"Tara speaking","ids":["b15","b12"]},{"text":"Travel","ids":["b12","b1"]}]}', request);
+		expect(answer.ops).toEqual([{ op: 'connect', links: [{ from: 'b15', to: 'b12' }] }]);
+	});
+});
+
 describe('steering a mind map aloud', () => {
 	test('hears up, down, left and right, and how many times', () => {
 		for (const said of ['up', 'Up.', 'go up', 'move up', 'okay go up one']) expect(steerCommand(said)).toEqual({ kind: 'move', direction: 'up', times: 1 });

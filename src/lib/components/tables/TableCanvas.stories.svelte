@@ -16,7 +16,7 @@
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, LONG_SENTENCES, MEETING, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
+	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, LONG_SENTENCES, MEETING, CALL_NOTES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -119,6 +119,23 @@
 		extra: () => (meetingHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
 	});
 	$effect(() => meetingNotes.sync());
+	// The 11:43 call, with its sound shared: a call's block beside the map, and the map looked back over as it grows.
+	const callHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey' });
+	callHost.arrange = true;
+	const callNotes = new CallVoices({
+		call: { joined: true, role: 'owner', people: [] },
+		voice: callHost,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(CALL_NOTES.map((one) => one.said), 40),
+		extra: () => (callHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
+	});
+	$effect(() => callNotes.sync());
+	async function oncallnotesready(ready: TableApi) {
+		onvoicemindmap(ready);
+		await callHost.start();
+	}
 	async function onmeetingready(ready: TableApi) {
 		onvoicemindmap(ready);
 		await meetingHost.start();
@@ -848,6 +865,19 @@ Each morning starts with a short demo, then people work on their own sites.
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
 			voice={{ status: notesHost.status, level: notesHost.level, notice: notesHost.notice, correct: notesHost.correct, arrange: notesHost.arrange, commands: notesHost.commands, did: notesHost.did, thinking: notesHost.thinking > 0 }}
 			onvoice={notesHost.toggle}
+		/>
+	</div>
+</Story>
+
+<!-- A call's shared sound, as on Casey's 11:43 call: once its map has three trees, it is looked back over and trees on one subject are gathered under it. -->
+<Story asChild name="Call notes gathered by subject">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={oncallnotesready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: callHost.status, level: callHost.level, notice: callHost.notice, correct: callHost.correct, arrange: callHost.arrange, commands: callHost.commands, did: callHost.did, thinking: callHost.thinking > 0 }}
+			onvoice={callHost.toggle}
 		/>
 	</div>
 </Story>
