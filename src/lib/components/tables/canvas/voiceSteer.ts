@@ -12,7 +12,7 @@
  * as "up" or "left" does.
  */
 import { atom, OverlayUtil, type Atom, type Editor, type TLOverlay, type TLShape } from 'tldraw';
-import { childSlot } from './mindMap';
+import { childSlot, clearOf } from './mindMap';
 import { GRID } from '$lib/table-layout';
 
 /** What the voice note tells the canvas: it is listening and grows this way, and the draft being spoken, with the node it will hang from. */
@@ -54,7 +54,7 @@ export function steerMarks(editor: Editor): SteerOverlay['props'] | undefined {
 	const node = state.from && draft ? editor.getShape(shapeId(state.from)) : editor.getOnlySelectedShape();
 	const bounds = anchorable(node) ? editor.getShapePageBounds(node) : undefined;
 	if (!node || !bounds) return undefined;
-	const spot = draft ? { x: draft.x, y: draft.maxY + GRID } : childSlot(editor, node.id, SLOT);
+	const spot = draft && drafted ? clearOf(editor, drafted.parentId, { x: draft.x, y: draft.maxY + GRID }, SLOT, [drafted.id]) : childSlot(editor, node.id, SLOT);
 	return { ring: box(bounds), ...(draft ? { draft: box(draft) } : {}), ...(spot ? { slot: { ...spot, ...SLOT } } : {}) };
 }
 
@@ -168,7 +168,7 @@ export function installVoiceFollow(editor: Editor): () => void {
 		const target = editor.getShape(next.selectedShapeIds[0]);
 		if (!draft || !anchorable(target) || target.id === draft.id || (state.from && target.id === shapeId(state.from))) return;
 		const size = editor.getShapePageBounds(draft);
-		const spot = size && childSlot(editor, target.id, { w: size.w, h: SLOT.h });
+		const spot = size && childSlot(editor, target.id, { w: size.w, h: SLOT.h }, [draft.id]);
 		if (!size || !spot) return;
 		editor.updateShape({ id: draft.id, type: draft.type, x: draft.x + Math.round(spot.x) - size.x, y: draft.y + Math.round(spot.y) - size.y });
 		steerState(editor).set({ ...state, from: target.id.replace(/^shape:/, '') });

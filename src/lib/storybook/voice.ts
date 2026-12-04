@@ -57,8 +57,23 @@ export const RAMBLE_MAP = [
 	'i also want to keep my journals updated'
 ];
 
+/** A lecture heard from a browser tab, cut wherever the lecturer paused, an aside among it. */
+export const LECTURE_NOTES = [
+	'so I want to talk about how academics worked',
+	'and the different ways of valuing the work that they did',
+	'because if your primary lens on higher education is journal citation',
+	'then a lot of work gets no credit at all',
+	'like if you have written a textbook, or an introduction to something, or a public essay',
+	'those things will not show up in your h factor at all',
+	'um can everyone still hear me okay',
+	'but they are all part of the same process of selecting what knowledge needs to be reproduced'
+];
+
 /** Thinking aloud in one breath, as Flux hears it: one long turn, punctuated, with no pause until the end. */
 export const ONE_BREATH = 'Planning the trip to Lisbon in March. We should stay somewhere in Alfama, near the old town and the river. Things to do are the tile museum, the tram up the hill, and a day in Sintra. The budget is about two thousand for the week, flights included.';
+
+/** Long sentences said without stopping, as in a talk: each is let go mid-turn while the next is still being said. */
+export const LONG_SENTENCES = 'Around the early two thousands student work moves into databases and systems like Canvas and Courseworks, all of it kept in one place. The possibility of really a large scale collection of student writing begins to emerge for the first time. Simply the moment when the tools for analyzing them begin to be accessible also to small research teams. The moment the curriculum itself becomes something we can read across years, when our archives are finally searchable.';
 
 /** What new notes are, chosen aloud: stickies, then text, then whichever each is added from. */
 export const SHAPES = [
@@ -195,6 +210,14 @@ function scriptedCommand(request: VoiceRefineRequest): { text: string; ops: Voic
 }
 
 /** A stand-in for the model: tidies the stories' passages, and says each follows the one before, the last branching from the first. */
+/** A lecture playing in a tab, as the stories hear it. */
+export const LECTURE = ['today we look at how cities share their public rooms', 'libraries lend space as well as books', 'a room booked once a week builds a habit', 'schools open their gyms in the evening'];
+
+/** A microphone that is on and hears nothing: the owner listening while a lecture plays. */
+export function silentSource(): VoiceSource {
+	return { name: 'script', async start() { return () => {}; } };
+}
+
 export async function scriptedRefine(request: VoiceRefineRequest): Promise<VoiceRefineAnswer> {
 	await new Promise((resolve) => setTimeout(resolve, 900));
 	// As the Worker does, each answer says what it used, so the stories' usage counter has something to count.
@@ -205,6 +228,9 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 	if (request.map) {
 		const heard = request.text.toLowerCase();
 		const named = (words: string) => request.table?.items.find((item) => item.text?.toLowerCase().includes(words))?.id ?? request.items?.find((item) => item.text.toLowerCase().includes(words))?.id ?? null;
+		// Notes on the lecture, as the summarizing prompt asks for them: a point, and what backs it up under it.
+		if (request.summarize && heard.includes('how academics worked')) return { text: 'How academic work is valued', follows: null, more: ['Journal citation as the main lens', 'Much work gets no credit'], hangs: [0, 1], usage };
+		if (request.summarize && heard.includes('textbook')) return { text: 'Writing a textbook', follows: named('no credit'), more: ['Writing an introduction', 'Writing a public essay', 'Invisible in the h-factor', 'All part of choosing what knowledge is reproduced'], hangs: [named('no credit'), named('no credit'), named('no credit'), named('academic work')], usage };
 		if (heard.includes('bunch of things')) return { text: 'Things I’m working on', follows: null, more: ['Mostly procrastinating'], hangs: [0], usage };
 		if (heard.includes('yak shaving')) return { text: 'Classic yak shaving', follows: named('working on'), more: ['Everything besides the work'], hangs: [0], usage };
 		if (heard.includes('couple things')) return { text: 'Things I want to do', follows: null, more: ['Revise the homepage', 'Publish some posts'], hangs: [0, 0], usage };
@@ -223,6 +249,9 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 			const first = hangs[0];
 			return { text, follows: typeof first === 'string' ? first : null, ...(more.length ? { more, hangs: hangs.slice(1) } : {}), usage };
 		}
+		// A lecture shared onto the call: its first passage is its topic, and the rest hang from it, in the lecture's own map.
+		if (heard.includes('public rooms')) return { text: 'How cities share their public rooms', follows: null, usage };
+		if (LECTURE.some((passage) => passage === heard)) return { text: `${request.text.charAt(0).toUpperCase()}${request.text.slice(1)}`, follows: named('public rooms'), usage };
 		if (heard.includes('journals')) return { text: 'Keep my journals updated', follows: named('things i want to do'), usage };
 	}
 	// The convert story's notes each hang from its topic.

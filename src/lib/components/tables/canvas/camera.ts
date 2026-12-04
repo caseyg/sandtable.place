@@ -1,5 +1,5 @@
 import type { Editor, TLShape, TLShapeId } from 'tldraw';
-import { DEFAULT_CAMERA, followStep, type TableCamera } from '$lib/table-camera';
+import { DEFAULT_CAMERA, followStep, panTo, type TableCamera } from '$lib/table-camera';
 
 /**
  * The table's camera while the chat or a voice note works on it (`TableCamera`). Everything they
@@ -19,13 +19,31 @@ export const attending = (editor: Editor) => (depth.get(editor) ?? 0) > 0;
 export function bring(editor: Editor, ids: TLShapeId[], duration = 220) {
 	const camera = cameraOf(editor);
 	if (camera === 'stay') return;
+	// Words being typed by hand stay where they are: the view waits until the typing ends.
+	if (editor.getEditingShapeId()) return;
 	if (camera === 'fit') return void (editor.getCurrentPageShapeIds().size && editor.zoomToFit({ animation: { duration } }));
 	const bounds = editor.getShapesPageBounds(ids.filter((id) => editor.getShape(id)));
 	if (!bounds) return;
 	const zoom = editor.getZoomLevel();
 	const step = followStep(editor.getViewportPageBounds(), bounds, 40 / zoom, 140 / zoom);
 	if (!step) return;
-	if (step === 'zoom') return void editor.zoomToBounds(bounds, { inset: 120, targetZoom: zoom, animation: { duration: 320 } });
+	// Following never zooms: grown past the view, it goes to the newest of them.
+	if (step === 'zoom') return follow(editor, ids.filter((id) => editor.getShape(id)).at(-1), duration);
+	const at = editor.getCamera();
+	editor.setCamera({ x: at.x - step.dx, y: at.y - step.dy, z: at.z }, { animation: { duration } });
+}
+
+/**
+ * Following the newest block: the view pans just as far as shows it, at the zoom it is at. A block
+ * taller than the view shows its end, where words are being added. Held while someone types.
+ */
+export function follow(editor: Editor, id: TLShapeId | undefined, duration = 220) {
+	if (!id || editor.getEditingShapeId()) return;
+	const bounds = editor.getShapePageBounds(id);
+	if (!bounds) return;
+	const zoom = editor.getZoomLevel();
+	const step = panTo(editor.getViewportPageBounds(), bounds, 40 / zoom, 140 / zoom);
+	if (!step) return;
 	const at = editor.getCamera();
 	editor.setCamera({ x: at.x - step.dx, y: at.y - step.dy, z: at.z }, { animation: { duration } });
 }

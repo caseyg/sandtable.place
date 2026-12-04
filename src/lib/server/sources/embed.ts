@@ -17,6 +17,7 @@ import { LIKE_SEEDS_MAX, type LikeSeed } from '../../table-feed';
 import { READ_MARK, pictureKey, type SourceHit, type SourceIndex } from './index';
 import { FETCH_AT_ONCE, PictureGone, fetchPictureBytes, inTurn, keepPicture, type PictureBucket, type PictureEnv } from './pictures';
 import type { Coop } from '../coop';
+import { ownAddress } from './uploads';
 import { COOP_EMBED_DIMENSIONS, COOP_EMBED_MODEL, COOP_VISION_MODEL } from '../../ai-features';
 
 export const EMBED_MODEL = '@cf/google/embeddinggemma-2';
@@ -47,6 +48,8 @@ export interface EmbedEnv {
 	fetchPicture?: PictureEnv['fetchPicture'];
 	/** The shared cache of public work (`../commons.ts`); only public items are looked up in it or added. */
 	COMMONS?: Commons;
+	/** A picture the site itself keeps (one set down on a table, `uploads.ts`), read from where it is kept; null for any other. */
+	ownPicture?: (url: string) => Promise<{ type: string; data: Uint8Array<ArrayBuffer> } | null>;
 	/**
 	 * inference.coop, when the person chose cooperative AI (`../coop.ts`): words are embedded and
 	 * pictures read there instead. It has no model for pictures' likeness, so none is worked out.
@@ -116,8 +119,10 @@ async function picture(env: EmbedEnv, url: string, index?: SourceIndex, { asIs =
 	try {
 		return await inTurn(async () => {
 			if (env.see) return await env.see(url);
-			let kept: Awaited<ReturnType<typeof keepPicture>> | undefined;
-			if (index && env.STATE && index.showsPicture(url)) {
+			// The site's own file is never fetched from the site's own address.
+			const own = await env.ownPicture?.(url);
+			let kept: { type: string; data?: Uint8Array<ArrayBuffer> } | undefined = own ?? undefined;
+			if (!own && index && env.STATE && index.showsPicture(url)) {
 				// The bucket's own trouble is no reason not to read the picture from its address.
 				kept = await keepPicture(index, env as PictureEnv, url, undefined, { large: false }).catch((error) => { if (error instanceof PictureGone) throw error; return undefined; });
 			}
@@ -472,10 +477,12 @@ export interface AlikeOptions { owner: boolean; seeds: LikeSeed[]; limit?: numbe
  */
 export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOptions, onpart?: AlikePart): Promise<(SourceHit & { score: number })[]> {
 	const limit = Math.min(Math.max(options.limit ?? 24, 1), 50);
-	const seeds = options.seeds.filter((seed) => seed.url || seed.words?.trim() || seed.picture).slice(0, LIKE_SEEDS_MAX);
+	// A picture set down on a table is asked about by the address it is kept under among the person's saves (`uploads.ts`).
+	const seeds = options.seeds.filter((seed) => seed.url || seed.words?.trim() || seed.picture).slice(0, LIKE_SEEDS_MAX).map((seed) => (seed.picture ? { ...seed, picture: ownAddress(seed.picture) } : seed));
 	const { owner } = options;
 	const ask = (asked: Omit<SimilarOptions, 'owner' | 'limit'>) => similar(index, env, { ...asked, owner, limit }).catch(() => []);
-	const own = new Set(seeds.flatMap((seed) => (seed.url ? [seed.url, index.get(seed.url, { owner, limit: 1 })?.key ?? ''] : [])).filter(Boolean));
+	// The things themselves are left out, a picture's own save among them.
+	const own = new Set(seeds.flatMap((seed) => [...(seed.url ? [seed.url, index.get(seed.url, { owner, limit: 1 })?.key ?? ''] : []), ...(seed.picture ? [seed.picture] : [])]).filter(Boolean));
 	const fuse = (lists: SourceHit[][]) => {
 		const fused = new Map<string, { hit: SourceHit; score: number }>();
 		for (const list of lists) {
@@ -503,6 +510,8 @@ export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOpt
 	const lists = (await Promise.all(seeds.map(async (seed) => {
 		if (seed.picture) {
 			let looks = seed.url ? await ask({ like: seed.url, what: 'image' }) : [];
+			// A picture kept among the saves already has its likeness.
+			if (!looks.length && index.showsPicture(seed.picture)) looks = await ask({ like: seed.picture, what: 'image' });
 			if (!looks.length) looks = await ask({ image: seed.picture, what: 'image' });
 			// What looks like it doesn't wait for the words in it, which may have to be read first.
 			part(looks, false);

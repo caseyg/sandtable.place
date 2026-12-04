@@ -13,6 +13,8 @@
 	import Notice from '../ui/Notice.svelte';
 	import TableWireframe from './TableWireframe.svelte';
 	import type { TableApi } from './canvas/TableEditor';
+	import { usePageCommands, sitePalette } from '$lib/page-commands.svelte';
+	import { useShortcut, useShortcutHint } from '@ui-sdk/svelte/shortcuts';
 
 	interface Props {
 		/** A saved tldraw document, or null for an empty table. */
@@ -23,6 +25,8 @@
 		embedded?: boolean;
 		/** The owner's token for changes: with it, files set down on the table are kept on the site. */
 		keeper?: string;
+		/** The table's id: pictures set down on it are kept among the owner's saves too, named for it. */
+		table?: string;
 		/** Told at each change; `document` reads the canvas as it then is, when it is wanted (to save it). */
 		onchange?: (document: () => unknown) => void;
 		onready?: (api: TableApi) => void;
@@ -35,15 +39,44 @@
 		class?: string;
 	}
 
-	let { document, editable = false, embedded = false, keeper, onchange, onready, onmenu, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
+	let { document, editable = false, embedded = false, keeper, table, onchange, onready, onmenu, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
 
 	let host: HTMLDivElement;
 	let api: TableApi | undefined;
+	/** `api` is there: the canvas has loaded. */
+	let loaded = $state(false);
 	let failed = $state(false);
 	let unlicensed = $state(false);
 	let dropping = $state(false);
 	/** The canvas has drawn its blocks; until then the table's wireframe stands in, and the canvas fades in over it. */
 	let ready = $state(false);
+
+	/*
+	 * tldraw's own command palette (`./canvas/canvasCommands`): the canvas's commands, such as aligning,
+	 * zooming and exporting. ⌘K stays the site's palette on a table, as on every page; tldraw's opens
+	 * with ⇧⌘K, or from "Canvas commands" in the site's. One closes the other, so they never stack.
+	 */
+	const CANVAS_COMMANDS_KEY = 'mod+shift+k';
+	const canvasCommandsHint = useShortcutHint(() => CANVAS_COMMANDS_KEY);
+	function openCanvasCommands() {
+		sitePalette.open = false;
+		api?.canvasCommands(true);
+	}
+	// The site's palette is a modal, which holds this key while it is open: it has "Canvas commands" instead.
+	useShortcut(() => (loaded && !embedded ? CANVAS_COMMANDS_KEY : null), () => (api?.canvasCommands() ? api.canvasCommands(false) : openCanvasCommands()), { description: 'Canvas commands' });
+	$effect(() => {
+		if (sitePalette.open && loaded) api?.canvasCommands(false);
+	});
+	usePageCommands(() =>
+		loaded && !embedded
+			? [{
+				label: 'Canvas',
+				items: [{ value: 'canvas:commands', label: 'Canvas commands', hint: `Align, zoom, export and more · ${canvasCommandsHint.text}`, icon: '⌨️', keywords: ['tldraw', 'select', 'arrange', 'align', 'distribute', 'zoom', 'export', 'undo', 'redo'] }],
+				// After the site's palette has closed and handed focus back.
+				run: () => void setTimeout(openCanvasCommands, 50)
+			}]
+			: []
+	);
 
 	const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
@@ -70,7 +103,7 @@
 						document: $state.snapshot(document),
 						editable,
 						embedded,
-						keeper: keeper ? { csrf: keeper } : undefined,
+						keeper: keeper ? { csrf: keeper, ...(table ? { table } : {}) } : undefined,
 						licenseKey: tldrawLicenseKey(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, siteKey),
 						onChange: (next: () => unknown) => onchange?.(next),
 						onMenu: (point: { x: number; y: number }) => menu(point),
@@ -78,6 +111,7 @@
 						onLicense: (wanting: boolean) => (unlicensed = wanting),
 						onReady: (ready: TableApi) => {
 							api = ready;
+							loaded = true;
 							onready?.(ready);
 							void reveal();
 						}
@@ -255,6 +289,25 @@
 		--tl-color-grid: var(--border-strong);
 		--tl-font-sans: var(--font-sans);
 		font-family: var(--font-sans);
+	}
+
+	/*
+	 * tldraw's command palette (⇧⌘K) in the look of the site's (⌘K), where the site's opens: below the
+	 * page's bar, not under it. tldraw keeps its rows and keys; the colours and the box are the site's.
+	 */
+	.table-canvas :global(.tlui-command-palette) {
+		--tl-color-panel: var(--bg-primary);
+		--tl-color-divider: var(--border-subtle);
+		--tl-color-text-1: var(--text-primary);
+		--tl-color-text-3: var(--text-secondary);
+		--tl-color-muted-2: var(--surface-2);
+		top: max(var(--space-4), 12vh);
+		width: min(28rem, calc(100% - 2 * var(--space-4)));
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.35);
+		font-family: var(--font-sans);
+		font-size: var(--fs-sm);
 	}
 
 	/* An area (a tldraw frame) is a lighter patch of the ground, not tldraw's near-black panel. */

@@ -101,6 +101,14 @@ export function afterHead(text: string, head: string): string {
 	return all.slice(Math.min(taken.length, all.length)).join(' ');
 }
 
+/**
+ * Words someone else's talk (a lecture, a guest) gathers across their pauses before notes are taken
+ * on it in a mind map: about fifteen seconds of speech, enough for a point and what backs it up.
+ */
+export const VOICE_HEARD_WORDS = 40;
+/** Quiet after which held words of someone else's talk go as they are. */
+export const VOICE_HEARD_WAIT_MS = 10_000;
+
 /** Words a run-on sentence has to reach before it is let go at a clause instead (`finishedSentences`). */
 export const VOICE_CLAUSE_WORDS = 20;
 const CLAUSE_JOIN = /^(?:and|but|so|then|because|which|or)$/i;
@@ -248,6 +256,13 @@ export interface VoiceRefineRequest {
 	 * hangs from (`VoiceRefineAnswer.hangs`), in place of whole sentences in a row.
 	 */
 	map?: boolean;
+	/**
+	 * With `map`: someone else is talking (a lecture's sound, a guest on a call), so the branches are
+	 * notes taken on what they say: each point as a short headline with its reasons and examples
+	 * under it, a point already listed added to rather than written again, asides left out. Casey,
+	 * 2026-12-03: a lecture made "a block for every speaker pause" of whole sentences.
+	 */
+	summarize?: boolean;
 	/** Say which block on the table this one follows. */
 	connect: boolean;
 	/** The block spoken just before, for context. */
@@ -774,7 +789,7 @@ export function refineLog(request: VoiceRefineRequest, reply: string, answer: Vo
 		kind: 'refine',
 		...(request.trace ? { trace: request.trace } : {}),
 		ms: took.ms, model: took.model, tokens_in: took.input, tokens_out: took.output,
-		asked: [request.correct ? (request.map ? 'map' : request.split ? 'notes' : 'correct') : '', request.connect ? 'follows' : '', request.commands ? 'commands' : ''].filter(Boolean),
+		asked: [request.correct ? (request.map ? (request.summarize ? 'notes on a talk' : 'map') : request.split ? 'notes' : 'correct') : '', request.connect ? 'follows' : '', request.commands ? 'commands' : ''].filter(Boolean),
 		heard: logged(request.text),
 		text: logged(answer.text),
 		...(answer.more?.length ? { more: answer.more.slice(0, 12).map((one) => logged(one, 160)) } : {}),
@@ -955,7 +970,7 @@ export function cleanRefine(body: unknown): VoiceRefineRequest | null {
 		.slice(-ITEMS_MAX);
 	const recent = (Array.isArray(data.recent) ? data.recent : []).map((line) => spoken(line).slice(0, 400)).filter(Boolean).slice(-RECENT_MAX);
 	const words = cleanWords(data.words);
-	return { text, correct: !!data.correct, ...(data.correct && data.split ? { split: true } : {}), ...(data.correct && data.split && data.map ? { map: true } : {}), connect: !!data.connect && items.length > 0, ...(spoken(data.before) ? { before: spoken(data.before).slice(-600) } : {}), ...(items.length ? { items } : {}), ...(table ? { commands: true, table, ...(idOf(data.id) ? { id: idOf(data.id) } : {}) } : {}), ...(typeof data.trace === 'string' && TRACE.test(data.trace) ? { trace: data.trace } : {}), ...(recent.length ? { recent } : {}), ...(idOf(data.focus) ? { focus: idOf(data.focus) } : {}), ...(words.length ? { words } : {}) };
+	return { text, correct: !!data.correct, ...(data.correct && data.split ? { split: true } : {}), ...(data.correct && data.split && data.map ? { map: true, ...(data.summarize ? { summarize: true } : {}) } : {}), connect: !!data.connect && items.length > 0, ...(spoken(data.before) ? { before: spoken(data.before).slice(-600) } : {}), ...(items.length ? { items } : {}), ...(table ? { commands: true, table, ...(idOf(data.id) ? { id: idOf(data.id) } : {}) } : {}), ...(typeof data.trace === 'string' && TRACE.test(data.trace) ? { trace: data.trace } : {}), ...(recent.length ? { recent } : {}), ...(idOf(data.focus) ? { focus: idOf(data.focus) } : {}), ...(words.length ? { words } : {}) };
 }
 
 /** The table, a line per item, as a command is told of it. */
@@ -997,12 +1012,24 @@ export function mapOutline(request: VoiceRefineRequest): string {
 	return lines.join('\n');
 }
 
+/**
+ * What a mind map is asked for when it is notes on someone else's talk (`VoiceRefineRequest.summarize`):
+ * the gist, structured, as a good listener's notes are, not a line for each breath.
+ */
+const SUMMARY_MAP = `"map": notes on the passage, taken as a good listener takes them, as branches of a mind map: a list of {"text","under"} and, to add to a listed point, {"text","into"}. The passage is someone else talking (a lecture, a talk, a guest), cut wherever they paused, so it may start or stop mid-thought. "text" is a short note in your own plain words, at most 10 words, sentence case, no full stop: the point made, not how it was said ("so what I want to say is that journal citation is basically the only thing that gets counted" is "Only journal citations get counted"). Keep names, numbers, terms of art and titles exactly. Fix speech-to-text mistakes (judge by the context). Add nothing the speaker did not say.
+Give the notes structure: a point is one entry, and what backs it up hangs under it, an entry each: its reasons, examples, cases, steps, consequences, and the items of any list ("work like writing a textbook, an introduction to something or a public essay gets no credit" is [{"text":"Some work gets no credit","under":null},{"text":"Writing a textbook","under":0},{"text":"Writing an introduction","under":0},{"text":"Writing a public essay","under":0}]). A contrast or a question the speaker raises is a point of its own. Most passages are one point with its details, or a detail or two of a point already listed.
+"under" is what the entry hangs from: the id of the listed item it is a detail of or a point about; or the place in this same list of an earlier entry (0 is the first); or null only for the first note of the talk or a wholly new subject. A new point on the subject of the talk hangs from the item the talk is about (the top of the mind map), side by side with the other points, never chained under the point said just before unless it is a detail of that very point.
+"into": the id of a listed note this passage only carries on or says again; "text" is then that note rewritten to take in what is new, still at most 10 words. Use it when nothing new enough for an entry of its own was said, so the map gains no repeated note.
+Leave out what is not part of the content: asides, greetings, jokes, housekeeping ("can everyone see my slides", "we'll come back to that"), and half-sentences that make no point yet. A passage that is only that is [].`;
+
 /** The question, as a system prompt and a message. The passage is data: the model is told never to act on it, but for a request to change the canvas when commands are heard. */
 export function refinePrompt(request: VoiceRefineRequest): { system: string; user: string } {
 	const commands = !!request.commands && !!request.table;
 	const besides = commands ? ' Leave out only the part that is a command (below) and keep everything said besides it, small talk included: of "okay cool so this is a new block can you connect these two" the text is "Okay, cool. So this is a new block." It is "" only when the whole passage is a command.' : '';
 	const fields = [
-		request.map
+		request.map && request.summarize
+			? SUMMARY_MAP
+			: request.map
 			? `"map": the passage as branches of a mind map, a list of {"text","under"}, one entry for each idea in it. "text" is the idea in the speaker’s own words, kept whole: everything they said about it, in their order, so it still reads as what they meant, often a full sentence. Take out only filler and false starts ("um", "like", "you know", "okay so", a sentence started twice) and talk about the talking ("I wonder if", "I feel like", "I want to say"); never boil an idea down to a few key words, and never leave out a reason, example or detail they gave. Sentence case, with no full stop. "I feel like I’m doing classic yak shaving, like doing everything besides the work" is "Doing classic yak shaving, everything besides the work"; "yeah I wonder if we can speed that up maybe by using like a quicker model" is "Speed that up, maybe by using a quicker model". Fix speech-to-text mistakes (judge by the context). Add no idea the speaker did not say. "under" is what the idea hangs from: the id of the listed item that is its topic; or the place in this same list of an earlier entry (0 is the first); or null for a new subject. A passage that names a topic and says things about it is the topic first, then each thing under it: "a couple things I want to do are revise the homepage and publish some posts" is [{"text":"Things I want to do","under":null},{"text":"Revise the homepage","under":0},{"text":"Publish some posts","under":0}]. A passage that is one thought stays one entry, however long. Points about one topic hang side by side from that topic and never in a chain from one another: said next, "I also want to keep my journal updated" is one entry under the listed "Things I want to do". Hang an entry from the note said just before only when it is a detail of that very note; when it is another point of the same kind, it hangs from what that note hangs from (the mind map so far shows what hangs from what). An idea about something already listed is never written again: hang the new point from that item’s id ("Alfama is hilly though", with "Alfama" listed, is the one entry {"text":"Hilly though","under":the id of Alfama}). null is rare after the first passage: a new aspect of what the whole voice note is about ("where to stay", "things to do", when the first note is "Trip to Lisbon") hangs from that first, overall topic, and only an idea that has nothing to do with anything listed is null. One idea is one entry: do not break a phrase into fragments ("planning the trip to Lisbon in March" is the single entry "Trip to Lisbon in March"). A list of things said one after another ("apples, pears, plums", "one, two, three") is an entry for each thing, side by side under what the list is of; a list with its topic named ("things to pack are socks, a charger and a book") is the topic, then each thing under it.${request.focus ? ' The item marked "(adding here)" is where the speaker is working: an idea that names no other topic hangs from it when it is a point about it, or from what that item itself hangs from when it is another point of the same kind. A passage that carries on ("I also want to…", "and another thing", "plus", "oh and") is more of the same: its ideas hang there too, never null.' : ''}${besides.replace('It is ""', 'It is []').replace('the text is "Okay, cool. So this is a new block."', 'the map is [{"text":"New block","under":null}]')}`
 			: request.correct && !request.split
 			? `"text": the passage with speech-to-text mistakes fixed: misheard or split words (judge by the context), punctuation, capitals, and filler (um, uh, a sentence started twice) taken out. Keep the speaker’s own words, order, language and meaning. Do not shorten, summarise, add or rephrase.${besides}`
@@ -1101,8 +1128,17 @@ function labelsOf(heard: string, labels: string): boolean {
 	return after.length <= before.size * 1.2 + 4 && after.filter((word) => before.has(word) || stems.has(stem(word))).length >= after.length * 0.5;
 }
 
+/**
+ * Whether notes on a passage could be notes on it: no longer than it, and sharing some of its words
+ * (a name, a term), so an answer to the passage, or notes on something else, aren't written down.
+ */
+function briefOf(heard: string, notes: string): boolean {
+	const before = new Set(letters(heard)), after = letters(notes);
+	return after.length <= before.size + 6 && after.some((word) => word.length > 3 && before.has(word));
+}
+
 /** A model's `map` as branches: labels, each hanging from something on the canvas, an earlier branch, or nothing. */
-function mapBranches(value: unknown[], request: VoiceRefineRequest): { text: string; under: string | number | null }[] {
+function mapBranches(value: unknown[], request: VoiceRefineRequest, into: { id: string; text: string }[] = []): { text: string; under: string | number | null }[] {
 	const known = new Set([...(request.items ?? []).map((item) => item.id), ...(request.table?.items ?? []).filter((item) => item.type !== 'arrow').map((item) => item.id)]);
 	const branches: { text: string; under: string | number | null }[] = [];
 	// What is on the canvas already, by its words: a topic the model wrote out again is that item, not a second one.
@@ -1118,6 +1154,13 @@ function mapBranches(value: unknown[], request: VoiceRefineRequest): { text: str
 		const said = (entry as { under?: unknown } | null)?.under;
 		const at = typeof said === 'number' ? said : typeof said === 'string' && /^\d{1,2}$/.test(said) ? Number(said) : undefined;
 		const id = idOf(said);
+		// Notes on someone's talk: a point said again is the listed note rewritten to take it in, not a second note.
+		const again = request.summarize ? idOf((entry as { into?: unknown } | null)?.into) : '';
+		if (again && again !== request.id && known.has(again)) {
+			if (text && !into.some((one) => one.id === again)) into.push({ id: again, text });
+			placed.push(again);
+			continue;
+		}
 		// The passage's own note is the first entry.
 		const under = at !== undefined && Number.isInteger(at) && at >= 0 && at < placed.length ? placed[at] : id && id === request.id && placed.length ? placed[0] : id && id !== request.id && known.has(id) ? id : null;
 		const words = letters(text).join(' ');
@@ -1200,7 +1243,17 @@ export function parseRefine(reply: string, request: VoiceRefineRequest): VoiceRe
 		return ids.length ? [{ ...op, ids }] : [];
 	});
 	// A mind map's branches: each a label and where it hangs.
-	const branches = request.map && Array.isArray(data?.map) ? mapBranches(data.map, request) : undefined;
+	const into: { id: string; text: string }[] = [];
+	const branches = request.map && Array.isArray(data?.map) ? mapBranches(data.map, request, into) : undefined;
+	if (branches && request.summarize && !ops.length) {
+		// Notes on someone else's talk are in the model's words, so they are held only to being shorter than what was said.
+		const whole = [...branches, ...into].map((one) => one.text).join(' ');
+		if (whole && !briefOf(request.text, whole)) return { text: request.text };
+		const edits = into.length ? [{ op: 'edit' as const, edits: into.slice(0, 4) }] : [];
+		if (!branches.length) return edits.length ? { text: '', ops: edits } : { text: '', none: true };
+		const [first, ...rest] = branches;
+		return { text: first.text, follows: typeof first.under === 'string' ? first.under : null, ...(rest.length ? { more: rest.map((one) => one.text), hangs: rest.map((one) => one.under) } : {}), ...(edits.length ? { ops: edits } : {}) };
+	}
 	if (branches) {
 		const whole = branches.map((one) => one.text).join(' ');
 		// Labels are shorter than what was said, but still made of it.

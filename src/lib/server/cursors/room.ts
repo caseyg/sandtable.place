@@ -134,20 +134,23 @@ export class CursorRoom extends Server {
 			connection.setState({ ...seat, member: undefined });
 			return this.#tell(CALL, { type: 'call:left', id: connection.id }, connection.id);
 		}
-		if (message.type === 'call:end') return seat.role === 'owner' ? this.#end(connection.id) : undefined;
+		if (message.type === 'call:end') return seat.role === 'owner' ? this.#end() : undefined;
 		if (message.type === 'call:remove') return seat.role === 'owner' ? this.#remove(message.id) : undefined;
 		// An offer, answer or network path, passed on to the one person it is for, if they are on the call.
 		const to = this.getConnection(message.to);
 		if (to && seated(to)?.member) send(to, { type: 'call:signal', from: connection.id, signal: message.signal });
 	}
 
-	/** The owner ends the call: nobody is on it any more, and every page is told so. */
-	#end(by: string) {
+	/**
+	 * The owner ends the call: nobody is on it any more, and every page is told so, the owner's own
+	 * included, so that their other pages (and this one) stop showing anyone on it.
+	 */
+	#end() {
 		for (const other of this.getConnections<CallSeat>(CALL)) {
 			const seat = seated(other);
 			if (seat?.member) other.setState({ ...seat, member: undefined });
 		}
-		this.#tell(CALL, { type: 'call:ended' }, by);
+		this.#tell(CALL, { type: 'call:ended' });
 	}
 
 	/**

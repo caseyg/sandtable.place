@@ -147,11 +147,16 @@ export class Call {
 		this.#show();
 	}
 
-	/** The owner's: ends the call for everyone on it. */
+	/**
+	 * The owner's: ends the call for everyone on it. Nobody is on it afterwards, this page's own
+	 * list included: the room has let everyone go, so it would never say they left.
+	 */
 	end() {
 		if (this.role !== 'owner') return;
 		this.#room?.send({ type: 'call:end' });
 		this.leave();
+		this.#members.clear();
+		this.#show();
 	}
 
 	/** The owner's: takes someone off the call and takes their invitation back. */

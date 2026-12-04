@@ -32,7 +32,7 @@ export function callHub() {
 							others(id, { type: 'call:left', id });
 						} else if (message.type === 'call:end' && role === 'owner') {
 							for (const other of lines.values()) other.member = undefined;
-							others(id, { type: 'call:ended' });
+							for (const line of lines.values()) queueMicrotask(() => line.tell({ type: 'call:ended' }));
 						} else if (message.type === 'call:remove' && role === 'owner') {
 							const gone = lines.get(message.id);
 							if (!gone || gone.role === 'owner') return;

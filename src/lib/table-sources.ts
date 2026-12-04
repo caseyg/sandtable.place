@@ -8,9 +8,10 @@ import { linkBlock, type Block } from './tables';
 
 const PAGE_SIZE = 24;
 
-export type SourceFilter = 'all' | SourceId;
+/** `uploads` is the pictures set down on the person's own tables (`$lib/server/sources/uploads`). */
+export type SourceFilter = 'all' | SourceId | 'uploads';
 
-const FILTERS: readonly string[] = ['all', 'arena', 'bluesky', 'mastodon', 'raindrop', 'websites', 'readwise'];
+const FILTERS: readonly string[] = ['all', 'arena', 'bluesky', 'mastodon', 'raindrop', 'websites', 'readwise', 'uploads'];
 /** A filter as something else named it, or everything. */
 export const sourceFilter = (value: unknown): SourceFilter => (typeof value === 'string' && FILTERS.includes(value) ? (value as SourceFilter) : 'all');
 

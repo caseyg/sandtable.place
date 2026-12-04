@@ -54,7 +54,13 @@ export function mindGraph(boxes: Box[], links: MindLink[]): MindGraph {
 	const inOrder = (ids: string[]) => [...new Set(ids)].sort((a, b) => middle(a).y - middle(b).y || middle(a).x - middle(b).x);
 	const out = (id: string) => kept.filter((link) => link.from === id);
 	const into = (id: string) => kept.filter((link) => link.to === id);
-	const children = (id: string) => inOrder(out(id).map((link) => link.to));
+	// A root's branches can stand on both its sides (the outline shares a tall one out): the left side's come first, top to bottom, then the right's.
+	const children = (id: string): string[] => {
+		const kids = inOrder(out(id).map((link) => link.to));
+		if (into(id).length) return kids;
+		const here = middle(id).x;
+		return kids.sort((a, b) => Number(middle(b).x < here) - Number(middle(a).x < here));
+	};
 	const parents = (id: string) => inOrder(into(id).map((link) => link.from));
 	const joined = (id: string) => {
 		const found = new Set([id]);
@@ -130,7 +136,13 @@ export function mindStep(graph: MindGraph, id: string, direction: MindDirection)
 	const level = (ids: string[]) => ids.toSorted((a, b) => Math.abs(graph.middle(a).y - graph.middle(id).y) - Math.abs(graph.middle(b).y - graph.middle(id).y))[0];
 	const tree = graph.tree(id);
 	if (direction === 'left' || direction === 'right') {
-		const next = direction === 'left' ? graph.parents(id) : graph.children(id);
+		const here = graph.middle(id).x, parent = graph.parents(id)[0];
+		// A root with branches on both sides goes to the side the key points to; on the left side
+		// the tree grows leftward, so there left is what hangs from a node and right what it hangs from.
+		const toward = parent !== undefined && graph.middle(parent).x > here ? (direction === 'left' ? 'right' : 'left') : direction;
+		const next = parent === undefined
+			? graph.children(id).filter((kid) => (graph.middle(kid).x < here) === (direction === 'left'))
+			: toward === 'left' ? graph.parents(id) : graph.children(id);
 		if (next.length) return level(next);
 		// The end of a branch is the end; only something joined to nothing looks around.
 		return tree.length > 1 ? undefined : beside(graph, id, direction, graph.ids());
@@ -149,10 +161,19 @@ function between(graph: MindGraph, above: string | undefined, below: string | un
 	return 0;
 }
 
+/** Whether two siblings stand on different sides of what they hang from (a root's branches can). */
+function across(graph: MindGraph, a: string, b: string | undefined): boolean {
+	const parent = graph.parents(a)[0];
+	if (parent === undefined || b === undefined) return false;
+	const here = graph.middle(parent).x;
+	return graph.middle(a).x < here !== graph.middle(b).x < here;
+}
+
 /** Where a new node counts as standing, to come right after a node among its siblings. */
 export function afterSibling(graph: MindGraph, id: string): number {
-	const siblings = graph.siblings(id);
-	return between(graph, id, siblings[siblings.indexOf(id) + 1]);
+	const siblings = graph.siblings(id), next = siblings[siblings.indexOf(id) + 1];
+	// The last on a root's left side: the next one is at the top of the right side, so it simply comes after this one.
+	return between(graph, id, across(graph, id, next) ? undefined : next);
 }
 
 /** Where a new node counts as standing, to come last among a node's children. */
@@ -166,6 +187,8 @@ export interface MindMove {
 	retie?: { link: string; from: string };
 	/** The height its middle is counted at when siblings are put in order. */
 	middle: number;
+	/** Where across its middle counts as standing, when it moves to the other side of a root. */
+	x?: number;
 }
 
 /**
@@ -178,9 +201,20 @@ export function mindMove(graph: MindGraph, id: string, direction: MindDirection)
 	const siblings = graph.siblings(id);
 	const index = siblings.indexOf(id);
 	const parent = graph.parents(id)[0];
-	if (direction === 'up') return index > 0 ? { middle: between(graph, siblings[index - 2], siblings[index - 1]) } : undefined;
-	if (direction === 'down') return index < siblings.length - 1 ? { middle: between(graph, siblings[index + 1], siblings[index + 2]) } : undefined;
+	// Past the end of a root's left side, it goes on to the top of the right side, and back.
+	const sameSide = (one: string, other: string | undefined) => (other !== undefined && !across(graph, one, other) ? other : undefined);
+	const sideOf = (one: string) => (across(graph, id, one) ? { x: graph.middle(one).x } : {});
+	if (direction === 'up') {
+		const above = siblings[index - 1];
+		return above !== undefined ? { middle: between(graph, sameSide(above, siblings[index - 2]), above), ...sideOf(above) } : undefined;
+	}
+	if (direction === 'down') {
+		const below = siblings[index + 1];
+		return below !== undefined ? { middle: between(graph, below, sameSide(below, siblings[index + 2])), ...sideOf(below) } : undefined;
+	}
 	const link = parent && graph.into(id).find((one) => one.from === parent);
+	// Where a tree grows leftward (a root's left side), out a level is right and in a level is left.
+	if (parent && graph.middle(parent).x > graph.middle(id).x) direction = direction === 'left' ? 'right' : 'left';
 	if (direction === 'left') {
 		const grandparent = parent && graph.parents(parent)[0];
 		if (!link || !grandparent) return undefined;
