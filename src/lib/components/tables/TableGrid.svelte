@@ -26,10 +26,11 @@
 		onmenu?: (table: TableSummary, point: { x: number; y: number; touch: boolean }) => void;
 		/**
 		 * Choosing several tables: a tap (or a long press) picks or drops a table instead of opening
-		 * it, and these are the ones picked.
+		 * it, and these are the ones picked. With `onselect`, a ⌘-click (Ctrl on Windows) picks or drops
+		 * one and a ⇧-click picks the run of tables up to it, also before choosing has begun.
 		 */
 		selected?: string[] | null;
-		onselect?: (table: TableSummary) => void;
+		onselect?: (table: TableSummary, how: 'toggle' | 'range') => void;
 		/** While the list is searched: what was typed, and where on each table it was found. */
 		query?: string;
 		found?: (table: TableSummary) => TableFound | undefined;
@@ -45,9 +46,10 @@
 	const choosing = $derived(!!selected && !!onselect);
 
 	function pick(event: MouseEvent, table: TableSummary) {
-		if (!choosing) return;
+		const modified = event.metaKey || event.ctrlKey || event.shiftKey;
+		if (!onselect || (!choosing && !modified)) return;
 		event.preventDefault();
-		onselect?.(table);
+		onselect(table, event.shiftKey ? 'range' : 'toggle');
 	}
 </script>
 
@@ -58,7 +60,7 @@
 		{#each tables as table (table.id)}
 			{@const picked = choosing && selected!.includes(table.id)}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the card's own link takes the keys, and its click lands here) -->
-			<li class="slot" animate:flip={{ duration: glide, easing: cubicOut }} out:scale={{ duration: leave, start: 0.85, opacity: 0 }} class:pressable={!!onmenu || choosing} class:choosing class:picked onclick={(event) => pick(event, table)} use:longPress={{ enabled: !!onmenu || choosing, onmenu: (point) => (choosing ? onselect?.(table) : onmenu?.(table, point)) }}>
+			<li class="slot" animate:flip={{ duration: glide, easing: cubicOut }} out:scale={{ duration: leave, start: 0.85, opacity: 0 }} class:pressable={!!onmenu || !!onselect} class:choosing class:picked onclick={(event) => pick(event, table)} use:longPress={{ enabled: !!onmenu || choosing, onmenu: (point) => (choosing && point.touch ? onselect?.(table, 'toggle') : onmenu?.(table, point)) }}>
 				<TableCard {table} {byline} href={href(table.id)} thumbnail={thumbnail?.(table)} {query} found={found?.(table)} />
 				{#if choosing}<span class="tick" aria-hidden="true"></span><span class="visually-hidden">{picked ? ', selected' : ', not selected'}</span>{/if}
 			</li>
