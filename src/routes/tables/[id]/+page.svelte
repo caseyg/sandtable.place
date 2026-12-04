@@ -31,6 +31,8 @@
 	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage } from '$lib/table-render';
 	/** Sandtable has no wiki: no block's page is read through one. */
 	const wikiHref = () => null;
+	import SimpleBar from '$lib/components/tables/SimpleBar.svelte';
+	import SimpleHalo from '$lib/components/tables/SimpleHalo.svelte';
 	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type Table, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { canShareSound, SharedSound } from '$lib/shared-sound.svelte';
@@ -76,6 +78,47 @@
 	// Replaced whole at each change and never changed in place: kept as given, so a list that didn't change is the same list.
 	let view = $state.raw<TableState>({ tool: 'select', mindMap: false, canUndo: false, canRedo: false, empty: true, placed: [], selection: [], taggable: [] });
 	let adding = $state(false);
+	/*
+	 * PROTOTYPE: the simple table UI (`SimpleHalo`, `SimpleBar`), tried with `?ui=simple` and kept on
+	 * this device until `?ui=full` or its All controls button. The bars, the Add drawer and the call
+	 * dock give way to suggestions round what is selected and one Call button.
+	 */
+	let simple = $state(false);
+	onMount(() => {
+		const asked = page.url.searchParams.get('ui');
+		try {
+			if (asked === 'simple') localStorage.setItem('sandtable:ui', 'simple');
+			if (asked === 'full') localStorage.removeItem('sandtable:ui');
+			simple = localStorage.getItem('sandtable:ui') === 'simple';
+		} catch {
+			simple = asked === 'simple';
+		}
+	});
+	function leaveSimple() {
+		try { localStorage.removeItem('sandtable:ui'); } catch { /* private window */ }
+		simple = false;
+	}
+	/** A suggestion kept from the ring: set down where it stood, joined to what it is like. */
+	function keepSuggestion(block: Block, at?: { x: number; y: number }, size?: { w: number; h: number }) {
+		const from = api?.selectedIds() ?? [];
+		const linked = from.length ? { linkFrom: from, linkAs: 'alike' as LinkAs } : {};
+		// No room found in the row under it: the table finds some beside what it is like.
+		if (!at || !size) return void api?.addBlocks([block], undefined, { select: false, ...linked });
+		// Where the ring set it (a tap: the next place in the row under the selection) or where it was let go, at the size it had as a ghost, so nothing jumps and what is kept lines up.
+		const a = api?.tablePoint(at.x, at.y), b = api?.tablePoint(at.x + 100, at.y);
+		const zoom = a && b && b.x > a.x ? 100 / (b.x - a.x) : 1;
+		const sizes = [{ w: size.w / zoom, h: size.h / zoom }];
+		api?.addBlocks([block], at, { select: false, sizes, ...linked });
+	}
+	/** Whether suggestions show round what is selected: the switch in the simple bar, kept on this device. */
+	let suggesting = $state(true);
+	onMount(() => {
+		try { suggesting = localStorage.getItem('sandtable:suggest') !== 'off'; } catch { /* private window */ }
+	});
+	function setSuggesting(on: boolean) {
+		suggesting = on;
+		try { localStorage.setItem('sandtable:suggest', on ? 'on' : 'off'); } catch { /* private window */ }
+	}
 	/**
 	 * The Add menu kept open as a sidebar down the right of the table, which this browser remembers
 	 * (`open` when it was showing, `closed` when it wasn't). A phone has no room for one.
@@ -486,7 +529,8 @@
 				return;
 			}
 			if (!ready || !mic || heldOff || voice.listening) return;
-			voice.forCall = true;
+			// PROTOTYPE: alone on a call in the simple UI, what is said becomes notes, as a voice note's does.
+			voice.forCall = !(simple && call.people.length === 0);
 			void voice.start();
 		});
 	});
@@ -1527,7 +1571,7 @@
 				onrestore={(to) => void restoreVersion(to)}
 				onclose={closeHistory}
 			/>
-		{:else}
+		{:else if !simple}
 		<TableControls
 			bind:bars
 			bind:camera
@@ -1589,7 +1633,28 @@
 			onvoicewords={(words) => (voice.words = words)}
 		/>
 		{/if}
-		{#if working && bars !== 'none'}
+		{#if working && simple && suggesting}
+			<SimpleHalo box={selectionBox} selection={selectionKey} things={() => api?.selectedThings() ?? []} search={session.user ? (query) => ownerSearch(query, 'all', 24) : undefined} similar={session.user && data.ai?.similar ? ownerSimilar : undefined} placed={placedTest(view.placed)} onkeep={keepSuggestion} />
+		{/if}
+		{#if simple && !history}
+			<SimpleBar
+				call={callAs && call.status !== 'closed' ? { status: call.status, audio: call.audio, people: call.people, me: session?.user?.name || call.name || 'You' } : undefined}
+				notes={editable && !limited && data.ai?.voice ? { on: voice.listening } : undefined}
+				drawing={view.tool === 'draw'}
+				suggesting={working ? suggesting : undefined}
+				onsuggest={setSuggesting}
+				canUndo={view.canUndo}
+				onjoin={() => void call.join({ name: callAs === 'owner' ? session?.user?.name || call.name : call.name })}
+				onleave={() => call.leave()}
+				onaudio={(on) => call.setAudio(on)}
+				onnotes={toggleVoice}
+				oninvite={callAs === 'owner' ? () => callInvite(id, session?.csrf ?? '', true) : undefined}
+				ondraw={(on) => api?.setTool(on ? 'draw' : 'select')}
+				onundo={() => api?.undo()}
+				onfull={leaveSimple}
+			/>
+		{/if}
+		{#if working && bars !== 'none' && !simple}
 			<div class="dock dock--keys"><MindMapHelp active={view.mindMap} bind:open={mindKeys} /></div>
 		{/if}
 		{#if working && adding}
@@ -1655,7 +1720,7 @@
 		{:else if stoppedToast}
 			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
 		{/if}
-		{#if callAs && call.status !== 'closed'}
+		{#if callAs && call.status !== 'closed' && !simple}
 			<div class="dock dock--call">
 				<CallDock
 					status={call.status}
