@@ -4,7 +4,7 @@
  * the outline Workers AI's gpt-oss-120b answered for them with `REORGANIZE_SYSTEM` on 2026-12-04
  * (ids only; the model also wrote each note's words).
  */
-import { parseReorganize, type ReorganizeAnswer, type ReorganizeRequest } from '$lib/reorganize';
+import { parseReorganize, type ReorganizeAnswer, type ReorganizeRequest, type SortGroup, type SortTree } from '$lib/reorganize';
 
 export const PLANNING_CALL = `- Robin's background
   - Lives in Leeds
@@ -106,4 +106,30 @@ export async function scriptedReorganize(request: ReorganizeRequest): Promise<Re
 	const lines = parseReorganize(REPLY, request, ids);
 	if (!lines) throw new Error('The notes couldn’t be reorganized just now.');
 	return { lines };
+}
+
+/** The trees of the planning call by subject, as the sorting step might answer (by their top notes' words). */
+const SUBJECTS: { heading?: string; tops: string[] }[] = [
+	{ heading: 'Team members', tops: ['Robin\'s background', 'Sam introduces', 'Priya joins late'] },
+	{ heading: 'Workshop logistics', tops: ['Workshop date', 'Budget', 'Booking tool ideas'] },
+	{ tops: ['Next steps'] }
+];
+
+/** A stand-in for sorting trees (`{ trees }`), a second and a half later. */
+export async function scriptedSort(trees: SortTree[]): Promise<SortGroup[]> {
+	await new Promise((done) => setTimeout(done, 1500));
+	return SUBJECTS.map((subject) => ({ ...(subject.heading ? { heading: subject.heading } : {}), trees: subject.tops.flatMap((top) => trees.filter((tree) => tree.text === top).map((tree) => tree.id)) }));
+}
+
+/** A stand-in for one part of a run in parts: the part as the model's whole answer has it, its top note kept on top. */
+export function scriptedPart(whole: ReorganizeRequest) {
+	let answer: Promise<ReorganizeAnswer> | undefined;
+	return async (part: ReorganizeRequest): Promise<ReorganizeAnswer> => {
+		const full = await (answer ??= scriptedReorganize(whole));
+		await new Promise((done) => setTimeout(done, 1200));
+		const inside = new Set(part.notes.map((note) => note.id));
+		const top = part.notes.find((note) => !part.links.some((link) => link.to === note.id))!.id;
+		const lines = full.lines.filter((line) => inside.has(line.id) && line.id !== top).map((line) => ({ id: line.id, under: line.under && inside.has(line.under) ? line.under : top }));
+		return { lines: [{ id: top, under: null }, ...lines] };
+	};
 }

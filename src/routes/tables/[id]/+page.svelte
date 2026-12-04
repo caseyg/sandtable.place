@@ -49,7 +49,7 @@
 	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
 	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
 	import { SUMMARY_PATH, transcriptSummarizer } from '$lib/transcript';
-	import { REORGANIZE_MAX, REORGANIZE_PATH, reorganizeChanges, sectionReorganizer } from '$lib/reorganize';
+	import { REORGANIZE_MAX, REORGANIZE_PATH, reorganizeChanges, reorganizeParts, sectionReorganizer, treeSorter, type ReorganizeRequest } from '$lib/reorganize';
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
@@ -1324,22 +1324,27 @@
 	/**
 	 * Reorganize (`$lib/reorganize`): the selected part of a mind map sent to a model, its outline
 	 * applied as one change, and a toast to say so with Undo. Casey, 2026-12-04: "re-organize a
-	 * section by selecting it and having inference run over it".
+	 * section by selecting it and having inference run over it". More than one question takes (a
+	 * whole table: "I want to be able to reorganize the whole table at once") goes in parts, each
+	 * shown as it lands so the notes can be watched moving, with Stop while it runs and one Undo.
 	 */
 	const reorganizeSection = sectionReorganizer(() => session?.csrf ?? '', `${REORGANIZE_PATH}?table=${encodeURIComponent(openedId)}`);
+	const sortTrees = treeSorter(() => session?.csrf ?? '', `${REORGANIZE_PATH}?table=${encodeURIComponent(openedId)}`);
+	let reorganizing: AbortController | undefined;
 	const canReorganize = $derived(editable && !limited && !!session?.user && !!data.ai?.reorganize);
-	let reorganized = $state<{ text: string; undo?: boolean; busy?: boolean }>();
+	let reorganized = $state<{ text: string; undo?: boolean; busy?: boolean; stop?: boolean }>();
 	let reorganizeGone: ReturnType<typeof setTimeout> | undefined;
-	function reorganizeSaid(said: { text: string; undo?: boolean; busy?: boolean } | undefined) {
+	function reorganizeSaid(said: { text: string; undo?: boolean; busy?: boolean; stop?: boolean } | undefined) {
 		clearTimeout(reorganizeGone);
 		reorganized = said;
 		if (said && !said.busy) reorganizeGone = setTimeout(() => (reorganized = undefined), 20_000);
 	}
-	async function reorganize() {
+	async function reorganize(all = false) {
 		const canvas = api;
 		if (!canvas || reorganized?.busy) return;
-		const request = canvas.readSection();
-		if (!request) return reorganizeSaid({ text: `Select two notes or more of a mind map to reorganize, up to ${REORGANIZE_MAX} at once.` });
+		const request = canvas.readSection({ all });
+		if (!request) return reorganizeSaid({ text: all ? 'There aren’t two notes on this table to reorganize.' : 'Select two notes or more of a mind map to reorganize.' });
+		if (request.notes.length > REORGANIZE_MAX) return reorganizeInParts(request);
 		reorganizeSaid({ text: `Reorganizing ${request.notes.length} notes…`, busy: true });
 		try {
 			const answer = await reorganizeSection(request);
@@ -1349,6 +1354,39 @@
 			reorganizeSaid({ text: `Reorganized ${request.notes.length} notes${made.length ? `, with ${made.length} new heading${made.length === 1 ? '' : 's'}` : ''}.`, undo: true });
 		} catch (error) {
 			reorganizeSaid({ text: String((error as Error)?.message ?? error).slice(0, 200) });
+		}
+	}
+
+	/** More notes than one question takes: sorted by subject, then a subject at a time, each shown as it lands (`reorganizeParts`). */
+	async function reorganizeInParts(request: ReorganizeRequest) {
+		const canvas = api!;
+		const count = request.notes.length;
+		const stop = new AbortController();
+		reorganizing = stop;
+		let changed = false;
+		reorganizeSaid({ text: `Reorganizing ${count} notes: sorting them by subject…`, busy: true, stop: true });
+		try {
+			const result = await reorganizeParts(request, {
+				sort: sortTrees,
+				ask: reorganizeSection,
+				apply: (part, lines, first) => {
+					const made = canvas.applySection(part, lines, { mark: first });
+					if (made) changed = true;
+					return made;
+				},
+				read: (id) => canvas.readTree(id),
+				progress: ({ stage, done, parts, subjects }) => reorganizeSaid({ text: stage === 'sorting' ? `Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${subjects} subject${subjects === 1 ? '' : 's'}: ${done} of ${parts} done…`, busy: true, stop: true }),
+				signal: stop.signal
+			});
+			const left = result.failed ? ` ${result.failed} part${result.failed === 1 ? '' : 's'} couldn’t be done and ${result.failed === 1 ? 'was' : 'were'} left as ${result.failed === 1 ? 'it was' : 'they were'}.` : '';
+			reorganizeSaid(result.changed
+				? { text: `Reorganized ${count} notes into ${result.subjects} subject${result.subjects === 1 ? '' : 's'}${result.headings ? `, with ${result.headings} new heading${result.headings === 1 ? '' : 's'}` : ''}.${left}`, undo: true }
+				: { text: left ? `Nothing was moved.${left}` : 'These notes are already in good order: nothing changed.' });
+		} catch (error) {
+			if (stop.signal.aborted) reorganizeSaid({ text: changed ? 'Stopped. What was reorganized so far stays, and Undo takes it all back.' : 'Stopped before anything moved.', undo: changed });
+			else reorganizeSaid({ text: String((error as Error)?.message ?? error).slice(0, 200), undo: changed });
+		} finally {
+			reorganizing = undefined;
 		}
 	}
 
@@ -1589,8 +1627,10 @@
 					unplaced: signedIn ? marking : undefined,
 					voice: !limited && data.ai?.voice ? { status: voice.status, correct: voice.correct, arrange: voice.arrange, commands: voice.commands } : undefined,
 					published: limited ? undefined : published,
-					history: !limited
+					history: !limited,
+					reorganize: canReorganize && !offlineSync.offline
 				}}
+				onreorganize={() => void reorganize(true)}
 				ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)}
 				onmedia={(files) => void api?.addMedia(files)}
 				onlayout={layout}
@@ -1783,7 +1823,7 @@
 		{:else if stoppedToast}
 			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
 		{:else if reorganized}
-			<div class="dock dock--toast"><Toast text={reorganized.text} action={reorganized.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid(undefined); }} onclose={reorganized.busy ? undefined : () => reorganizeSaid(undefined)} /></div>
+			<div class="dock dock--toast"><Toast text={reorganized.text} action={reorganized.stop ? 'Stop' : reorganized.undo ? 'Undo' : undefined} onaction={() => { if (reorganized?.stop) return void reorganizing?.abort(); api?.undo(); reorganizeSaid(undefined); }} onclose={reorganized.busy ? undefined : () => reorganizeSaid(undefined)} /></div>
 		{/if}
 		{#if callAs && call.status !== 'closed' && !simple}
 			<div class="dock dock--call">

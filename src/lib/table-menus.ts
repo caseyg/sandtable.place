@@ -265,13 +265,15 @@ export interface TableContextState {
 	post?: boolean;
 	/** The table's history can be opened. */
 	history?: boolean;
+	/** The whole table's notes can be reorganized by a model (`$lib/reorganize`): reorganizing notes is on. */
+	reorganize?: boolean;
 }
 
 /**
  * The canvas's right-click menu: everything the toolbar does, by the same names. What applies to
  * the selection comes first; layouts for the whole table, the tools and the rest follow.
  * Values: `layout:<scope>:<layout>`, `auto`, `tool:<id>`, `more:<More value>`, `voice[:<choice>]`,
- * `post:<as>`, `send:<source>:<place>`, `unplaced`, and `area:<layout>`, `add`, `origin`, `details`, `select:<SelectionAction>`, `screenshot`, `pdf:<first|all>`, `crop`, `crop-reset`, `mindmap`, `mindmap-keys`, `undo`, `redo`, `fit`, `history`, `publish`.
+ * `post:<as>`, `send:<source>:<place>`, `unplaced`, and `area:<layout>`, `add`, `origin`, `details`, `select:<SelectionAction>`, `screenshot`, `pdf:<first|all>`, `crop`, `crop-reset`, `mindmap`, `mindmap-keys`, `reorganize`, `undo`, `redo`, `fit`, `history`, `publish`.
  */
 export function contextItems(state: TableContextState): TableContextItem[] {
 	const scopes = layoutScopes(state.selection);
@@ -323,6 +325,7 @@ export function contextItems(state: TableContextState): TableContextItem[] {
 		{ value: 'add', label: 'Add…', icon: 'plus', group: 'table' },
 		{ value: 'layout:table', label: 'Lay out the whole table', icon: 'layout', group: 'table', items: layouts('table') }
 	);
+	if (state.reorganize) items.push({ value: 'reorganize', label: 'Reorganize the whole table', hint: 'AI sorts the notes by subject', icon: 'sparkle', group: 'table' });
 	if (state.auto) items.push({ value: 'auto', label: 'Auto layout', hint: 'Again whenever something is added', icon: 'sparkle', checked: !!state.autoLayout, group: 'table' });
 	if (state.mindMap !== undefined) items.push({ value: 'mindmap', label: 'Mind map mode', hint: 'Build a tree from the keyboard', icon: 'layout-outline', checked: state.mindMap, group: 'table' });
 	if (state.mindMap) items.push({ value: 'mindmap-keys', label: 'Mind map keys', icon: 'properties', shortcut: '?', group: 'table' });

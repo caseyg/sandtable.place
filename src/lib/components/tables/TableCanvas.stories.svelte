@@ -27,7 +27,8 @@
 	import { joinsFor, linkedWith, linksForSelection, type LinkLine } from '$lib/page-links';
 	import TableSelectionBar from './TableSelectionBar.svelte';
 	import Toast from '../ui/Toast.svelte';
-	import { PLANNING_CALL, scriptedReorganize } from '$lib/storybook/reorganize';
+	import { PLANNING_CALL, scriptedPart, scriptedReorganize, scriptedSort } from '$lib/storybook/reorganize';
+	import { reorganizeParts } from '$lib/reorganize';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -155,6 +156,27 @@
 		const made = api.applySection(request, answer.lines) ?? [];
 		reorganizeSaid = { text: `Reorganized ${request.notes.length} notes${made.length ? `, with ${made.length} new heading${made.length === 1 ? '' : 's'}` : ''}.`, undo: true };
 		setTimeout(() => api?.zoomToFit(), 400);
+	}
+
+	/** The whole table in parts: its trees sorted by subject first, then each subject, each shown as it lands. */
+	async function reorganizeTableStory() {
+		const request = api?.readSection({ all: true });
+		const canvas = api;
+		if (!canvas || !request) return;
+		const count = request.notes.length;
+		reorganizeSaid = { text: `Reorganizing ${count} notes: sorting them by subject…` };
+		const result = await reorganizeParts(request, {
+			sort: scriptedSort,
+			ask: scriptedPart(request),
+			apply: (part, lines, first) => {
+				const made = canvas.applySection(part, lines, { mark: first });
+				setTimeout(() => canvas.zoomToFit(), 400);
+				return made;
+			},
+			read: (id) => canvas.readTree(id),
+			progress: ({ stage, done, parts, subjects }) => (reorganizeSaid = { text: stage === 'sorting' ? `Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${subjects} subjects: ${done} of ${parts} done…` })
+		});
+		reorganizeSaid = { text: `Reorganized ${count} notes into ${result.subjects} subjects, with ${result.headings} new headings.`, undo: true };
 	}
 
 	async function oncallnotesready(ready: TableApi) {
@@ -901,6 +923,21 @@ Each morning starts with a short demo, then people work on their own sites.
 		{#if view.selection.length}
 			<div class="bar"><TableSelectionBar arrange={{ ...view.arrange, reorganize: !!view.arrange?.reorganize }} onaction={(action) => (action === 'reorganize' ? void reorganizeStory() : api?.selectionAction(action))} /></div>
 		{/if}
+		{#if reorganizeSaid}
+			<div class="toast"><Toast text={reorganizeSaid.text} action={reorganizeSaid.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid = undefined; setTimeout(() => api?.zoomToFit(), 400); }} onclose={() => (reorganizeSaid = undefined)} /></div>
+		{/if}
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+		/>
+	</div>
+</Story>
+
+<!-- Reorganize the whole table: the trees sorted by subject, then each subject reorganized in turn, as it lands. -->
+<Story asChild name="Reorganize the whole table in parts">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onreorganizeready} />
+		<div class="bar"><Button variant="primary" onclick={() => void reorganizeTableStory()}>Reorganize the whole table</Button></div>
 		{#if reorganizeSaid}
 			<div class="toast"><Toast text={reorganizeSaid.text} action={reorganizeSaid.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid = undefined; setTimeout(() => api?.zoomToFit(), 400); }} onclose={() => (reorganizeSaid = undefined)} /></div>
 		{/if}

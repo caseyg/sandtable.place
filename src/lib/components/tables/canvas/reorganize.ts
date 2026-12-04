@@ -10,7 +10,7 @@
  */
 import { getArrowBindings, renderPlaintextFromRichText, createShapeId, toRichText, type Editor, type TLArrowShape, type TLShape, type TLShapeId, type TLTextShape } from 'tldraw';
 import type { ReorganizeLine, ReorganizeRequest } from '$lib/reorganize';
-import { REORGANIZE_MAX } from '$lib/reorganize';
+import { REORGANIZE_TABLE_MAX } from '$lib/reorganize';
 import { GRID } from '$lib/table-layout';
 
 const long = (id: string) => (id.startsWith('shape:') ? id : `shape:${id}`) as TLShapeId;
@@ -35,19 +35,19 @@ function linesOf(editor: Editor): Line[] {
 	});
 }
 
-/** The selected part: the selected nodes with words, and what hangs from them. */
-function partOf(editor: Editor, lines = linesOf(editor)): TLShape[] {
+/** The selected part: the selected nodes with words (or those given), and what hangs from them. */
+function partOf(editor: Editor, lines = linesOf(editor), from: TLShape[] = editor.getSelectedShapes()): TLShape[] {
 	const below = new Map<TLShapeId, TLShapeId[]>();
 	for (const line of lines) below.set(line.from, [...(below.get(line.from) ?? []), line.to]);
 	const seen = new Set<TLShapeId>();
 	const walk = (id: TLShapeId) => {
-		if (seen.has(id) || seen.size > REORGANIZE_MAX * 2) return;
+		if (seen.has(id) || seen.size >= REORGANIZE_TABLE_MAX) return;
 		const shape = editor.getShape(id);
 		if (!isNode(shape) || !wordsOf(editor, shape)) return;
 		seen.add(id);
 		for (const child of below.get(id) ?? []) walk(child);
 	};
-	for (const shape of editor.getSelectedShapes()) walk(shape.id);
+	for (const shape of from) walk(shape.id);
 	// Reading order: top to bottom, then left to right, as the outline is read.
 	return [...seen].map((id) => editor.getShape(id)!).sort((a, b) => {
 		const one = editor.getShapePageBounds(a)!, other = editor.getShapePageBounds(b)!;
@@ -65,11 +65,27 @@ export function reorganizable(editor: Editor): boolean {
 	return notes.length === 1 && editor.getBindingsToShape(notes[0].id, 'arrow').some((binding) => (binding.props as { terminal?: string }).terminal === 'start');
 }
 
-/** The selected part of the map as the Worker is asked about it; null with fewer than two notes, or more than it takes at once. */
-export function readSection(editor: Editor): ReorganizeRequest | null {
+/**
+ * The selected part of the map as the Worker is asked about it, or the whole table's notes (`all`):
+ * its text and stickies, and whatever lines tie into a tree. Null with fewer than two notes.
+ */
+export function readSection(editor: Editor, options: { all?: boolean } = {}): ReorganizeRequest | null {
 	const lines = linesOf(editor);
-	const part = partOf(editor, lines);
-	if (part.length < 2 || part.length > REORGANIZE_MAX) return null;
+	const tied = new Set(lines.flatMap((line) => [line.from, line.to]));
+	const from = options.all ? editor.getCurrentPageShapes().filter((shape) => shape.type === 'text' || shape.type === 'note' || tied.has(shape.id)) : undefined;
+	return requestOf(editor, lines, partOf(editor, lines, from));
+}
+
+/** The tree that hangs from one note, as the Worker is asked about it (one part of a whole table, in turn). */
+export function readTree(editor: Editor, id: string): ReorganizeRequest | null {
+	const shape = editor.getShape(long(id));
+	if (!shape) return null;
+	const lines = linesOf(editor);
+	return requestOf(editor, lines, partOf(editor, lines, [shape]));
+}
+
+function requestOf(editor: Editor, lines: Line[], part: TLShape[]): ReorganizeRequest | null {
+	if (part.length < 2) return null;
 	const inside = new Set(part.map((shape) => shape.id));
 	const hung = new Set<TLShapeId>();
 	const links = lines.flatMap((line) => {
@@ -90,10 +106,11 @@ export interface ReorganizeDeps {
 }
 
 /**
- * The model's outline applied to the part: one undo takes it all back. Answers the ids of the
- * headings made, or null when the part has changed since it was read (a note gone).
+ * The model's outline applied to the part: one undo takes it all back (with `mark` false, it goes
+ * with the changes made since the last, as each part of a whole table does). Answers the ids of
+ * the headings made, or null when the part has changed since it was read (a note gone).
  */
-export function applySection(editor: Editor, request: ReorganizeRequest, outline: ReorganizeLine[], deps: ReorganizeDeps): string[] | null {
+export function applySection(editor: Editor, request: ReorganizeRequest, outline: ReorganizeLine[], deps: ReorganizeDeps, options: { mark?: boolean } = {}): string[] | null {
 	const inside = new Set(request.notes.map((note) => long(note.id)));
 	if ([...inside].some((id) => !isNode(editor.getShape(id)))) return null;
 	const lines = linesOf(editor);
@@ -103,7 +120,7 @@ export function applySection(editor: Editor, request: ReorganizeRequest, outline
 	const tops = outline.filter((line) => line.under === null);
 	const first = editor.getShapePageBounds(long(tops.find((line) => !line.text)?.id ?? request.notes[0].id))!;
 	const made = new Map<string, TLShapeId>();
-	editor.markHistoryStoppingPoint('reorganize');
+	if (options.mark !== false) editor.markHistoryStoppingPoint('reorganize');
 	editor.run(() => {
 		// Headings first, plain text in the area the part is in, where the first of their notes stands.
 		for (const line of outline) {
@@ -161,7 +178,7 @@ export function applySection(editor: Editor, request: ReorganizeRequest, outline
 		// A tree spreads above its root as well as below: one that reaches up into the tree before moves down, whole, clear of it.
 		const ids = treeOf(tops[index].id);
 		const top = Math.min(...ids.flatMap((id) => editor.getShapePageBounds(id)?.minY ?? []));
-		if (top < y) editor.updateShapes(ids.flatMap((id) => { const one = editor.getShape(id); return one ? [{ id, type: one.type, y: one.y + (y - top) }] : []; }));
+		if (index > 0 && top < y) editor.updateShapes(ids.flatMap((id) => { const one = editor.getShape(id); return one ? [{ id, type: one.type, y: one.y + (y - top) }] : []; }));
 		y = Math.max(y, ...ids.flatMap((id) => editor.getShapePageBounds(id)?.maxY ?? [])) + GRID * 6;
 	}
 	return [...made.values()].map(short);

@@ -12,8 +12,18 @@
  * (`components/tables/canvas/reorganize.ts`, which reads the selection and applies the answer).
  */
 
-/** The most notes sent at once: about 12 tokens a note come back, and an answer past a few thousand tokens is slow and cut off. */
+/**
+ * The most notes in one question to the model. Each note comes back as a line of about a dozen
+ * tokens, after the model has thought about the lot: past a hundred and fifty or so the answer
+ * takes over a minute and is apt to be cut off or drop notes (the whole of Casey's call, 370 notes
+ * in one question, hadn't answered after a minute, 2026-12-04). More than this is reorganized in
+ * parts (`reorganizeParts`): the trees sorted by subject first, then each subject on its own.
+ */
 export const REORGANIZE_MAX = 160;
+/** The most notes read for a whole table, or a selection, reorganized in parts. */
+export const REORGANIZE_TABLE_MAX = 4000;
+/** The most trees sorted by subject in one question. */
+export const SORT_MAX = 200;
 /** Words of a note shown to the model. */
 const NOTE_WORDS = 160;
 /** Headings the model may add, at most. */
@@ -242,5 +252,275 @@ export function sectionReorganizer(csrf: () => string | Promise<string>, path: s
 		const body = (await response.json().catch(() => null)) as (ReorganizeAnswer & { error?: string }) | null;
 		if (!response.ok || !Array.isArray(body?.lines)) throw new Error(body?.error || 'The notes couldn’t be reorganized just now.');
 		return body;
+	};
+}
+
+/*
+ * In parts. A whole table, or a selection of more notes than one question takes, is reorganized in
+ * two steps, each shown on the canvas as soon as it lands, so the notes can be watched moving:
+ * 1. Its trees are sorted by subject: the model sees each tree's top note and the first notes
+ *    under it (not every note, so this is quick however big the table), and answers subjects with
+ *    the trees about each. The trees move under a heading for each subject at once.
+ * 2. Each subject is then reorganized as a part of its own (`reorganizePrompt`), two at a time,
+ *    a subject too big for one question split by its branches.
+ * Tried on Casey's call (24 trees, 370 notes), 2026-12-04: gpt-oss sorted the trees into six
+ * subjects in about half a minute, the largest of them 141 notes.
+ */
+
+/** A tree as it is shown to be sorted: its top note's id and words, how many notes it holds, and the words of the first notes under it. */
+export interface SortTree {
+	id: string;
+	text: string;
+	size: number;
+	under: string[];
+}
+
+/** Trees about one subject, in reading order; `heading` names the subject, when it gathers two trees or more. */
+export interface SortGroup {
+	heading?: string;
+	trees: string[];
+}
+
+/** Notes under each note, in the request's order, and which note each hangs from. */
+function treeIndex(request: ReorganizeRequest) {
+	const up = new Map(request.links.map((link) => [link.to, link.from]));
+	const below = new Map<string, string[]>();
+	for (const note of request.notes) {
+		const parent = up.get(note.id);
+		if (parent) below.set(parent, [...(below.get(parent) ?? []), note.id]);
+	}
+	/** A note and all that hangs from it, top first. */
+	const subtree = (id: string): string[] => {
+		const out: string[] = [];
+		const stack = [id];
+		while (stack.length) {
+			const at = stack.pop()!;
+			out.push(at);
+			stack.push(...[...(below.get(at) ?? [])].reverse());
+		}
+		return out;
+	};
+	const tops = request.notes.filter((note) => !up.has(note.id)).map((note) => note.id);
+	return { up, below, subtree, tops };
+}
+
+/** The part's trees, in reading order, as they are shown to be sorted. */
+export function treesOf(request: ReorganizeRequest): SortTree[] {
+	const { below, subtree, tops } = treeIndex(request);
+	const text = new Map(request.notes.map((note) => [note.id, note.text]));
+	return tops.map((id) => ({ id, text: text.get(id)!.slice(0, 120), size: subtree(id).length, under: (below.get(id) ?? []).slice(0, 8).map((child) => text.get(child)!.slice(0, 80)) }));
+}
+
+/** Trees to sort as sent from a browser; null with fewer than two. */
+export function cleanSort(body: unknown): SortTree[] | null {
+	const data = body as { trees?: unknown } | null;
+	if (!data || typeof data !== 'object' || !Array.isArray(data.trees)) return null;
+	const seen = new Set<string>();
+	const trees = data.trees.flatMap((tree): SortTree[] => {
+		const id = typeof tree?.id === 'string' ? tree.id.replace(/^shape:/, '') : '';
+		const text = words(tree?.text).slice(0, 200);
+		if (!ID.test(id) || !text || seen.has(id)) return [];
+		seen.add(id);
+		const size = Math.min(REORGANIZE_TABLE_MAX, Math.max(1, Math.floor(Number(tree?.size) || 1)));
+		const under = (Array.isArray(tree?.under) ? tree.under : []).map(words).filter(Boolean).slice(0, 8).map((line: string) => line.slice(0, 120));
+		return [{ id, text, size, under }];
+	}).slice(0, SORT_MAX);
+	return trees.length >= 2 ? trees : null;
+}
+
+/** The question for sorting. Tried with gpt-oss on Casey's call, 2026-12-04: six subjects, people's introductions together, the AI talk together. */
+export const SORT_SYSTEM = `You are an editor tidying a mind map of notes taken live during a meeting or talk. Notes taken live are badly structured: one subject ends up split across several trees, and trees about different subjects sit side by side in the order they were said. Your job is to sort the trees by subject, the way a careful note-taker would afterwards.
+
+You are given the trees: each tree's id and its top note, with the first notes under it.
+
+Decide the main subjects (usually three to eight) the trees cover: the topics discussed, or in introductions the people. Then reply with the subjects and nothing else, one line per subject, "- +: <subject, one to four words, sentence case>", and under it, indented two spaces, a line "- <tree id>" for each tree about that subject, in the order they should be read. Use every tree id exactly once. A tree whose top note already names its subject and stands alone goes at the top level, "- <tree id>", without a subject line. Put the subjects in a sensible reading order.`;
+
+export function sortPrompt(trees: SortTree[]): { system: string; user: string; ids: Map<string, string> } {
+	const ids = new Map(trees.map((tree, index) => [`t${index + 1}`, tree.id]));
+	const lines = trees.map((tree, index) => [`- t${index + 1} (${tree.size} ${tree.size === 1 ? 'note' : 'notes'}): ${tree.text}`, ...tree.under.map((line) => `  - ${line}`)].join('\n'));
+	return { system: SORT_SYSTEM, user: `The trees:\n${lines.join('\n')}`, ids };
+}
+
+/** The model's subjects read back: every tree once, those left out each on its own at the end, a subject over one tree without its heading. Null when nothing reads as sorted trees. */
+export function parseSort(reply: string, trees: SortTree[], ids: Map<string, string>): SortGroup[] | null {
+	const groups: SortGroup[] = [];
+	const placed = new Set<string>();
+	let heading: { indent: number; group: SortGroup } | undefined;
+	for (const raw of reply.replace(/\r/g, '').split('\n')) {
+		const match = /^(\s*)(?:[-*•]|\d+[.)])\s+(.*)$/.exec(raw.replace(/\t/g, '    '));
+		if (!match) continue;
+		const indent = match[1].length;
+		const body = match[2].replace(/\*\*/g, '').trim();
+		const added = /^\+\s*:?\s*(.+)$/.exec(body);
+		if (heading && indent <= heading.indent) heading = undefined;
+		if (added) {
+			const text = capital(words(added[1]).replace(/[.:]$/, '')).slice(0, 60);
+			if (!text) continue;
+			heading = { indent, group: { heading: text, trees: [] } };
+			groups.push(heading.group);
+			continue;
+		}
+		const id = /^\[?(t\d+)\]?\b/i.exec(body)?.[1]?.toLowerCase() ?? (/^(\d+)\b/.exec(body) ? `t${/^(\d+)/.exec(body)![1]}` : '');
+		const real = ids.get(id);
+		if (!real || placed.has(real)) continue;
+		placed.add(real);
+		if (heading) heading.group.trees.push(real);
+		else groups.push({ trees: [real] });
+	}
+	if (placed.size < 2) return null;
+	for (const tree of trees) if (!placed.has(tree.id)) groups.push({ trees: [tree.id] });
+	return groups.flatMap((group) => (!group.trees.length ? [] : group.trees.length === 1 ? [{ trees: group.trees }] : [group]));
+}
+
+/**
+ * The part with its trees gathered under the subjects they were sorted into, as an outline for the
+ * canvas: only the trees' top notes move, under a heading for each subject (or under the tree that
+ * already names it, as `parseReorganize` mends).
+ */
+export function groupedLines(request: ReorganizeRequest, groups: SortGroup[]): ReorganizeLine[] | null {
+	const { outline, ids } = sectionOutline(request);
+	const blocks = new Map<string, string[]>();
+	let at: string[] = [];
+	for (const line of outline.split('\n')) {
+		if (!line.startsWith(' ')) blocks.set(ids.get(/^- (n\d+)/.exec(line)![1])!, (at = []));
+		at.push(line);
+	}
+	const reply = groups.flatMap((group) => {
+		const lines = group.trees.flatMap((id) => blocks.get(id) ?? []);
+		return group.heading && group.trees.length > 1 ? [`- +: ${group.heading}`, ...lines.map((line) => `  ${line}`)] : lines;
+	});
+	return parseReorganize(reply.join('\n'), request, ids);
+}
+
+/** A part of the request: these notes, and the links among them. */
+function partWith(request: ReorganizeRequest, ids: string[]): ReorganizeRequest {
+	const kept = new Set(ids);
+	return { notes: request.notes.filter((note) => kept.has(note.id)), links: request.links.filter((link) => kept.has(link.from) && kept.has(link.to)) };
+}
+
+/**
+ * A tree (or trees) too big for one question, split into parts that each are not: its top note
+ * with as many of its branches as fit, a branch too big on its own split the same way under its
+ * own top note. Each part keeps what it hangs from; the parts are asked about one after another.
+ */
+export function splitPart(request: ReorganizeRequest, max = REORGANIZE_MAX): ReorganizeRequest[] {
+	if (request.notes.length <= max) return [request];
+	const { below, subtree, tops } = treeIndex(request);
+	const parts: string[][] = [];
+	const pack = (head: string | null, branches: string[]) => {
+		const room = max - (head ? 1 : 0);
+		let batch: string[] = [];
+		const flush = () => {
+			if (batch.length) parts.push(head ? [head, ...batch] : batch);
+			batch = [];
+		};
+		for (const branch of branches) {
+			const ids = subtree(branch);
+			if (ids.length > room) {
+				flush();
+				pack(branch, below.get(branch) ?? []);
+				continue;
+			}
+			if (batch.length + ids.length > room) flush();
+			batch.push(...ids);
+		}
+		flush();
+	};
+	if (tops.length === 1) pack(tops[0], below.get(tops[0]) ?? []);
+	else pack(null, tops);
+	return parts.filter((ids) => ids.length >= 2).map((ids) => partWith(request, ids));
+}
+
+/** What a run in parts needs of the canvas and the Worker. */
+export interface PartsRun {
+	sort(trees: SortTree[], signal?: AbortSignal): Promise<SortGroup[]>;
+	ask(request: ReorganizeRequest, signal?: AbortSignal): Promise<ReorganizeAnswer>;
+	/** The outline applied on the canvas (`first`: the run's first change, which Undo goes back to); the headings made, or null when the notes changed meanwhile. */
+	apply(request: ReorganizeRequest, lines: ReorganizeLine[], first: boolean): string[] | null;
+	/** The tree under a note, as it is on the canvas now. */
+	read(id: string): ReorganizeRequest | null;
+	/** How far it has got: sorting, or `done` of `parts` subjects asked about. */
+	progress(said: { stage: 'sorting' | 'parts'; done: number; parts: number; subjects: number }): void;
+	signal?: AbortSignal;
+}
+
+export interface PartsResult {
+	/** Whether anything on the canvas changed. */
+	changed: boolean;
+	headings: number;
+	parts: number;
+	/** Parts the model couldn't answer, or whose notes changed meanwhile: left as they were. */
+	failed: number;
+	subjects: number;
+}
+
+/** Parts asked about at once: the canvas changes as each lands, and the Worker isn't asked too much at a time. */
+const AT_ONCE = 2;
+
+/** Reorganizes more notes than one question takes, in parts, each applied as it lands (see above). */
+export async function reorganizeParts(request: ReorganizeRequest, run: PartsRun): Promise<PartsResult> {
+	const result: PartsResult = { changed: false, headings: 0, parts: 0, failed: 0, subjects: 0 };
+	const apply = (part: ReorganizeRequest, lines: ReorganizeLine[]) => {
+		const made = run.apply(part, lines, !result.changed);
+		if (!made) return null;
+		result.changed = true;
+		result.headings += made.length;
+		return made;
+	};
+	const trees = treesOf(request);
+	let tops = trees.map((tree) => tree.id);
+	if (trees.length >= 2) {
+		run.progress({ stage: 'sorting', done: 0, parts: 0, subjects: 0 });
+		const sorted = trees.slice(0, SORT_MAX);
+		const groups = [...(await run.sort(sorted, run.signal)), ...trees.slice(SORT_MAX).map((tree) => ({ trees: [tree.id] }))];
+		run.signal?.throwIfAborted();
+		const lines = groupedLines(request, groups);
+		if (lines && reorganizeChanges(request, lines)) {
+			const made = apply(request, lines);
+			if (!made) throw new Error('Some of those notes changed meanwhile, so nothing was moved. Try again.');
+			const named = new Map(lines.filter((line) => line.text !== undefined).map((line, index) => [line.id, made[index]]));
+			tops = lines.filter((line) => line.under === null).map((line) => named.get(line.id) ?? line.id);
+		}
+	}
+	// Each subject on its own, the biggest split; read again from the canvas when its turn comes.
+	const subjects = tops.map((id) => ({ id, size: run.read(id)?.notes.length ?? 0 })).filter((one) => one.size >= 2);
+	result.subjects = subjects.length;
+	result.parts = subjects.reduce((sum, one) => sum + Math.ceil(one.size / REORGANIZE_MAX), 0);
+	let done = 0;
+	run.progress({ stage: 'parts', done, parts: result.parts, subjects: result.subjects });
+	const queue = [...subjects];
+	const worker = async () => {
+		for (let subject = queue.shift(); subject; subject = queue.shift()) {
+			const now = run.read(subject.id);
+			const parts = now ? splitPart(now) : [];
+			for (const part of parts) {
+				run.signal?.throwIfAborted();
+				try {
+					const answer = await run.ask(part, run.signal);
+					run.signal?.throwIfAborted();
+					if (reorganizeChanges(part, answer.lines) && !apply(part, answer.lines)) result.failed++;
+				} catch (error) {
+					if (run.signal?.aborted) throw error;
+					result.failed++;
+				}
+				run.progress({ stage: 'parts', done: ++done, parts: Math.max(result.parts, done), subjects: result.subjects });
+			}
+			// A subject split more ways than counted: the count grows to match.
+			if (parts.length > Math.ceil(subject.size / REORGANIZE_MAX)) result.parts += parts.length - Math.ceil(subject.size / REORGANIZE_MAX);
+		}
+	};
+	await Promise.all(Array.from({ length: AT_ONCE }, worker));
+	result.parts = Math.max(result.parts, done);
+	return result;
+}
+
+/** Asks the Worker to sort trees by subject (`POST REORGANIZE_PATH?table=` with `{ trees }`). */
+export function treeSorter(csrf: () => string | Promise<string>, path: string) {
+	return async (trees: SortTree[], signal?: AbortSignal): Promise<SortGroup[]> => {
+		const response = await fetch(path, { method: 'POST', credentials: 'same-origin', signal, headers: { 'content-type': 'application/json', 'x-csrf-token': await csrf() }, body: JSON.stringify({ trees }) });
+		if (response.status === 403) throw new Error('Reorganizing notes is off for you or for someone on this table. It can be turned on under AI on your account page.');
+		const body = (await response.json().catch(() => null)) as { groups?: SortGroup[]; error?: string } | null;
+		if (!response.ok || !Array.isArray(body?.groups)) throw new Error(body?.error || 'The notes couldn’t be sorted just now.');
+		return body.groups;
 	};
 }

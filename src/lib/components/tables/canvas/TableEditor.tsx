@@ -61,7 +61,7 @@ import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, typ
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
 import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
-import { applySection, readSection, reorganizable } from './reorganize';
+import { applySection, readSection, readTree, reorganizable } from './reorganize';
 import type { ReorganizeLine, ReorganizeRequest } from '$lib/reorganize';
 import { MindSproutOverlayUtil } from './mindSprout';
 import { MindDragOverlayUtil, mindDragVisibility } from './mindDrag';
@@ -235,9 +235,11 @@ export interface TableApi {
 	 */
 	selectionAction(action: SelectionAction): void;
 	/** The selected part of a mind map (with what hangs from it) as notes and lines, to be reorganized; null with fewer than two notes or too many (`./reorganize`). */
-	readSection(): ReorganizeRequest | null;
+	readSection(options?: { all?: boolean }): ReorganizeRequest | null;
+	/** The tree that hangs from one note, read the same way: a part of a whole table reorganized in parts. */
+	readTree(id: string): ReorganizeRequest | null;
 	/** A model's outline of that part applied as one change to undo; answers the headings made, or null when the part changed meanwhile. */
-	applySection(request: ReorganizeRequest, lines: ReorganizeLine[]): string[] | null;
+	applySection(request: ReorganizeRequest, lines: ReorganizeLine[], options?: { mark?: boolean }): string[] | null;
 	/**
 	 * Everything selected, to find the like of: blocks as they are, stickies, text boxes, shapes and
 	 * areas by their words, pictures set down from this device by their address.
@@ -654,12 +656,13 @@ function apiFor(editor: Editor): TableApi {
 				: { arrowheadStart: change.heads === 'start' || change.heads === 'both' ? ('arrow' as const) : ('none' as const), arrowheadEnd: change.heads === 'end' || change.heads === 'both' ? ('arrow' as const) : ('none' as const) };
 			editor.updateShapes(lines.map((line) => ({ id: line.id, type: 'arrow' as const, props })));
 		},
-		readSection: () => readSection(editor),
-		applySection: (request, lines) => applySection(editor, request, lines, {
+		readSection: (options) => readSection(editor, options),
+		readTree: (id) => readTree(editor, id),
+		applySection: (request, lines, options) => applySection(editor, request, lines, {
 			tie: (editor, from, to) => void connect(editor, [{ from: short(from), to: short(to) }]),
 			setOut: (editor, id) => void setOutTreeOf(editor, id, layOutTree),
 			settle: () => landing?.()
-		}),
+		}, options),
 		selectionAction(action) {
 			const ids = editor.getSelectedShapeIds();
 			if (!ids.length) return;

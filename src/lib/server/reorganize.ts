@@ -7,7 +7,7 @@
  * comes back, and the log says only how many there were and how long it took.
  */
 import { REORGANIZE_WORKERS_MODEL } from '../ai-features';
-import { parseReorganize, reorganizePrompt, type ReorganizeAnswer, type ReorganizeRequest } from '../reorganize';
+import { parseReorganize, parseSort, reorganizePrompt, sortPrompt, type ReorganizeAnswer, type ReorganizeRequest, type SortGroup, type SortTree } from '../reorganize';
 import { cooperativeReady, textModel, type TextModel, type TextModelEnv } from './text-model';
 
 /** Its price on Workers AI, dollars per million tokens. */
@@ -32,8 +32,26 @@ function gptOss(env: TextModelEnv): TextModel | undefined {
 }
 
 /** The section set out again; null when no model can answer here. Throws when the model fails, or answers with nothing that reads as an outline twice. */
+/** The model for reorganizing: cooperative AI's when chosen and set up, else gpt-oss on Workers AI. */
+const modelFor = (env: TextModelEnv, options: { cooperative?: boolean }) => (options.cooperative && cooperativeReady(env) ? textModel(env, options) : gptOss(env) ?? textModel(env, options));
+
+/** A big part's trees sorted by subject (`$lib/reorganize`, in parts); null when no model can answer here. */
+export async function sortTrees(env: TextModelEnv, trees: SortTree[], signal?: AbortSignal, options: { cooperative?: boolean } = {}): Promise<{ groups: SortGroup[] } | null> {
+	const found = modelFor(env, options);
+	if (!found) return null;
+	const { system, user, ids } = sortPrompt(trees);
+	const began = Date.now();
+	const ask = () => found.complete(system, user, { maxTokens: Math.min(10000, 3000 + trees.length * 30), signal: signal ?? AbortSignal.timeout(90_000) });
+	let reply = await ask();
+	let groups = parseSort(reply.text, trees, ids);
+	if (!groups) groups = parseSort((reply = await ask()).text, trees, ids);
+	console.log(JSON.stringify({ event: 'reorganize_sort', ms: Date.now() - began, trees: trees.length, subjects: groups?.length ?? 0, model: `${found.provider}:${found.model}`, input: reply.input, output: reply.output, ok: !!groups }));
+	if (!groups) throw new Error('The model’s subjects couldn’t be read');
+	return { groups };
+}
+
 export async function reorganizeSection(env: TextModelEnv, request: ReorganizeRequest, signal?: AbortSignal, options: { cooperative?: boolean } = {}): Promise<ReorganizeAnswer | null> {
-	const found = options.cooperative && cooperativeReady(env) ? textModel(env, options) : gptOss(env) ?? textModel(env, options);
+	const found = modelFor(env, options);
 	if (!found) return null;
 	const { system, user, ids } = reorganizePrompt(request);
 	const began = Date.now();
