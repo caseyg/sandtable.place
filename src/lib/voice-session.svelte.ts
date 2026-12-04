@@ -104,6 +104,8 @@ export class VoiceNotes extends VoiceListening {
 	did = $state<{ text: string } | undefined>();
 	#correct = $state(true);
 	#arrange = $state(false);
+	/** A mind map's notes are short points with their details under them; off, they keep the words as said (Casey, 2026-12-03). */
+	#summarize = $state(true);
 	#commands = $state(true);
 	#meter = $state(false);
 	#shape = $state<VoiceShape>('auto');
@@ -187,6 +189,7 @@ export class VoiceNotes extends VoiceListening {
 		const kept = keptChoices(options.storage, KEY);
 		this.#correct = kept.correct ?? this.#correct;
 		this.#arrange = kept.arrange ?? this.#arrange;
+		this.#summarize = kept.summarize ?? this.#summarize;
 		this.#commands = kept.commands ?? this.#commands;
 		this.#meter = kept.meter ?? this.#meter;
 		try { this.#words = cleanWords(JSON.parse(options.storage?.getItem(WORDS_KEY) ?? '[]')); } catch { /* nothing kept */ }
@@ -201,6 +204,9 @@ export class VoiceNotes extends VoiceListening {
 	set correct(value: boolean) { this.#correct = value; this.#keep(); }
 	get arrange() { return this.#arrange; }
 	set arrange(value: boolean) { this.#arrange = value; this.#keep(); }
+	/** Whether a mind map's notes are summaries (points, details under them) or the words as said. */
+	get summarize() { return this.#summarize; }
+	set summarize(value: boolean) { this.#summarize = value; this.#keep(); }
 	get commands() { return this.#commands; }
 	set commands(value: boolean) { this.#commands = value; this.#keep(); }
 	/** Whether the running cost shows beside the microphone. */
@@ -444,7 +450,7 @@ export class VoiceNotes extends VoiceListening {
 	}
 
 	#keep() {
-		keepChoices(this.#options.storage, KEY, { correct: this.#correct, arrange: this.#arrange, commands: this.#commands, meter: this.#meter });
+		keepChoices(this.#options.storage, KEY, { correct: this.#correct, arrange: this.#arrange, summarize: this.#summarize, commands: this.#commands, meter: this.#meter });
 	}
 
 	protected begin() {
@@ -496,7 +502,7 @@ export class VoiceNotes extends VoiceListening {
 		this.#failed = '';
 		// Time listened is counted every few seconds, to whichever source is listening.
 		clearInterval(this.#clock);
-		this.#log('start', { via: this.via, correct: this.#correct, arrange: this.#arrange, commands: this.#commands, shape: this.#shape, call_block: !!this.#options.record?.(), for_call: this.forCall, page: typeof location === 'undefined' ? '' : location.pathname });
+		this.#log('start', { via: this.via, correct: this.#correct, arrange: this.#arrange, summarize: this.#summarize, commands: this.#commands, shape: this.#shape, call_block: !!this.#options.record?.(), for_call: this.forCall, page: typeof location === 'undefined' ? '' : location.pathname });
 		this.#counted = Date.now();
 		this.#clock = setInterval(() => this.#tick(), 5000);
 		this.#steer();
@@ -892,7 +898,7 @@ export class VoiceNotes extends VoiceListening {
 			// the ring and the place shown for the next note are where it goes, not a model's guess.
 			else if (pointed && !took.loose && (!working || how.arrange) && pointed.type !== 'arrow' && pointed.type !== 'frame') { took.anchor = pointed.id; took.picked = !working; }
 			if (table && working) table.selected = table.selected.filter((id) => id !== working);
-			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true, ...(this.#options.speaker ? { summarize: true } : {}) } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
+			const answer = await this.#options.refine({ text: block.text, correct: how.correct, ...(how.correct ? { split: true } : {}), ...(how.correct && how.arrange ? { map: true, ...(this.#summarize ? { summarize: true } : {}) } : {}), connect: others.length > 0, ...(before ? { before: before.text } : {}), ...(others.length ? { items: others } : {}), ...(table && (commanding || how.arrange) ? { ...(commanding ? { commands: true } : {}), id: block.id, table } : {}), trace: `${this.#trace}.${this.#passages}`, ...(this.#recent.length ? { recent: this.#recent.slice(-RECENT_MAX) } : {}), ...(working ? { focus: working } : {}), ...(this.#words.length ? { words: this.#words } : {}) });
 			took.ms = Date.now() - began;
 			if (!answer) took.failed = 'no model';
 			if (answer?.usage) { const used = answer.usage; this.#spend((usage) => addText(usage, used)); }

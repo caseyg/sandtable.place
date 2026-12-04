@@ -51,6 +51,7 @@
 		onvoice?: () => void;
 		onvoicecorrect?: (on: boolean) => void;
 		onvoicearrange?: (on: boolean) => void;
+		onvoicesummarize?: (on: boolean) => void;
 		onvoicecommands?: (on: boolean) => void;
 		onvoicemeter?: (on: boolean) => void;
 		/** What new notes are written as, changed from the voice menu. */
@@ -59,7 +60,7 @@
 		onvoicewords?: (words: string[]) => void;
 	}
 
-	let { tool = 'select', geo, compact = false, fill = false, ontool, onmedia, selection = [], onlayout, autoLayout, onautolayout, mindMap = false, onmindmap, menuSide = 'top', voice, onvoice, onvoicecorrect, onvoicearrange, onvoicecommands, onvoicemeter, onvoiceshape, onvoicewords }: Props = $props();
+	let { tool = 'select', geo, compact = false, fill = false, ontool, onmedia, selection = [], onlayout, autoLayout, onautolayout, mindMap = false, onmindmap, menuSide = 'top', voice, onvoice, onvoicecorrect, onvoicearrange, onvoicesummarize, onvoicecommands, onvoicemeter, onvoiceshape, onvoicewords }: Props = $props();
 
 	let picker = $state<HTMLInputElement>();
 	const tools = $derived(toolbarTools(compact, !!onmedia));
@@ -114,7 +115,7 @@
 	{/if}
 	{#if voice && onvoice}
 		<span class="floating-bar-divider" aria-hidden="true"></span>
-		<VoiceControl {voice} ontoggle={onvoice} oncorrect={onvoicecorrect} onarrange={onvoicearrange} oncommands={onvoicecommands} onmeter={onvoicemeter} onshape={onvoiceshape} onwords={onvoicewords} />
+		<VoiceControl {voice} ontoggle={onvoice} oncorrect={onvoicecorrect} onarrange={onvoicearrange} onsummarize={onvoicesummarize} oncommands={onvoicecommands} onmeter={onvoicemeter} onshape={onvoiceshape} onwords={onvoicewords} />
 	{/if}
 	{#if onlayout}
 		<span class="floating-bar-divider" aria-hidden="true"></span>
