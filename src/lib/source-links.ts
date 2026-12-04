@@ -280,6 +280,17 @@ export function inScope(scope: SourceScope, item: { created?: string; tags?: str
 export const MAX_URLS = 20;
 
 /** Addresses pasted into a box, one per line or separated by spaces or commas. */
+/**
+ * A Readwise token as pasted: whatever came along with it when copied (a `Token ` from an example header,
+ * quotes, spaces, a line break) is dropped. Its exact shape is Readwise's to change, so anything without
+ * spaces of a plausible length passes here; whether Readwise takes it is asked of Readwise (`readwiseTakes`).
+ */
+export function cleanToken(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	const token = value.trim().replace(/^(?:authorization:\s*)?(?:token|bearer)\s+/i, '').replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, '');
+	return /^[\x21-\x7e]{10,200}$/.test(token) ? token : null;
+}
+
 export function cleanUrls(value: unknown): string[] {
 	const text = Array.isArray(value) ? value.join('\n') : typeof value === 'string' ? value : '';
 	const found = text.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean).map((part) => (/^https?:\/\//i.test(part) ? part : `https://${part}`));

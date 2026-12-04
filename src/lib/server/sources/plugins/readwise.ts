@@ -91,6 +91,21 @@ export function exportDocument(book: ExportBook): SourceDocument {
 	};
 }
 
+/**
+ * Whether Readwise takes a token, asked before it is saved: true or false when Readwise answers, null when it
+ * can't be reached (then the token is saved, and the survey says later whether it works).
+ */
+export async function readwiseTakes(token: string, fetcher: typeof fetch = fetch): Promise<boolean | null> {
+	try {
+		const response = await fetcher(`${API}/v2/auth/`, { headers: { authorization: `Token ${token}` }, signal: AbortSignal.timeout(6000) });
+		if (response.status === 204 || response.ok) return true;
+		if (response.status === 401 || response.status === 403) return false;
+		return null;
+	} catch {
+		return null;
+	}
+}
+
 export const readwise: SourcePlugin = {
 	id: 'readwise',
 	name: 'Readwise and Reader',
