@@ -9,9 +9,9 @@
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
-	import { createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
+	import { askName, createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
 	import { versionLabel, type HistoryReader } from '$lib/table-history';
-	import { isUntitled, UNTITLED } from '$lib/table-names';
+	import { isUntitled, NAME_WHILE_OPEN_MS, UNTITLED } from '$lib/table-names';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 	import { hashItem } from '$lib/table-search';
 	import { withOwnerSources } from '$lib/table-sources';
@@ -53,7 +53,7 @@
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 	import { offlineSync } from '$lib/offline-sync.svelte';
-	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sendToLiveCall, sentTable } from '$lib/offline-tables';
+	import { isLocalTable, keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sendToLiveCall, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
@@ -931,6 +931,7 @@
 		// A guest's changes are saved by the owner's page.
 		if (!editable || guest) return;
 		pending = next;
+		changedSinceNamed = true;
 		postError = '';
 		status = 'unsaved';
 		clearTimeout(timer);
@@ -1187,6 +1188,39 @@
 			}
 		}
 	}
+
+	/*
+	 * An untitled table is named while it is open, not only once it is left: every few minutes, if
+	 * something on it changed since the last ask, what's waiting is saved and the site is asked for a
+	 * name. Only the owner's page asks, only where naming is on for the table, and only while it is
+	 * still untitled: a name typed in, here or anywhere, is never replaced (the site renames a table
+	 * only while it is still untitled, and the answer is dropped here if a name was typed meanwhile).
+	 */
+	let changedSinceNamed = true;
+	let askingName = false;
+	let namingOff = false;
+	async function nameWhileOpen() {
+		if (!session || session.mode !== 'owner' || session.offline || guest || !data.ai?.naming || namingOff) return;
+		if (askingName || !changedSinceNamed || !isUntitled({ name }) || view.empty || renaming || history || isLocalTable(id)) return;
+		askingName = true;
+		changedSinceNamed = false;
+		try {
+			await flush();
+			// Not saved (offline, or it failed): asked again next time.
+			if (status !== 'saved') changedSinceNamed = true;
+			if (status !== 'saved' || !isUntitled({ name })) return;
+			const asked = id;
+			const answer = await askName(session, asked);
+			if (answer.off) namingOff = true;
+			if (answer.name && !isUntitled({ name: answer.name }) && asked === id && isUntitled({ name })) name = answer.name;
+		} finally {
+			askingName = false;
+		}
+	}
+	onMount(() => {
+		const every = setInterval(() => void nameWhileOpen(), NAME_WHILE_OPEN_MS);
+		return () => clearInterval(every);
+	});
 
 	async function rename(next: string) {
 		if (!session) return;
