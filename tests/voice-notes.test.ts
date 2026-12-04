@@ -741,6 +741,22 @@ describe('notes on someone else’s talk', () => {
 		expect(answer).toEqual({ text: '', ops: [{ op: 'edit', edits: [{ id: 'cite', text: 'Citation counts dominate how work is judged' }] }] });
 	});
 
+	test('a listed note written as its bare number is that note, so the talk can go back up to it', () => {
+		// Casey, 2026-12-04: the model wrote "under": 4 for b4; read as a place in its own list, every point was a new subject.
+		const listed = cleanRefine({ text: 'one more thing on the charter, we should vote on it at the next meeting', correct: true, split: true, map: true, summarize: true, connect: true, items: [{ id: 'b1', text: 'AI posts' }, { id: 'b4', text: 'Charter' }, { id: 'b5', text: 'At 250 members' }] })!;
+		expect(parseRefine('{"map":[{"text":"Vote on charter at next meeting","under":4}]}', listed).follows).toBe('b4');
+		expect(parseRefine('{"map":[{"text":"Vote on charter at next meeting","under":"4"}]}', listed).follows).toBe('b4');
+		// A place in its own list still means its own entry.
+		expect(parseRefine('{"map":[{"text":"Charter vote","under":null},{"text":"At the next meeting","under":0}]}', listed)).toMatchObject({ follows: null, hangs: [0] });
+	});
+
+	test('asks for a subject at the top of each tree, and for the talk to walk back up to it', () => {
+		const { system } = refinePrompt(request(said));
+		expect(system).toContain('never 4');
+		expect(system).toContain('walk up the map');
+		expect(system).toContain('begins a tree of its own');
+	});
+
 	test('asides make nothing', () => {
 		expect(parseRefine('{"map":[]}', request('okay can everyone see my slides now'))).toEqual({ text: '', none: true });
 	});

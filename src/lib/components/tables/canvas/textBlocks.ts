@@ -187,6 +187,28 @@ function snug(editor: Editor, shape: TLShape, above: TLShape | undefined) {
 	if (spot.x === start.x && spot.y < here.y) moveTo(editor, shape, spot);
 }
 
+/** Whether an arrow ends at a shape: it hangs from something in a mind map. */
+const hangs = (editor: Editor, id: TLShapeId) => editor.getBindingsToShape<TLArrowBinding>(id, 'arrow').some((binding) => binding.props.terminal === 'end');
+
+/**
+ * Sets a note that hangs from nothing at the start of a new tree: level with the left edge of the
+ * trees the voice note has made, below all of them. Casey, 2026-12-04: when a talk moved on, each
+ * new subject was left where its draft had been drawn, as a child of the note said before, so the
+ * map stepped down and right like a staircase. False when there is no tree yet to go under, or the
+ * note hangs from something after all.
+ */
+function newRoot(editor: Editor, shape: TLShape, session: string[]): boolean {
+	if (hangs(editor, shape.id)) return false;
+	const others = session.map(long).filter((one) => one !== shape.id && editor.getShape(one) && !editor.isShapeOfType(editor.getShape(one)!, 'arrow'));
+	const bounds = others.flatMap((one) => editor.getShapePageBounds(one) ?? []);
+	const roots = others.filter((one) => !hangs(editor, one)).flatMap((one) => editor.getShapePageBounds(one) ?? []);
+	const size = editor.getShapePageBounds(shape);
+	if (!bounds.length || !roots.length || !size) return false;
+	const start = { x: onGrid(Math.min(...roots.map((box) => box.x))), y: upToGrid(Math.max(...bounds.map((box) => box.maxY)) + GAP * 3) };
+	moveTo(editor, shape, freeSpot(boxes(editor, [shape.id]), size, start));
+	return true;
+}
+
 /** The blocks of one voice note tied to a block by arrows, itself included. */
 function tiedTo(editor: Editor, id: TLShapeId, session: Set<TLShapeId>): TLShapeId[] {
 	const ties = editor.getCurrentPageShapes().filter((shape): shape is TLArrowShape => shape.type === 'arrow').flatMap((arrow) => {
@@ -362,6 +384,8 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				return ends.start?.toId === parent.id && ends.end?.toId === shape.id;
 			});
 			const link = parent && !hung ? { from: short(parent.id), to: id } : undefined;
+			// A new subject starts a tree of its own, under the trees this voice note has made, not where its draft was drawn.
+			const rooted = !parent && mindMapOf(editor.getDocumentSettings().meta) && newRoot(editor, shape, session);
 			// Several set down at once (a passage split up) are set out together, once, by `map`: joined now, in the same step as the rest.
 			if (quiet) {
 				if (link) await (deps.join ? deps.join(editor, [link]) : deps.perform({ op: 'connect', links: [link] }, true));
@@ -384,7 +408,7 @@ export function voiceCanvas(editor: Editor, deps: TextBlockDeps): VoiceCanvas {
 				// The first block said about something already on the table goes beside it.
 				const beside = editor.getShapePageBounds(parent)!, size = editor.getShapePageBounds(shape)!;
 				moveTo(editor, shape, freeSpot(boxes(editor, [shape.id]), size, { x: onGrid(beside.maxX + GAP * 4), y: onGrid(beside.y) }));
-			} else deps.pushAside(editor, shape.id);
+			} else if (!rooted) deps.pushAside(editor, shape.id);
 			reveal(editor, shape.id);
 		},
 		async map(id, among) {

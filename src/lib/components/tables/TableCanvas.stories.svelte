@@ -16,7 +16,7 @@
 	import TranscriptPanel from './TranscriptPanel.svelte';
 	import CallDock from '../call/CallDock.svelte';
 	import { untrack } from 'svelte';
-	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, LONG_SENTENCES, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
+	import { COMMANDS, CONVERT, DRAWER, LECTURE, LECTURE_NOTES, LONG_SENTENCES, MEETING, MINDMAP, STEER, RAMBLE, RAMBLE_MAP, SHAPES, scriptedRefine, scriptedSource, scriptedTurns, silentSource } from '$lib/storybook/voice';
 	import BlockPicker from './BlockPicker.svelte';
 	import Button from '../ui/Button.svelte';
 	import type { Block } from '$lib/tables';
@@ -106,6 +106,23 @@
 		extra: () => [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }]
 	});
 	$effect(() => lectureNotes.sync());
+	// A meeting heard from a tab, on a mind map: each subject a tree of its own, and the talk going back up to one it left.
+	const meetingHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey' });
+	meetingHost.arrange = true;
+	const meetingNotes = new CallVoices({
+		call: { joined: true, role: 'owner', people: [] },
+		voice: meetingHost,
+		canvas: () => api?.voice,
+		refine: scriptedRefine,
+		turn,
+		source: () => scriptedSource(MEETING, 40),
+		extra: () => (meetingHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
+	});
+	$effect(() => meetingNotes.sync());
+	async function onmeetingready(ready: TableApi) {
+		onvoicemindmap(ready);
+		await meetingHost.start();
+	}
 	// Taking notes on a lecture: Casey's own notes, with one of them selected, while the lecture's sound maps itself beside them.
 	const notingHost = new VoiceNotes({ canvas: () => api?.voice, sources: () => [silentSource()], refine: scriptedRefine, turn, name: () => 'Casey', log: (entry) => console.debug('voice log', JSON.stringify(entry)) });
 	const noting = new CallVoices({
@@ -831,6 +848,19 @@ Each morning starts with a short demo, then people work on their own sites.
 			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
 			voice={{ status: notesHost.status, level: notesHost.level, notice: notesHost.notice, correct: notesHost.correct, arrange: notesHost.arrange, commands: notesHost.commands, did: notesHost.did, thinking: notesHost.thinking > 0 }}
 			onvoice={notesHost.toggle}
+		/>
+	</div>
+</Story>
+
+<!-- A meeting heard from a tab: when the talk moves on, a new subject starts a tree of its own, and going back to a subject adds to it there. Add ?before to the frame's address for the old prompt's answers. -->
+<Story asChild name="Meeting notes walk back up to their topics">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onmeetingready} />
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+			voice={{ status: meetingHost.status, level: meetingHost.level, notice: meetingHost.notice, correct: meetingHost.correct, arrange: meetingHost.arrange, commands: meetingHost.commands, did: meetingHost.did, thinking: meetingHost.thinking > 0 }}
+			onvoice={meetingHost.toggle}
 		/>
 	</div>
 </Story>
