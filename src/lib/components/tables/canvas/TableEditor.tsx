@@ -19,6 +19,7 @@ import {
 	loadSnapshot,
 	react,
 	renderPlaintextFromRichText,
+	startEditingShapeWithRichText,
 	toRichText,
 	type Editor,
 	type TLArrowShape,
@@ -70,6 +71,7 @@ import { tableSync, type TableSyncOptions } from './tableSync';
 import { followingOf, followPerson, setPeople, tablePoint, watchView } from './follow';
 import { TableCursor } from './TableCursor';
 import { setLiveStatus } from './liveStatus';
+import { installBackgroundTap, type BackgroundTap } from './backgroundTap';
 import type { LiveStatus } from '$lib/live-progress';
 import type { Cursor, CursorView, TablePoint } from '$lib/cursors';
 import { keepInlineFiles, noteKeptFiles, tableAssetStore, type AssetKeeper } from './tableAssets';
@@ -189,6 +191,11 @@ export interface TableApi {
 	tablePoint(x: number, y: number): TablePoint | null;
 	/** Takes up a tool; `geo` is the shape the geo tool draws. */
 	setTool(tool: TableTool, geo?: string): void;
+	/**
+	 * Sets down an empty text or sticky note at a point in the window (the quick-add ring's tap) and
+	 * opens it for writing. A text starts where the point is; a note is centred on it.
+	 */
+	write(kind: 'text' | 'note', at: { x: number; y: number }): void;
 	/** Sets pictures or videos from this device down in the middle of the view. */
 	addMedia(files: File[]): Promise<void>;
 	/** Sets Markdown down as a tree of text blocks (`addMarkdownTree`), at a place on the page or where there is room. Resolves with the blocks' ids. */
@@ -312,6 +319,8 @@ export interface TableEditorProps {
 	onLicense?: (unlicensed: boolean) => void;
 	/** A finger was held on an editable canvas: where, in the viewport. A right-click reaches the page by itself. */
 	onMenu?: (point: { x: number; y: number }) => void;
+	/** A tap on the bare table with nothing selected (`./backgroundTap`): where, in the window; null closes what it opened. */
+	onTap?: (tap: BackgroundTap) => void;
 }
 
 const shapeUtils = [SiteBlockShapeUtil, TableTextShapeUtil, TableImageShapeUtil];
@@ -552,6 +561,22 @@ function apiFor(editor: Editor): TableApi {
 		canvasCommands(open) {
 			if (open !== undefined) setCanvasCommands(editor, open);
 			return canvasCommandsOpen(editor);
+		},
+		write(kind, at) {
+			if (editor.getIsReadonly()) return;
+			const point = editor.screenToPage(at);
+			editor.markHistoryStoppingPoint(`add ${kind}`);
+			const id = createShapeId();
+			if (kind === 'note') {
+				// tldraw's note is 200 square; the tap is its middle, on the grid as everything else is.
+				editor.createShape({ id, type: 'note', x: onGrid(point.x - 100), y: onGrid(point.y - 100), props: { richText: toRichText('') } });
+			} else {
+				// The line's middle is at the tap, as tldraw's text tool sets one down.
+				editor.createShape({ id, type: 'text', x: point.x, y: point.y - 16, props: { richText: toRichText(''), autoSize: true } });
+			}
+			editor.select(id);
+			const shape = editor.getShape(id);
+			if (shape && editor.canEditShape(shape)) startEditingShapeWithRichText(editor, id);
 		},
 		setTool(tool, geo) {
 			if (tool === 'geo' && geo) editor.setStyleForNextShapes(GeoShapeGeoStyle, geo as TLGeoShapeGeoStyle);
@@ -2000,10 +2025,12 @@ const OPTIONS: Partial<TldrawOptions> = {
 };
 
 /** A table's canvas: tldraw without its own interface, drawn in the site's colours. */
-export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu, onLicense }: TableEditorProps) {
+export function TableEditor({ document, editable, embedded = false, licenseKey, keeper, onChange, onReady, onMenu, onTap, onLicense }: TableEditorProps) {
 	// Read when a press is heard, so a new handler doesn't remake the canvas.
 	const menuNow = useRef(onMenu);
 	menuNow.current = onMenu;
+	const tapNow = useRef(onTap);
+	tapNow.current = onTap;
 	// The owner may be known only after the canvas is made: the store asks each time.
 	const keeperNow = useRef(keeper);
 	keeperNow.current = keeper;
@@ -2129,6 +2156,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			const offStray = editable ? removeStrayArrows(editor) : undefined;
 			const offDrops = editable ? installDropLinks(editor, dropLinks) : undefined;
 			const offPress = editable ? installLongPressMenu(editor, (point) => menuNow.current?.(point)) : undefined;
+			const offTap = editable && !embedded ? installBackgroundTap(editor, (tap) => tapNow.current?.(tap)) : undefined;
 			if (embedded) {
 				editor.setCameraOptions({ wheelBehavior: 'none' });
 				editor.setCurrentTool('hand');
@@ -2147,6 +2175,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				offFollow();
 				offDrops?.();
 				offPress?.();
+				offTap?.();
 				offStray?.();
 				stopLayout();
 				clipChoices.get(editor)?.stop();
