@@ -213,6 +213,58 @@ function scriptedCommand(request: VoiceRefineRequest): { text: string; ops: Voic
 /** A lecture playing in a tab, as the stories hear it. */
 export const LECTURE = ['today we look at how cities share their public rooms', 'libraries lend space as well as books', 'a room booked once a week builds a habit', 'schools open their gyms in the evening'];
 
+/** A members' meeting heard from a tab, a few subjects in turn and two gone back to at the end (Casey's call, 2026-12-04, retold). */
+export const MEETING = [
+	'okay so first thing, um, we stopped using the AI generated posts on the forum, people felt weird about it',
+	'and I think we need to actually talk about what our norms are for using AI tools in general as a group',
+	'the other big thing is the charter. we wrote it when we were like twelve people and now we are at two hundred fifty members',
+	'so I have been gathering ideas for what a charter update would look like, there is a doc going around',
+	'on the technical side it has been kind of a struggle, the emails went out but a bunch of people never got them',
+	'okay moving on to money. we want to line up the allowance schedule with when open collective pays out',
+	'open collective charges on the second of the month right now',
+	'and some people asked whether we could charge on the first instead, and keep that separate from the payouts',
+	'there is a thread about making the payment process clearer because honestly we are in the weeds on it',
+	'so if anybody has any feedback on that proposal, I would love it. it is really helpful to hear how you as members are experiencing these systems',
+	'one more thing on the charter, we should vote on it at the next meeting',
+	'oh and going back to AI, maybe we just ask people to label anything that is AI assisted'
+];
+
+/**
+ * What Workers AI's Llama 3.3 answered for each passage of `MEETING` (2026-12-04), each entry a note and
+ * where it hangs: null for a new subject, a number for an entry of the same answer, words for a listed note.
+ * `before`: under the old prompt, where it wrote listed notes as bare numbers that were read as new subjects.
+ */
+export const MEETING_NOTES: { before: [string, string | number | null][][]; after: [string, string | number | null][][] } = {
+	before: [
+		[['Stopped AI posts', null], ['People felt weird', 0]],
+		[['Discuss AI norms', null]],
+		[['Charter created', null], ['Originally twelve members', 0], ['Now two hundred fifty', 0]],
+		[['Charter update planned', null], ['Doc being shared', 0]],
+		[['Technical struggles', null], ['Emails not delivered', 0]],
+		[['Money issue', null], ['Align allowance schedule', 0], ['With Open Collective payout', 1]],
+		[['Open Collective payout date', null]],
+		[['Alternative payout date', null], ['Charge on first', 0]],
+		[['Payment process unclear', null]],
+		[['Seeking feedback', null]],
+		[['Vote on charter', null]],
+		[['Label AI assisted content', null]]
+	],
+	after: [
+		[['AI posts stopped', null], ['People felt weird', 0]],
+		[['AI tool norms', null], ['Need discussion', 0]],
+		[['Charter', null], ['Outdated', 0], ['Original size', 1], ['Current size', 1]],
+		[['Charter update ideas', 'charter'], ['Doc going around', 0]],
+		[['Technical struggles', null], ['Emails not delivered', 0]],
+		[['Money', null], ['Align allowance schedule', 0], ['Open Collective payout', 1]],
+		[['Payout day', 'open collective payout']],
+		[['Alternative payout day', 'payout day'], ['Charge on 1st', 'payout day']],
+		[['Payment process unclear', 'money']],
+		[['Feedback wanted', 'payment process unclear']],
+		[['Vote on charter', 'charter']],
+		[['AI labeling', 'ai posts stopped']]
+	]
+};
+
 /** A microphone that is on and hears nothing: the owner listening while a lecture plays. */
 export function silentSource(): VoiceSource {
 	return { name: 'script', async start() { return () => {}; } };
@@ -228,6 +280,23 @@ export async function scriptedRefine(request: VoiceRefineRequest): Promise<Voice
 	if (request.map) {
 		const heard = request.text.toLowerCase();
 		const named = (words: string) => request.table?.items.find((item) => item.text?.toLowerCase().includes(words))?.id ?? request.items?.find((item) => item.text.toLowerCase().includes(words))?.id ?? null;
+		// A meeting's notes, as the model answered them: every passage heard in this request, in order.
+		const meeting = MEETING.flatMap((passage, at) => (heard.includes(passage.toLowerCase()) ? [at] : []));
+		if (request.summarize && meeting.length) {
+			const notes = MEETING_NOTES[globalThis.location?.search.includes('before') ? 'before' : 'after'];
+			// A listed note by its words, exactly: "charter" is Charter, not Charter update ideas.
+			const exact = (words: string) => request.table?.items.find((item) => item.text?.toLowerCase() === words)?.id ?? request.items?.find((item) => item.text.toLowerCase() === words)?.id ?? null;
+			const entries: [string, string | number | null][] = [];
+			for (const at of meeting) {
+				const offset = entries.length;
+				// Words name a note of this same answer (passages held together) or one already on the table.
+				const named = (words: string) => { const here = entries.findIndex(([text]) => text.toLowerCase() === words); return here >= 0 ? here : exact(words); };
+				for (const [text, under] of notes[at]) entries.push([text, typeof under === 'number' ? under + offset : typeof under === 'string' ? named(under) : null]);
+			}
+			const [[text, follows], ...rest] = entries;
+			if (typeof follows === 'number') return { text: '', none: true, usage };
+			return { text, follows: typeof follows === 'string' ? follows : null, ...(rest.length ? { more: rest.map(([one]) => one), hangs: rest.map(([, under]) => under) } : {}), usage };
+		}
 		// Notes on the lecture, as the summarizing prompt asks for them: a point, and what backs it up under it.
 		if (request.summarize && heard.includes('how academics worked')) return { text: 'How academic work is valued', follows: null, more: ['Journal citation as the main lens', 'Much work gets no credit'], hangs: [0, 1], usage };
 		if (request.summarize && heard.includes('textbook')) return { text: 'Writing a textbook', follows: named('no credit'), more: ['Writing an introduction', 'Writing a public essay', 'Invisible in the h-factor', 'All part of choosing what knowledge is reproduced'], hangs: [named('no credit'), named('no credit'), named('no credit'), named('academic work')], usage };
