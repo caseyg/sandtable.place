@@ -857,6 +857,17 @@ describe('someone else’s talk on a mind map', () => {
 		return { voice, say, asked };
 	}
 
+	test('switched to verbatim, notes keep the words as said', async () => {
+		const { voice, say, asked } = await rig();
+		voice.summarize = false;
+		say('so the thing is that if your primary lens on higher education is journal citation then a lot of work gets no credit at all like a textbook or a public essay you wrote for readers outside the field who will never cite it anywhere at all');
+		await Bun.sleep(0);
+		expect(asked).toHaveLength(1);
+		expect(asked[0].map).toBe(true);
+		expect(asked[0].summarize).toBeUndefined();
+		voice.stop();
+	});
+
 	test('short pauses are held together until there is a point to take notes on', async () => {
 		const { voice, say, asked } = await rig();
 		say('so the thing is');

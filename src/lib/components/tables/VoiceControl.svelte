@@ -10,6 +10,8 @@
 		correct: boolean;
 		/** Finished blocks are joined by arrows and set out as a tree. */
 		arrange: boolean;
+		/** With both above, a mind map's notes are short points with details under them; false keeps the words as said. Left out, the choice isn't offered. */
+		summarize?: boolean;
 		/** The layout the table's auto layout keeps, by name, while it is on: it sets the note out, not the voice note. */
 		autoLayout?: string;
 		/** A request to change the table is carried out, not written down. Left out, the choice isn't offered. */
@@ -56,6 +58,7 @@
 		ontoggle?: () => void;
 		oncorrect?: (on: boolean) => void;
 		onarrange?: (on: boolean) => void;
+		onsummarize?: (on: boolean) => void;
 		oncommands?: (on: boolean) => void;
 		onmeter?: (on: boolean) => void;
 		/** What new notes are written as, chosen here. */
@@ -67,7 +70,7 @@
 		open?: boolean;
 	}
 
-	let { voice, ontoggle, oncorrect, onarrange, oncommands, onmeter, onshape, onwords, open = $bindable(false) }: Props = $props();
+	let { voice, ontoggle, oncorrect, onarrange, onsummarize, oncommands, onmeter, onshape, onwords, open = $bindable(false) }: Props = $props();
 
 	let word = $state('');
 	function addWord(value: string) {
@@ -80,10 +83,11 @@
 	const choices = $derived<VoiceChoice[]>([
 		{ key: 'correct', label: 'Tidy into notes', detail: 'After each pause, a model turns what you said into clean notes, one for each thought.', checked: voice.correct },
 		{ key: 'arrange', label: 'Lay out and connect', detail: voice.autoLayout ? `Each block is joined by an arrow to the one it follows. Auto layout sets the table out (${voice.autoLayout}).` : 'Each block is joined by an arrow to the one it follows, and the note is set out as a tree.', checked: voice.arrange },
+		...(voice.summarize !== undefined && voice.correct ? [{ key: 'summarize', label: 'Summarize points', detail: 'In a mind map, each point is a short note with its reasons and examples under it. Off, notes keep the words as said.', checked: voice.summarize }] : []),
 		...(voice.commands !== undefined ? [{ key: 'commands', label: 'Follow spoken commands', detail: '“Connect these two with an arrow”, “draw a circle next to that”, “make the last one red”: done, not written down.', checked: voice.commands }] : []),
 		...(voice.guests && voice.commands ? [{ key: 'guests', label: 'Follow guests’ commands', checked: voice.guests.commands }] : [])
 	]);
-	const choose = (key: string, on: boolean) => (key === 'guests' ? voice.guests?.set : key === 'correct' ? oncorrect : key === 'arrange' ? onarrange : oncommands)?.(on);
+	const choose = (key: string, on: boolean) => (key === 'guests' ? voice.guests?.set : key === 'correct' ? oncorrect : key === 'arrange' ? onarrange : key === 'summarize' ? onsummarize : oncommands)?.(on);
 
 	// What a command did stays a few seconds, then goes. It is shown in the top layer, over the
 	// microphone, because the toolbar clips what it holds.

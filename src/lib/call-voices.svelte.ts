@@ -85,12 +85,12 @@ export class CallVoices {
 			if (seen !== this.#seen) untrack(() => this.#options.log?.({ kind: 'call', people: seen || 'nobody else' }));
 			this.#seen = seen;
 		}
-		const how = { correct: voice.correct, arrange: voice.arrange, commands: voice.commands && this.#guestCommands, words: voice.words, shape: voice.shape };
+		const how = { correct: voice.correct, arrange: voice.arrange, summarize: voice.summarize, commands: voice.commands && this.#guestCommands, words: voice.words, shape: voice.shape };
 		// Only the call and the owner's voice note are watched: what the guests' own voice notes do meanwhile is theirs.
 		untrack(() => this.#match(people, how));
 	}
 
-	#match(people: CallPerson[], how: { correct: boolean; arrange: boolean; commands: boolean; words: string[]; shape: VoiceShape }) {
+	#match(people: CallPerson[], how: { correct: boolean; arrange: boolean; summarize: boolean; commands: boolean; words: string[]; shape: VoiceShape }) {
 		const { call, voice } = this.#options;
 		clearTimeout(this.#again);
 		this.#again = undefined;
@@ -123,7 +123,7 @@ export class CallVoices {
 				this.#sessions.set(id, (held = { name: person.name, notes, tried: 0 }));
 			}
 			// A command changes the table, which a viewer's invitation doesn't allow.
-			Object.assign(held.notes, { correct: how.correct, arrange: how.arrange, commands: how.commands && person.role === 'guest' });
+			Object.assign(held.notes, { correct: how.correct, arrange: how.arrange, summarize: how.summarize, commands: how.commands && person.role === 'guest' });
 			// Written as one transcript, everyone's words go into the call's block, as the owner's do.
 			if (held.notes.shape !== how.shape) held.notes.shape = how.shape;
 			if (held.notes.words.join('\n') !== how.words.join('\n')) held.notes.words = how.words;
