@@ -25,6 +25,9 @@
 	import { LiveFill } from '$lib/live-fill';
 	import type { LiveProgress, LiveStage } from '$lib/live-progress';
 	import { joinsFor, linkedWith, linksForSelection, type LinkLine } from '$lib/page-links';
+	import TableSelectionBar from './TableSelectionBar.svelte';
+	import Toast from '../ui/Toast.svelte';
+	import { PLANNING_CALL, scriptedReorganize } from '$lib/storybook/reorganize';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -132,6 +135,28 @@
 		extra: () => (callHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
 	});
 	$effect(() => callNotes.sync());
+	/**
+	 * Reorganize: notes on a planning call, mapped as they were said, all selected; ⋯ → Reorganize
+	 * sets them out again with the outline the model answered, and Undo puts them back.
+	 */
+	let reorganizeSaid = $state<{ text: string; undo?: boolean }>();
+	async function onreorganizeready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.setMindMap(true);
+		await ready.addMarkdown(PLANNING_CALL, { x: 0, y: 0 });
+		ready.zoomToFit();
+	}
+	async function reorganizeStory() {
+		const request = api?.readSection();
+		if (!api || !request) return;
+		reorganizeSaid = { text: `Reorganizing ${request.notes.length} notes…` };
+		const answer = await scriptedReorganize(request);
+		const made = api.applySection(request, answer.lines) ?? [];
+		reorganizeSaid = { text: `Reorganized ${request.notes.length} notes${made.length ? `, with ${made.length} new heading${made.length === 1 ? '' : 's'}` : ''}.`, undo: true };
+		setTimeout(() => api?.zoomToFit(), 400);
+	}
+
 	async function oncallnotesready(ready: TableApi) {
 		onvoicemindmap(ready);
 		await callHost.start();
@@ -869,6 +894,23 @@ Each morning starts with a short demo, then people work on their own sites.
 	</div>
 </Story>
 
+<!-- Reorganize: notes on a planning call, mapped as they were said; ⋯ → Reorganize sets them out again with the outline the model answered, and Undo puts them back. -->
+<Story asChild name="Reorganize notes on a call">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onreorganizeready} />
+		{#if view.selection.length}
+			<div class="bar"><TableSelectionBar arrange={{ ...view.arrange, reorganize: !!view.arrange?.reorganize }} onaction={(action) => (action === 'reorganize' ? void reorganizeStory() : api?.selectionAction(action))} /></div>
+		{/if}
+		{#if reorganizeSaid}
+			<div class="toast"><Toast text={reorganizeSaid.text} action={reorganizeSaid.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid = undefined; setTimeout(() => api?.zoomToFit(), 400); }} onclose={() => (reorganizeSaid = undefined)} /></div>
+		{/if}
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+		/>
+	</div>
+</Story>
+
 <!-- A call's shared sound, as on Casey's 11:43 call: once its map has three trees, it is looked back over and trees on one subject are gathered under it. -->
 <Story asChild name="Call notes gathered by subject">
 	<div class="frame tall">
@@ -1290,5 +1332,7 @@ Each morning starts with a short demo, then people work on their own sites.
 	.frame { position: relative; width: 100%; height: 36rem; }
 	.frame.tall { height: 44rem; }
 	.keys { position: absolute; left: var(--space-4); bottom: calc(var(--space-4) + 4rem); }
+	.bar { position: absolute; left: 50%; bottom: 5rem; transform: translateX(-50%); z-index: 3; }
+	.toast { position: absolute; left: 50%; top: var(--space-4); transform: translateX(-50%); z-index: 3; }
 	.picker { position: absolute; top: var(--space-4); right: var(--space-4); bottom: 5rem; width: 22rem; }
 </style>

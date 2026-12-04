@@ -49,6 +49,7 @@
 	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
 	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
 	import { SUMMARY_PATH, transcriptSummarizer } from '$lib/transcript';
+	import { REORGANIZE_MAX, REORGANIZE_PATH, reorganizeChanges, sectionReorganizer } from '$lib/reorganize';
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
@@ -1316,10 +1317,42 @@
 
 	/** What the selection's bar and the right-click menu ask of the selection. Tags aren't edited from here. */
 	function selectionAction(action: SelectionAction) {
-		if (action !== 'tags') api?.selectionAction(action);
+		if (action === 'reorganize') void reorganize();
+		else if (action !== 'tags') api?.selectionAction(action);
 	}
 
-	const selectionArrange = $derived(view.arrange ? { ...view.arrange, tags: false } : undefined);
+	/**
+	 * Reorganize (`$lib/reorganize`): the selected part of a mind map sent to a model, its outline
+	 * applied as one change, and a toast to say so with Undo. Casey, 2026-12-04: "re-organize a
+	 * section by selecting it and having inference run over it".
+	 */
+	const reorganizeSection = sectionReorganizer(() => session?.csrf ?? '', `${REORGANIZE_PATH}?table=${encodeURIComponent(openedId)}`);
+	const canReorganize = $derived(editable && !limited && !!session?.user && !!data.ai?.reorganize);
+	let reorganized = $state<{ text: string; undo?: boolean; busy?: boolean }>();
+	let reorganizeGone: ReturnType<typeof setTimeout> | undefined;
+	function reorganizeSaid(said: { text: string; undo?: boolean; busy?: boolean } | undefined) {
+		clearTimeout(reorganizeGone);
+		reorganized = said;
+		if (said && !said.busy) reorganizeGone = setTimeout(() => (reorganized = undefined), 20_000);
+	}
+	async function reorganize() {
+		const canvas = api;
+		if (!canvas || reorganized?.busy) return;
+		const request = canvas.readSection();
+		if (!request) return reorganizeSaid({ text: `Select two notes or more of a mind map to reorganize, up to ${REORGANIZE_MAX} at once.` });
+		reorganizeSaid({ text: `Reorganizing ${request.notes.length} notes…`, busy: true });
+		try {
+			const answer = await reorganizeSection(request);
+			if (!reorganizeChanges(request, answer.lines)) return reorganizeSaid({ text: 'These notes are already in good order: nothing changed.' });
+			const made = canvas.applySection(request, answer.lines);
+			if (!made) return reorganizeSaid({ text: 'Some of those notes changed meanwhile, so nothing was moved. Try again.' });
+			reorganizeSaid({ text: `Reorganized ${request.notes.length} notes${made.length ? `, with ${made.length} new heading${made.length === 1 ? '' : 's'}` : ''}.`, undo: true });
+		} catch (error) {
+			reorganizeSaid({ text: String((error as Error)?.message ?? error).slice(0, 200) });
+		}
+	}
+
+	const selectionArrange = $derived(view.arrange ? { ...view.arrange, tags: false, reorganize: !!view.arrange.reorganize && canReorganize } : undefined);
 
 	/** Where the signed-in person can send things: their linked Are.na, Raindrop and Readwise, and the places in each. */
 	let destinations = $state.raw<SendDestination[]>([]);
@@ -1749,6 +1782,8 @@
 			<div class="dock dock--toast"><Toast text={warnMessage(callWatch.warning)} action="Stay on" onaction={() => callWatch.stay()} /></div>
 		{:else if stoppedToast}
 			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
+		{:else if reorganized}
+			<div class="dock dock--toast"><Toast text={reorganized.text} action={reorganized.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid(undefined); }} onclose={reorganized.busy ? undefined : () => reorganizeSaid(undefined)} /></div>
 		{/if}
 		{#if callAs && call.status !== 'closed' && !simple}
 			<div class="dock dock--call">

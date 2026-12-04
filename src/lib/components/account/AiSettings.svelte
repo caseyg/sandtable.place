@@ -18,11 +18,11 @@
 
 	let { choice, cooperativeReady, busy = false, firstTime = false, onsave }: Props = $props();
 
-	let on = $state<Record<AiFeature, boolean>>({ voice: false, naming: false, similar: false, pictures: false });
+	let on = $state<Record<AiFeature, boolean>>({ voice: false, naming: false, reorganize: false, similar: false, pictures: false });
 	let cooperative = $state(true);
 	// What was saved comes back into the form whenever it changes.
 	$effect(() => {
-		on = { voice: !!choice.voice, naming: !!choice.naming, similar: !!choice.similar, pictures: !!choice.pictures };
+		on = { voice: !!choice.voice, naming: !!choice.naming, reorganize: !!choice.reorganize, similar: !!choice.similar, pictures: !!choice.pictures };
 		// Cooperative unless corporate was chosen.
 		cooperative = choice.cooperative !== false;
 	});

@@ -160,18 +160,21 @@ export const PDF_PAGE_CHOICES: TableMenuItem[] = [
 ];
 
 /** What can be done to whatever is selected on a table, whatever kind of thing it is. */
-export type SelectionAction = 'duplicate' | 'delete' | 'front' | 'back' | 'group' | 'ungroup' | 'tags' | 'markdown';
+export type SelectionAction = 'duplicate' | 'delete' | 'front' | 'back' | 'group' | 'ungroup' | 'tags' | 'markdown' | 'reorganize';
 
 /** Which of the less common ones apply: grouping needs two things, ungrouping a group, tags something that has them (a post, a bookmark, a Readwise item). */
 export interface SelectionArrange {
 	tags?: boolean;
 	group?: boolean;
 	ungroup?: boolean;
+	/** Part of a mind map is selected and reorganizing notes is on: it can be set out again by a model (`$lib/reorganize`). */
+	reorganize?: boolean;
 }
 
 /** The selection bar's ⋯ menu, and the same rows in the right-click menu: tags, order, grouping, then copying it as an outline. */
 export function selectionMore(arrange: SelectionArrange = {}): TableMenuItem[] {
 	return [
+		...(arrange.reorganize ? [{ value: 'reorganize', label: 'Reorganize', detail: 'Sets the notes out again', icon: 'sparkle' as const, group: 'AI' }] : []),
 		...(arrange.tags ? [{ value: 'tags', label: 'Tags', icon: 'hash' as const }] : []),
 		{ value: 'front', label: 'Bring to front', icon: 'bring-front' },
 		{ value: 'back', label: 'Send to back', icon: 'send-back' },
