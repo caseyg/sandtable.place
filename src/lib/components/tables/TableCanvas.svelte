@@ -32,6 +32,8 @@
 		onready?: (api: TableApi) => void;
 		/** The canvas was right-clicked (or long-pressed) while editable: where, in the viewport. Whatever was under the pointer is selected by then. */
 		onmenu?: (point: { x: number; y: number }) => void;
+		/** The bare table was tapped with nothing selected, while editable: where, in the viewport; null when what it opened should close. */
+		ontap?: (point: { x: number; y: number } | null) => void;
 		/** Someone else's view is being followed: their color, drawn round the canvas for as long as it is. */
 		following?: string;
 		/** tldraw's key for this site, as the server has it (`siteLicenseKey`); the key baked into the build otherwise. */
@@ -39,7 +41,7 @@
 		class?: string;
 	}
 
-	let { document, editable = false, embedded = false, keeper, table, onchange, onready, onmenu, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
+	let { document, editable = false, embedded = false, keeper, table, onchange, onready, onmenu, ontap, following, licenseKey: siteKey = TLDRAW_LICENSE_KEY, class: className = '' }: Props = $props();
 
 	let host: HTMLDivElement;
 	let api: TableApi | undefined;
@@ -107,6 +109,7 @@
 						licenseKey: tldrawLicenseKey(location.hostname, TLDRAW_PREVIEW_LICENSE_KEY, siteKey),
 						onChange: (next: () => unknown) => onchange?.(next),
 						onMenu: (point: { x: number; y: number }) => menu(point),
+						onTap: (point: { x: number; y: number } | null) => ontap?.(point),
 						// The notice follows tldraw's own check of the key, not a guess from the host's name.
 						onLicense: (wanting: boolean) => (unlicensed = wanting),
 						onReady: (ready: TableApi) => {

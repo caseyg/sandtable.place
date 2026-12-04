@@ -33,6 +33,7 @@
 	const wikiHref = () => null;
 	import SimpleBar from '$lib/components/tables/SimpleBar.svelte';
 	import SimpleHalo from '$lib/components/tables/SimpleHalo.svelte';
+	import QuickAdd, { type QuickAddKind } from '$lib/components/tables/QuickAdd.svelte';
 	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type Table, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { canShareSound, SharedSound } from '$lib/shared-sound.svelte';
@@ -258,6 +259,7 @@
 
 	function showAdding(next: boolean) {
 		adding = next;
+		if (!next) addAt = undefined;
 		remember();
 	}
 
@@ -284,8 +286,31 @@
 
 	/** Adds from the picker, beside the block it was opened for. A voice note's additions leave the selection where it is. */
 	function addListed(blocks: Block[], select = true, from?: string[], as?: LinkAs) {
-		api?.addBlocks(blocks, undefined, { near: source, select, ...(from?.length ? { linkFrom: from, linkAs: as } : {}), ...(blocks.length > 1 ? { columns: Math.min(blocks.length, 4) } : {}) });
+		// Opened from the quick-add ring: the first thing added goes where the table was tapped.
+		const at = addAt;
+		addAt = undefined;
+		api?.addBlocks(blocks, at, { near: source, select, ...(at ? { page: true } : {}), ...(from?.length ? { linkFrom: from, linkAs: as } : {}), ...(blocks.length > 1 ? { columns: Math.min(blocks.length, 4) } : {}) });
 		hold();
+	}
+
+	/** The quick-add ring (`QuickAdd`), open where the bare table was tapped with nothing selected. */
+	let quickAt = $state<{ x: number; y: number } | null>(null);
+	/** Where on the table the Add menu, opened from the ring for a link, sets down what is added next. */
+	let addAt: { x: number; y: number } | undefined;
+	/** What the Add menu's search box holds: the ring sets it when a search is begun by typing. */
+	let pickerQuery = $state('');
+	function quickPick(kind: QuickAddKind, typed?: string) {
+		const at = quickAt;
+		quickAt = null;
+		if (!at || !api) return;
+		if (kind === 'text' || kind === 'note') return api.write(kind, at);
+		addAt = api.tablePoint(at.x, at.y) ?? undefined;
+		if (kind === 'recent') return showRecent();
+		// Nothing is selected, so Add opens to search, with the cursor in the box: a link can be pasted there.
+		pickerTab = 'site';
+		if (typed !== undefined) pickerQuery = typed;
+		if (adding) picker?.focusSearch();
+		else add();
 	}
 
 	/**
@@ -1503,7 +1528,7 @@
 		<p class="missing">There’s no table at this address. <a href={listHref}>See all tables</a>.</p>
 	{:else if session}
 		{#key guest}
-			<TableCanvas {document} {editable} licenseKey={data.tldrawKey} following={following ? here.cursors[following]?.color : undefined} keeper={session?.mode === 'owner' ? session.csrf : undefined} table={openedId} {onchange} {onready} onmenu={(point) => { if (history) return; lookAgain(); void contextMenu?.openAt(point); }} />
+			<TableCanvas {document} {editable} licenseKey={data.tldrawKey} following={following ? here.cursors[following]?.color : undefined} keeper={session?.mode === 'owner' ? session.csrf : undefined} table={openedId} {onchange} {onready} onmenu={(point) => { if (history) return; quickAt = null; lookAgain(); void contextMenu?.openAt(point); }} ontap={(point) => (quickAt = working ? point : null)} />
 		{/key}
 		{#if working}
 			<TableContextMenu
@@ -1658,6 +1683,9 @@
 		{#if working && bars !== 'none' && !simple}
 			<div class="dock dock--keys"><MindMapHelp active={view.mindMap} bind:open={mindKeys} /></div>
 		{/if}
+		{#if working && quickAt}
+			<QuickAdd at={quickAt} recent={!!session.user && !!recent} onpick={quickPick} onclose={() => (quickAt = null)} />
+		{/if}
 		{#if working && adding}
 			<!-- One picker in two places: a menu over the table, or a sidebar the table makes room for. It keeps what it was showing when it moves. -->
 			<div class={pinned ? 'sidebar' : 'dock dock--picker'} data-covers={pinned ? undefined : 'top-right'}>
@@ -1683,6 +1711,7 @@
 					onpin={pin}
 					{prefer}
 					bind:tab={pickerTab}
+					bind:query={pickerQuery}
 					numbered={voice.listening && voice.commands}
 					onlisted={(blocks, busy) => (listed = { blocks, busy })}
 					onadd={(blocks) => addListed(blocks)}
