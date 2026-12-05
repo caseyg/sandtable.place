@@ -49,7 +49,8 @@
 	import { VOICE_LISTEN_PATH, VOICE_REFINE_PATH } from '$lib/voice-notes';
 	import { TranscriptKeeper } from '$lib/transcript-keeper.svelte';
 	import { SUMMARY_PATH, transcriptSummarizer } from '$lib/transcript';
-	import { REORGANIZE_MAX, REORGANIZE_PATH, reorganizeChanges, reorganizeParts, sectionReorganizer, treeSorter, type ReorganizeRequest } from '$lib/reorganize';
+	import { REORGANIZE_MAX, REORGANIZE_PATH, reorganizeChanges, reorganizeEach, sectionReorganizer, sortParts, treeSorter, type ReorganizeLine, type ReorganizeRequest, type Revise, type SortTree } from '$lib/reorganize';
+	import ReorganizeReview from '$lib/components/tables/ReorganizeReview.svelte';
 	import type { TranscriptView } from '$lib/components/tables/canvas/transcriptBlocks';
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
@@ -1322,69 +1323,156 @@
 	}
 
 	/**
-	 * Reorganize (`$lib/reorganize`): the selected part of a mind map sent to a model, its outline
-	 * applied as one change, and a toast to say so with Undo. Casey, 2026-12-04: "re-organize a
-	 * section by selecting it and having inference run over it". More than one question takes (a
-	 * whole table: "I want to be able to reorganize the whole table at once") goes in parts, each
-	 * shown as it lands so the notes can be watched moving, with Stop while it runs and one Undo.
+	 * Reorganize (`$lib/reorganize`): the selected part of a mind map sent to a model, and its outline
+	 * shown on the table for review. Casey, 2026-12-04: "re-organize a section by selecting it and
+	 * having inference run over it". More than one question takes (a whole table: "I want to be able
+	 * to reorganize the whole table at once") goes in parts, each shown as it lands so the notes can
+	 * be watched moving, with Stop while it runs. Then "after it thinks for a minute, you can give
+	 * feedback and maybe even see a preview": every answer waits to be kept, undone, or changed by
+	 * saying how (the model is asked again), and a whole table waits once its trees are sorted.
 	 */
 	const reorganizeSection = sectionReorganizer(() => session?.csrf ?? '', `${REORGANIZE_PATH}?table=${encodeURIComponent(openedId)}`);
 	const sortTrees = treeSorter(() => session?.csrf ?? '', `${REORGANIZE_PATH}?table=${encodeURIComponent(openedId)}`);
 	let reorganizing: AbortController | undefined;
 	const canReorganize = $derived(editable && !limited && !!session?.user && !!data.ai?.reorganize);
-	let reorganized = $state<{ text: string; undo?: boolean; busy?: boolean; stop?: boolean }>();
+	interface ReorganizeView {
+		text: string;
+		busy?: boolean;
+		/** Keep or Continue, with Undo and feedback; left out, only a note to close. */
+		primary?: string;
+		onprimary?: () => void;
+		onundo?: () => void;
+		onfeedback?: (said: string) => void;
+	}
+	let reorganized = $state<ReorganizeView>();
 	let reorganizeGone: ReturnType<typeof setTimeout> | undefined;
-	function reorganizeSaid(said: { text: string; undo?: boolean; busy?: boolean; stop?: boolean } | undefined) {
+	function reorganizeSaid(said: ReorganizeView | undefined) {
 		clearTimeout(reorganizeGone);
 		reorganized = said;
-		if (said && !said.busy) reorganizeGone = setTimeout(() => (reorganized = undefined), 20_000);
+		// A note goes by itself; a review waits.
+		if (said && !said.busy && !said.primary && !said.onundo) reorganizeGone = setTimeout(() => (reorganized = undefined), 20_000);
 	}
+	const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+	/** Something shown for review, undone: back to where it began, nothing before. */
+	function reorganizeUndo(mark: string | undefined, text = 'Undone: the notes are back as they were.') {
+		if (mark) api?.revertTo(mark);
+		reorganizeSaid({ text });
+	}
+
 	async function reorganize(all = false) {
 		const canvas = api;
 		if (!canvas || reorganized?.busy) return;
 		const request = canvas.readSection({ all });
 		if (!request) return reorganizeSaid({ text: all ? 'There aren’t two notes on this table to reorganize.' : 'Select two notes or more of a mind map to reorganize.' });
 		if (request.notes.length > REORGANIZE_MAX) return reorganizeInParts(request);
-		reorganizeSaid({ text: `Reorganizing ${request.notes.length} notes…`, busy: true });
-		try {
-			const answer = await reorganizeSection(request);
-			if (!reorganizeChanges(request, answer.lines)) return reorganizeSaid({ text: 'These notes are already in good order: nothing changed.' });
-			const made = canvas.applySection(request, answer.lines);
-			if (!made) return reorganizeSaid({ text: 'Some of those notes changed meanwhile, so nothing was moved. Try again.' });
-			reorganizeSaid({ text: `Reorganized ${request.notes.length} notes${made.length ? `, with ${made.length} new heading${made.length === 1 ? '' : 's'}` : ''}.`, undo: true });
-		} catch (error) {
-			reorganizeSaid({ text: String((error as Error)?.message ?? error).slice(0, 200) });
-		}
+		return reorganizeOnce(request);
 	}
 
-	/** More notes than one question takes: sorted by subject, then a subject at a time, each shown as it lands (`reorganizeParts`). */
-	async function reorganizeInParts(request: ReorganizeRequest) {
+	/** One question: answered, shown, and kept, undone, or asked again with what was said. */
+	async function reorganizeOnce(request: ReorganizeRequest, revise?: Revise) {
 		const canvas = api!;
 		const count = request.notes.length;
 		const stop = new AbortController();
 		reorganizing = stop;
-		let changed = false;
-		reorganizeSaid({ text: `Reorganizing ${count} notes: sorting them by subject…`, busy: true, stop: true });
+		reorganizeSaid({ text: revise ? `Asking again: “${revise.feedback}”…` : `Reorganizing ${count} notes…`, busy: true });
 		try {
-			const result = await reorganizeParts(request, {
-				sort: sortTrees,
-				ask: reorganizeSection,
-				apply: (part, lines, first) => {
-					const made = canvas.applySection(part, lines, { mark: first });
-					if (made) changed = true;
-					return made;
-				},
-				read: (id) => canvas.readTree(id),
-				progress: ({ stage, done, parts, subjects }) => reorganizeSaid({ text: stage === 'sorting' ? `Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${subjects} subject${subjects === 1 ? '' : 's'}: ${done} of ${parts} done…`, busy: true, stop: true }),
-				signal: stop.signal
+			const answer = await reorganizeSection(request, stop.signal, revise);
+			if (!reorganizeChanges(request, answer.lines)) return reorganizeSaid({ text: revise ? 'It answered with the notes as they were, so nothing changed.' : 'These notes are already in good order: nothing changed.' });
+			const mark = canvas.mark('reorganize');
+			const made = canvas.applySection(request, answer.lines, { mark: false });
+			if (!made) return reorganizeSaid({ text: 'Some of those notes changed meanwhile, so nothing was moved. Try again.' });
+			reorganizeSaid({
+				text: `Reorganized ${plural(count, 'note')}${made.length ? `, with ${plural(made.length, 'new heading')}` : ''}. Keep it?`,
+				primary: 'Keep',
+				onprimary: () => reorganizeSaid(undefined),
+				onundo: () => reorganizeUndo(mark),
+				onfeedback: (said) => {
+					canvas.revertTo(mark);
+					void reorganizeOnce(request, { feedback: said, previous: answer.lines });
+				}
 			});
-			const left = result.failed ? ` ${result.failed} part${result.failed === 1 ? '' : 's'} couldn’t be done and ${result.failed === 1 ? 'was' : 'were'} left as ${result.failed === 1 ? 'it was' : 'they were'}.` : '';
-			reorganizeSaid(result.changed
-				? { text: `Reorganized ${count} notes into ${result.subjects} subject${result.subjects === 1 ? '' : 's'}${result.headings ? `, with ${result.headings} new heading${result.headings === 1 ? '' : 's'}` : ''}.${left}`, undo: true }
-				: { text: left ? `Nothing was moved.${left}` : 'These notes are already in good order: nothing changed.' });
 		} catch (error) {
-			if (stop.signal.aborted) reorganizeSaid({ text: changed ? 'Stopped. What was reorganized so far stays, and Undo takes it all back.' : 'Stopped before anything moved.', undo: changed });
-			else reorganizeSaid({ text: String((error as Error)?.message ?? error).slice(0, 200), undo: changed });
+			reorganizeSaid({ text: stop.signal.aborted ? 'Stopped before anything moved.' : String((error as Error)?.message ?? error).slice(0, 200) });
+		} finally {
+			reorganizing = undefined;
+		}
+	}
+
+	/** The parts' calls to the canvas and the Worker; what was said goes with every question. */
+	function partsRun(stop: AbortController, count: number, revise?: Revise) {
+		const canvas = api!;
+		return {
+			sort: (trees: SortTree[], signal?: AbortSignal) => sortTrees(trees, signal, revise),
+			ask: (part: ReorganizeRequest, signal?: AbortSignal) => reorganizeSection(part, signal, revise ? { feedback: revise.feedback } : undefined),
+			apply: (part: ReorganizeRequest, lines: ReorganizeLine[]) => canvas.applySection(part, lines, { mark: false }),
+			read: (id: string) => canvas.readTree(id),
+			progress: ({ stage, done, parts, subjects }: { stage: 'sorting' | 'parts'; done: number; parts: number; subjects: number }) =>
+				reorganizeSaid({ text: stage === 'sorting' ? `${revise ? `Asking again: “${revise.feedback}”. ` : ''}Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${plural(subjects, 'subject')}: ${done} of ${parts} done…`, busy: true }),
+			signal: stop.signal
+		};
+	}
+
+	/** More notes than one question takes: sorted by subject and shown, to carry on, undo or change; then a subject at a time, each shown as it lands. */
+	async function reorganizeInParts(request: ReorganizeRequest, revise?: Revise) {
+		const canvas = api!;
+		const count = request.notes.length;
+		const stop = new AbortController();
+		reorganizing = stop;
+		// Marked as the first change is made, so what is done meanwhile, while the model thinks, isn't taken back with it.
+		let mark: string | undefined;
+		const run = partsRun(stop, count, revise);
+		try {
+			const sorted = await sortParts(request, { ...run, apply: (part, lines) => { mark ??= canvas.mark('reorganize'); return run.apply(part, lines); } });
+			if (!sorted.changed || !mark) return reorganizeSubjects(request, sorted.tops);
+			const start = mark;
+			reorganizeSaid({
+				text: `Sorted ${count} notes into ${plural(sorted.subjects, 'subject')}. Next, each subject is reorganized inside.`,
+				primary: 'Continue',
+				onprimary: () => void reorganizeSubjects(request, sorted.tops, start),
+				onundo: () => reorganizeUndo(start),
+				onfeedback: (said) => {
+					canvas.revertTo(start);
+					void reorganizeInParts(request, { feedback: said, previous: sorted.groups });
+				}
+			});
+		} catch (error) {
+			if (mark) canvas.revertTo(mark);
+			reorganizeSaid({ text: stop.signal.aborted ? 'Stopped before anything moved.' : String((error as Error)?.message ?? error).slice(0, 200) });
+		} finally {
+			if (reorganizing === stop) reorganizing = undefined;
+		}
+	}
+
+	/** The second step of a run in parts; Undo goes back to before the sorting, and what was said asks again for this step only. */
+	async function reorganizeSubjects(request: ReorganizeRequest, tops: string[], start?: string, feedback?: string) {
+		const canvas = api!;
+		const count = request.notes.length;
+		const stop = new AbortController();
+		reorganizing = stop;
+		let step: string | undefined;
+		let shown = false;
+		const run = partsRun(stop, count, feedback ? { feedback } : undefined);
+		try {
+			const result = await reorganizeEach(tops, { ...run, apply: (part, lines) => { step ??= canvas.mark('reorganize subjects'); const made = run.apply(part, lines); if (made) shown = true; return made; } });
+			if (!step) return reorganizeSaid(start ? { text: `Sorted ${count} notes by subject; inside each, they were already in good order. Keep it?`, primary: 'Keep', onprimary: () => reorganizeSaid(undefined), onundo: () => reorganizeUndo(start) } : { text: 'These notes are already in good order: nothing changed.' });
+			const back = start ?? step;
+			const left = result.failed ? ` ${plural(result.failed, 'part')} couldn’t be done and ${result.failed === 1 ? 'was' : 'were'} left as ${result.failed === 1 ? 'it was' : 'they were'}.` : '';
+			reorganizeSaid({
+				text: `Reorganized ${count} notes in ${plural(result.subjects, 'subject')}${result.headings ? `, with ${plural(result.headings, 'new heading')} inside them` : ''}.${left} Keep it?`,
+				primary: 'Keep',
+				onprimary: () => reorganizeSaid(undefined),
+				onundo: () => reorganizeUndo(back),
+				onfeedback: (said) => {
+					canvas.revertTo(step!);
+					void reorganizeSubjects(request, tops, start, said);
+				}
+			});
+		} catch (error) {
+			const stopped = stop.signal.aborted;
+			reorganizeSaid({
+				text: stopped ? (shown ? 'Stopped. What was reorganized so far is shown. Keep it?' : start ? 'Stopped. The notes are sorted by subject. Keep that?' : 'Stopped before anything moved.') : String((error as Error)?.message ?? error).slice(0, 200),
+				...(start || step ? { primary: 'Keep', onprimary: () => reorganizeSaid(undefined), onundo: () => reorganizeUndo(start ?? step) } : {})
+			});
 		} finally {
 			reorganizing = undefined;
 		}
@@ -1823,7 +1911,7 @@
 		{:else if stoppedToast}
 			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
 		{:else if reorganized}
-			<div class="dock dock--toast"><Toast text={reorganized.text} action={reorganized.stop ? 'Stop' : reorganized.undo ? 'Undo' : undefined} onaction={() => { if (reorganized?.stop) return void reorganizing?.abort(); api?.undo(); reorganizeSaid(undefined); }} onclose={reorganized.busy ? undefined : () => reorganizeSaid(undefined)} /></div>
+			<div class="dock dock--toast"><ReorganizeReview text={reorganized.text} busy={reorganized.busy} primary={reorganized.primary} onprimary={reorganized.onprimary} onundo={reorganized.onundo} onfeedback={reorganized.onfeedback} onstop={() => reorganizing?.abort()} onclose={reorganized.primary ? undefined : () => reorganizeSaid(undefined)} /></div>
 		{/if}
 		{#if callAs && call.status !== 'closed' && !simple}
 			<div class="dock dock--call">

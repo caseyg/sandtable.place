@@ -246,8 +246,8 @@ export function reorganizeChanges(request: ReorganizeRequest, lines: ReorganizeL
 
 /** Asks the Worker to reorganize a section (`POST REORGANIZE_PATH?table=`); throws, in words to show, when it can't. */
 export function sectionReorganizer(csrf: () => string | Promise<string>, path: string) {
-	return async (request: ReorganizeRequest, signal?: AbortSignal): Promise<ReorganizeAnswer> => {
-		const response = await fetch(path, { method: 'POST', credentials: 'same-origin', signal, headers: { 'content-type': 'application/json', 'x-csrf-token': await csrf() }, body: JSON.stringify(request) });
+	return async (request: ReorganizeRequest, signal?: AbortSignal, revise?: Revise): Promise<ReorganizeAnswer> => {
+		const response = await fetch(path, { method: 'POST', credentials: 'same-origin', signal, headers: { 'content-type': 'application/json', 'x-csrf-token': await csrf() }, body: JSON.stringify({ ...request, ...(revise ? { revise } : {}) }) });
 		if (response.status === 403) throw new Error('Reorganizing notes is off for you or for someone on this table. It can be turned on under AI on your account page.');
 		const body = (await response.json().catch(() => null)) as (ReorganizeAnswer & { error?: string }) | null;
 		if (!response.ok || !Array.isArray(body?.lines)) throw new Error(body?.error || 'The notes couldn’t be reorganized just now.');
@@ -457,32 +457,40 @@ export interface PartsResult {
 /** Parts asked about at once: the canvas changes as each lands, and the Worker isn't asked too much at a time. */
 const AT_ONCE = 2;
 
-/** Reorganizes more notes than one question takes, in parts, each applied as it lands (see above). */
-export async function reorganizeParts(request: ReorganizeRequest, run: PartsRun): Promise<PartsResult> {
-	const result: PartsResult = { changed: false, headings: 0, parts: 0, failed: 0, subjects: 0 };
-	const apply = (part: ReorganizeRequest, lines: ReorganizeLine[]) => {
-		const made = run.apply(part, lines, !result.changed);
-		if (!made) return null;
-		result.changed = true;
-		result.headings += made.length;
-		return made;
-	};
+/** What the first step left: the trees under their subjects, and what to reorganize next (each subject's top note, or each tree's). */
+export interface SortedParts {
+	groups: SortGroup[];
+	tops: string[];
+	changed: boolean;
+	headings: number;
+	subjects: number;
+}
+
+/** The first step: the trees sorted by subject and moved under their headings on the canvas (`run.apply` with `first`). */
+export async function sortParts(request: ReorganizeRequest, run: Pick<PartsRun, 'sort' | 'apply' | 'progress' | 'signal'>): Promise<SortedParts> {
 	const trees = treesOf(request);
-	let tops = trees.map((tree) => tree.id);
-	if (trees.length >= 2) {
-		run.progress({ stage: 'sorting', done: 0, parts: 0, subjects: 0 });
-		const sorted = trees.slice(0, SORT_MAX);
-		const groups = [...(await run.sort(sorted, run.signal)), ...trees.slice(SORT_MAX).map((tree) => ({ trees: [tree.id] }))];
-		run.signal?.throwIfAborted();
-		const lines = groupedLines(request, groups);
-		if (lines && reorganizeChanges(request, lines)) {
-			const made = apply(request, lines);
-			if (!made) throw new Error('Some of those notes changed meanwhile, so nothing was moved. Try again.');
-			const named = new Map(lines.filter((line) => line.text !== undefined).map((line, index) => [line.id, made[index]]));
-			tops = lines.filter((line) => line.under === null).map((line) => named.get(line.id) ?? line.id);
-		}
-	}
-	// Each subject on its own, the biggest split; read again from the canvas when its turn comes.
+	const sorted: SortedParts = { groups: trees.map((tree) => ({ trees: [tree.id] })), tops: trees.map((tree) => tree.id), changed: false, headings: 0, subjects: trees.length };
+	if (trees.length < 2) return sorted;
+	run.progress({ stage: 'sorting', done: 0, parts: 0, subjects: 0 });
+	const groups = [...(await run.sort(trees.slice(0, SORT_MAX), run.signal)), ...trees.slice(SORT_MAX).map((tree) => ({ trees: [tree.id] }))];
+	run.signal?.throwIfAborted();
+	sorted.groups = groups;
+	sorted.subjects = groups.length;
+	const lines = groupedLines(request, groups);
+	if (!lines || !reorganizeChanges(request, lines)) return sorted;
+	const made = run.apply(request, lines, true);
+	if (!made) throw new Error('Some of those notes changed meanwhile, so nothing was moved. Try again.');
+	const named = new Map(lines.filter((line) => line.text !== undefined).map((line, index) => [line.id, made[index]]));
+	sorted.tops = lines.filter((line) => line.under === null).map((line) => named.get(line.id) ?? line.id);
+	sorted.changed = true;
+	sorted.headings = made.length;
+	return sorted;
+}
+
+/** The second step: each subject reorganized on its own, two at a time, the biggest split, each applied as it lands. */
+export async function reorganizeEach(tops: string[], run: PartsRun, first = true): Promise<PartsResult> {
+	const result: PartsResult = { changed: false, headings: 0, parts: 0, failed: 0, subjects: 0 };
+	// Each subject read again from the canvas when its turn comes.
 	const subjects = tops.map((id) => ({ id, size: run.read(id)?.notes.length ?? 0 })).filter((one) => one.size >= 2);
 	result.subjects = subjects.length;
 	result.parts = subjects.reduce((sum, one) => sum + Math.ceil(one.size / REORGANIZE_MAX), 0);
@@ -493,20 +501,26 @@ export async function reorganizeParts(request: ReorganizeRequest, run: PartsRun)
 		for (let subject = queue.shift(); subject; subject = queue.shift()) {
 			const now = run.read(subject.id);
 			const parts = now ? splitPart(now) : [];
+			// A subject split more ways than counted: the count grows to match.
+			result.parts += Math.max(0, parts.length - Math.ceil(subject.size / REORGANIZE_MAX));
 			for (const part of parts) {
 				run.signal?.throwIfAborted();
 				try {
 					const answer = await run.ask(part, run.signal);
 					run.signal?.throwIfAborted();
-					if (reorganizeChanges(part, answer.lines) && !apply(part, answer.lines)) result.failed++;
+					if (reorganizeChanges(part, answer.lines)) {
+						const made = run.apply(part, answer.lines, first && !result.changed);
+						if (made) {
+							result.changed = true;
+							result.headings += made.length;
+						} else result.failed++;
+					}
 				} catch (error) {
 					if (run.signal?.aborted) throw error;
 					result.failed++;
 				}
 				run.progress({ stage: 'parts', done: ++done, parts: Math.max(result.parts, done), subjects: result.subjects });
 			}
-			// A subject split more ways than counted: the count grows to match.
-			if (parts.length > Math.ceil(subject.size / REORGANIZE_MAX)) result.parts += parts.length - Math.ceil(subject.size / REORGANIZE_MAX);
 		}
 	};
 	await Promise.all(Array.from({ length: AT_ONCE }, worker));
@@ -514,10 +528,82 @@ export async function reorganizeParts(request: ReorganizeRequest, run: PartsRun)
 	return result;
 }
 
+/** Reorganizes more notes than one question takes, in parts, each applied as it lands (see above): both steps, one after the other. */
+export async function reorganizeParts(request: ReorganizeRequest, run: PartsRun): Promise<PartsResult> {
+	const sorted = await sortParts(request, run);
+	const result = await reorganizeEach(sorted.tops, run, !sorted.changed);
+	return { ...result, changed: result.changed || sorted.changed, headings: result.headings + sorted.headings };
+}
+
+/*
+ * Asking again. Casey, 2026-12-04: "after it thinks for a minute, you can give feedback and maybe
+ * even see a preview". What the model answered is shown on the canvas, to keep, undo, or say what
+ * to change: then it is undone and the model asked again, with its last answer and what was said.
+ */
+
+/** What was said about the last answer, and that answer: an outline's lines, or the trees' subjects. */
+export interface Revise {
+	feedback: string;
+	previous?: ReorganizeLine[] | SortGroup[];
+}
+
+/** Feedback as sent from a browser: a sentence or a few, and the answer it is about. */
+export function cleanRevise(body: unknown): Revise | undefined {
+	const data = (body as { revise?: unknown } | null)?.revise as { feedback?: unknown; previous?: unknown } | undefined;
+	const feedback = words(data?.feedback).slice(0, 600);
+	if (!feedback) return undefined;
+	const previous = Array.isArray(data?.previous) ? data.previous.slice(0, REORGANIZE_TABLE_MAX) : undefined;
+	if (!previous?.length) return { feedback };
+	if (previous.every((one) => Array.isArray(one?.trees))) {
+		return { feedback, previous: previous.map((one) => ({ ...(typeof one.heading === 'string' && words(one.heading) ? { heading: words(one.heading).slice(0, 60) } : {}), trees: one.trees.filter((id: unknown) => typeof id === 'string' && ID.test(id.replace(/^shape:/, ''))).map((id: string) => id.replace(/^shape:/, '')) })) };
+	}
+	return {
+		feedback,
+		previous: previous.flatMap((one): ReorganizeLine[] => {
+			const id = typeof one?.id === 'string' ? one.id.replace(/^shape:/, '') : '';
+			const under = typeof one?.under === 'string' ? one.under.replace(/^shape:/, '') : null;
+			if (!ID.test(id) || (under !== null && !ID.test(under))) return [];
+			return [{ id, under, ...(typeof one.text === 'string' && words(one.text) ? { text: words(one.text).slice(0, 60) } : {}) }];
+		})
+	};
+}
+
+/** The user's question, with the last answer and what was said about it after it. `short` names each id as the model knows it. */
+function revised(user: string, revise: Revise | undefined, previous: string): string {
+	if (!revise) return user;
+	const last = previous ? `\n\nYour last answer was:\n${previous}` : '';
+	return `${user}${last}\n\nThe person looked at ${previous ? 'it' : 'your answer'} on their table and said: "${revise.feedback}"\nReply again in the same form, the whole of it, changed as they ask.`;
+}
+
+/** The question for reorganizing, asked again with feedback when there is some. */
+export function revisePrompt(request: ReorganizeRequest, revise?: Revise): { system: string; user: string; ids: Map<string, string> } {
+	const asked = reorganizePrompt(request);
+	const lines = (revise?.previous ?? []) as ReorganizeLine[];
+	if (!revise || !lines.length || 'trees' in (lines[0] as object)) return { ...asked, user: revised(asked.user, revise, '') };
+	const short = new Map([...asked.ids].map(([one, real]) => [real, one]));
+	const depth = new Map<string, number>();
+	const outline = lines.map((line) => {
+		const level = line.under === null ? 0 : (depth.get(line.under) ?? 0) + 1;
+		depth.set(line.id, level);
+		return `${'  '.repeat(level)}- ${line.text !== undefined ? `+: ${line.text}` : `${short.get(line.id) ?? line.id}`}`;
+	});
+	return { ...asked, user: revised(asked.user, revise, outline.join('\n')) };
+}
+
+/** The question for sorting, asked again with feedback when there is some. */
+export function reviseSortPrompt(trees: SortTree[], revise?: Revise): { system: string; user: string; ids: Map<string, string> } {
+	const asked = sortPrompt(trees);
+	const groups = (revise?.previous ?? []) as SortGroup[];
+	if (!revise || !groups.length || !('trees' in (groups[0] as object))) return { ...asked, user: revised(asked.user, revise, '') };
+	const short = new Map([...asked.ids].map(([one, real]) => [real, one]));
+	const outline = groups.flatMap((group) => group.heading ? [`- +: ${group.heading}`, ...group.trees.map((id) => `  - ${short.get(id) ?? id}`)] : group.trees.map((id) => `- ${short.get(id) ?? id}`));
+	return { ...asked, user: revised(asked.user, revise, outline.join('\n')) };
+}
+
 /** Asks the Worker to sort trees by subject (`POST REORGANIZE_PATH?table=` with `{ trees }`). */
 export function treeSorter(csrf: () => string | Promise<string>, path: string) {
-	return async (trees: SortTree[], signal?: AbortSignal): Promise<SortGroup[]> => {
-		const response = await fetch(path, { method: 'POST', credentials: 'same-origin', signal, headers: { 'content-type': 'application/json', 'x-csrf-token': await csrf() }, body: JSON.stringify({ trees }) });
+	return async (trees: SortTree[], signal?: AbortSignal, revise?: Revise): Promise<SortGroup[]> => {
+		const response = await fetch(path, { method: 'POST', credentials: 'same-origin', signal, headers: { 'content-type': 'application/json', 'x-csrf-token': await csrf() }, body: JSON.stringify({ trees, ...(revise ? { revise } : {}) }) });
 		if (response.status === 403) throw new Error('Reorganizing notes is off for you or for someone on this table. It can be turned on under AI on your account page.');
 		const body = (await response.json().catch(() => null)) as { groups?: SortGroup[]; error?: string } | null;
 		if (!response.ok || !Array.isArray(body?.groups)) throw new Error(body?.error || 'The notes couldn’t be sorted just now.');

@@ -28,7 +28,8 @@
 	import TableSelectionBar from './TableSelectionBar.svelte';
 	import Toast from '../ui/Toast.svelte';
 	import { PLANNING_CALL, scriptedPart, scriptedReorganize, scriptedSort } from '$lib/storybook/reorganize';
-	import { reorganizeParts } from '$lib/reorganize';
+	import { reorganizeEach, sortParts, type Revise } from '$lib/reorganize';
+	import ReorganizeReview from './ReorganizeReview.svelte';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -158,25 +159,43 @@
 		setTimeout(() => api?.zoomToFit(), 400);
 	}
 
-	/** The whole table in parts: its trees sorted by subject first, then each subject, each shown as it lands. */
-	async function reorganizeTableStory() {
+	/**
+	 * The whole table in parts, reviewed as the page does it: its trees sorted by subject and shown,
+	 * to carry on, undo, or say what to change (asked again); then each subject in turn, as it
+	 * lands, and a last look to keep or undo.
+	 */
+	let review = $state<{ text: string; busy?: boolean; primary?: string; onprimary?: () => void; onundo?: () => void; onfeedback?: (said: string) => void }>();
+	async function reorganizeTableStory(revise?: Revise) {
 		const request = api?.readSection({ all: true });
 		const canvas = api;
 		if (!canvas || !request) return;
 		const count = request.notes.length;
-		reorganizeSaid = { text: `Reorganizing ${count} notes: sorting them by subject…` };
-		const result = await reorganizeParts(request, {
-			sort: scriptedSort,
-			ask: scriptedPart(request),
-			apply: (part, lines, first) => {
-				const made = canvas.applySection(part, lines, { mark: first });
-				setTimeout(() => canvas.zoomToFit(), 400);
-				return made;
-			},
-			read: (id) => canvas.readTree(id),
-			progress: ({ stage, done, parts, subjects }) => (reorganizeSaid = { text: stage === 'sorting' ? `Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${subjects} subjects: ${done} of ${parts} done…` })
+		let mark: string | undefined;
+		const fit = () => setTimeout(() => canvas.zoomToFit(), 400);
+		const progress = ({ stage, done, parts, subjects }: { stage: string; done: number; parts: number; subjects: number }) =>
+			(review = { text: stage === 'sorting' ? `${revise ? `Asking again: “${revise.feedback}”. ` : ''}Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${subjects} subjects: ${done} of ${parts} done…`, busy: true });
+		const sorted = await sortParts(request, {
+			sort: (trees, signal) => scriptedSort(trees, signal, revise),
+			apply: (part, lines) => { mark ??= canvas.mark('reorganize'); fit(); return canvas.applySection(part, lines, { mark: false }); },
+			progress
 		});
-		reorganizeSaid = { text: `Reorganized ${count} notes into ${result.subjects} subjects, with ${result.headings} new headings.`, undo: true };
+		const start = mark!;
+		review = {
+			text: `Sorted ${count} notes into ${sorted.subjects} subjects. Next, each subject is reorganized inside.`,
+			primary: 'Continue',
+			onundo: () => { canvas.revertTo(start); review = undefined; fit(); },
+			onfeedback: (said) => { canvas.revertTo(start); void reorganizeTableStory({ feedback: said, previous: sorted.groups }); },
+			onprimary: async () => {
+				const result = await reorganizeEach(sorted.tops, {
+					sort: scriptedSort,
+					ask: scriptedPart(request),
+					apply: (part, lines) => { fit(); return canvas.applySection(part, lines, { mark: false }); },
+					read: (id) => canvas.readTree(id),
+					progress
+				});
+				review = { text: `Reorganized ${count} notes in ${result.subjects} subjects. Keep it?`, primary: 'Keep', onprimary: () => (review = undefined), onundo: () => { canvas.revertTo(start); review = undefined; fit(); } };
+			}
+		};
 	}
 
 	async function oncallnotesready(ready: TableApi) {
@@ -937,9 +956,9 @@ Each morning starts with a short demo, then people work on their own sites.
 <Story asChild name="Reorganize the whole table in parts">
 	<div class="frame tall">
 		<TableCanvas document={null} editable onready={onreorganizeready} />
-		<div class="bar"><Button variant="primary" onclick={() => void reorganizeTableStory()}>Reorganize the whole table</Button></div>
-		{#if reorganizeSaid}
-			<div class="toast"><Toast text={reorganizeSaid.text} action={reorganizeSaid.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid = undefined; setTimeout(() => api?.zoomToFit(), 400); }} onclose={() => (reorganizeSaid = undefined)} /></div>
+		{#if !review}<div class="bar"><Button variant="primary" onclick={() => void reorganizeTableStory()}>Reorganize the whole table</Button></div>{/if}
+		{#if review}
+			<div class="toast"><ReorganizeReview {...review} onstop={() => {}} /></div>
 		{/if}
 		<TableControls
 			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}

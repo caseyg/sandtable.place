@@ -2,7 +2,7 @@ import type { RequestHandler } from './$types';
 import { userRequest } from '$lib/server/accounts/session';
 import { PRIVATE } from '$lib/server/tables-api';
 import { reorganizeSection, sortTrees } from '$lib/server/reorganize';
-import { cleanReorganize, cleanSort } from '$lib/reorganize';
+import { cleanReorganize, cleanRevise, cleanSort } from '$lib/reorganize';
 import { aiOf, aiOff, tableAi } from '$lib/server/ai-settings';
 
 export const prerender = false;
@@ -24,11 +24,13 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const own = await aiOf(env?.DB, viewer.id);
 	if (!table || !own.reorganize || !(await tableAi(env?.DB, table)).reorganize) return aiOff('reorganize', PRIVATE);
 	const body = await request.json().catch(() => null);
+	// Asked again: what the person said about the last answer, and that answer.
+	const revise = cleanRevise(body);
 	if (body && typeof body === 'object' && 'trees' in body) {
 		const trees = cleanSort(body);
 		if (!trees) return refuse('There are fewer than two trees to sort.', 400);
 		try {
-			const sorted = await sortTrees(env ?? {}, trees, request.signal, { cooperative: own.cooperative });
+			const sorted = await sortTrees(env ?? {}, trees, request.signal, { cooperative: own.cooperative, revise });
 			if (!sorted) return refuse('No model is set up here to reorganize notes.', 503);
 			return Response.json(sorted, { headers: PRIVATE });
 		} catch (error) {
@@ -39,7 +41,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const asked = cleanReorganize(body);
 	if (!asked) return refuse('Select two notes or more to reorganize.', 400);
 	try {
-		const answer = await reorganizeSection(env ?? {}, asked, request.signal, { cooperative: own.cooperative });
+		const answer = await reorganizeSection(env ?? {}, asked, request.signal, { cooperative: own.cooperative, revise });
 		if (!answer) return refuse('No model is set up here to reorganize notes.', 503);
 		return Response.json(answer, { headers: PRIVATE });
 	} catch (error) {

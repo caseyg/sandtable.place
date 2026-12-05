@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groupedLines, parseSort, reorganizeParts, sortPrompt, splitPart, treesOf, cleanSort, type ReorganizeRequest, type ReorganizeLine } from '../src/lib/reorganize';
+import { cleanRevise, cleanSort, groupedLines, parseSort, reorganizeParts, revisePrompt, reviseSortPrompt, sortPrompt, splitPart, treesOf, type ReorganizeLine, type ReorganizeRequest } from '../src/lib/reorganize';
 import { contextItems } from '../src/lib/table-menus';
 
 /** A made-up planning call mapped live: its subjects split across trees. */
@@ -132,5 +132,30 @@ describe('reorganizing in parts', () => {
 		const base = { selection: [], tool: 'select', canUndo: false, canRedo: false };
 		expect(contextItems({ ...base, reorganize: true }).some((item) => item.value === 'reorganize')).toBe(true);
 		expect(contextItems(base).some((item) => item.value === 'reorganize')).toBe(false);
+	});
+});
+
+describe('asking again with feedback', () => {
+	test('the last outline and what was said go with the question', () => {
+		const lines: ReorganizeLine[] = [{ id: 'new1', under: null, text: 'People' }, { id: 'robin', under: 'new1' }, { id: 'robinjob', under: 'robin' }];
+		const { user } = revisePrompt(call, { feedback: 'Put Sam with Robin', previous: lines });
+		expect(user).toContain('Your last answer was:\n- +: People\n  - n3\n    - n4');
+		expect(user).toContain('The person looked at it on their table and said: "Put Sam with Robin"');
+		// For a part of a whole table, only what was said.
+		expect(revisePrompt(call, { feedback: 'Fewer headings' }).user).toMatch(/said: "Fewer headings"\nReply again/);
+		expect(revisePrompt(call).user).not.toContain('said');
+	});
+
+	test('sorted subjects come back as the model wrote them', () => {
+		const trees = treesOf(call);
+		const { user } = reviseSortPrompt(trees, { feedback: 'Budget goes with the venue', previous: [{ heading: 'People', trees: ['people', 'robin'] }, { trees: ['budget'] }] });
+		expect(user).toContain('Your last answer was:\n- +: People\n  - t6\n  - t2\n- t3');
+	});
+
+	test('feedback is cleaned as it arrives, and left out when empty', () => {
+		expect(cleanRevise({ revise: { feedback: '  ' } })).toBeUndefined();
+		expect(cleanRevise({})).toBeUndefined();
+		expect(cleanRevise({ revise: { feedback: 'More  headings', previous: [{ id: 'shape:a', under: null, text: 'X' }, { id: 'bad id', under: null }, { id: 'b', under: 'a' }] } })).toEqual({ feedback: 'More headings', previous: [{ id: 'a', under: null, text: 'X' }, { id: 'b', under: 'a' }] });
+		expect(cleanRevise({ revise: { feedback: 'f', previous: [{ heading: 'H', trees: ['shape:a', 3] }] } })).toEqual({ feedback: 'f', previous: [{ heading: 'H', trees: ['a'] }] });
 	});
 });

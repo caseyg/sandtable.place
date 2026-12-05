@@ -238,6 +238,10 @@ export interface TableApi {
 	readSection(options?: { all?: boolean }): ReorganizeRequest | null;
 	/** The tree that hangs from one note, read the same way: a part of a whole table reorganized in parts. */
 	readTree(id: string): ReorganizeRequest | null;
+	/** A place in the table's history to go back to: what a reorganize shown for review is undone to. */
+	mark(name: string): string;
+	/** Takes back everything since that place (and nothing before it), as one undo would. */
+	revertTo(mark: string): void;
 	/** A model's outline of that part applied as one change to undo; answers the headings made, or null when the part changed meanwhile. */
 	applySection(request: ReorganizeRequest, lines: ReorganizeLine[], options?: { mark?: boolean }): string[] | null;
 	/**
@@ -658,6 +662,12 @@ function apiFor(editor: Editor): TableApi {
 		},
 		readSection: (options) => readSection(editor, options),
 		readTree: (id) => readTree(editor, id),
+		mark: (name) => editor.markHistoryStoppingPoint(name),
+		revertTo(mark) {
+			// What is still gliding lands first, so going back finds it where it was going.
+			landing?.();
+			editor.bailToMark(mark);
+		},
 		applySection: (request, lines, options) => applySection(editor, request, lines, {
 			tie: (editor, from, to) => void connect(editor, [{ from: short(from), to: short(to) }]),
 			setOut: (editor, id) => void setOutTreeOf(editor, id, layOutTree),

@@ -4,7 +4,7 @@
  * the outline Workers AI's gpt-oss-120b answered for them with `REORGANIZE_SYSTEM` on 2026-12-04
  * (ids only; the model also wrote each note's words).
  */
-import { parseReorganize, type ReorganizeAnswer, type ReorganizeRequest, type SortGroup, type SortTree } from '$lib/reorganize';
+import { parseReorganize, type ReorganizeAnswer, type ReorganizeRequest, type Revise, type SortGroup, type SortTree } from '$lib/reorganize';
 
 export const PLANNING_CALL = `- Robin's background
   - Lives in Leeds
@@ -115,10 +115,16 @@ const SUBJECTS: { heading?: string; tops: string[] }[] = [
 	{ tops: ['Next steps'] }
 ];
 
-/** A stand-in for sorting trees (`{ trees }`), a second and a half later. */
-export async function scriptedSort(trees: SortTree[]): Promise<SortGroup[]> {
+/** Asked again with what was said, as gpt-oss answered "put next steps in with the workshop logistics, and call the people subject Who is coming" (2026-12-04). */
+const REVISED: { heading?: string; tops: string[] }[] = [
+	{ heading: 'Who is coming', tops: SUBJECTS[0].tops },
+	{ heading: 'Workshop logistics', tops: [...SUBJECTS[1].tops, 'Next steps'] }
+];
+
+/** A stand-in for sorting trees (`{ trees }`), a second and a half later; asked again with feedback, the revised answer. */
+export async function scriptedSort(trees: SortTree[], _signal?: AbortSignal, revise?: Revise): Promise<SortGroup[]> {
 	await new Promise((done) => setTimeout(done, 1500));
-	return SUBJECTS.map((subject) => ({ ...(subject.heading ? { heading: subject.heading } : {}), trees: subject.tops.flatMap((top) => trees.filter((tree) => tree.text === top).map((tree) => tree.id)) }));
+	return (revise ? REVISED : SUBJECTS).map((subject) => ({ ...(subject.heading ? { heading: subject.heading } : {}), trees: subject.tops.flatMap((top) => trees.filter((tree) => tree.text === top).map((tree) => tree.id)) }));
 }
 
 /** A stand-in for one part of a run in parts: the part as the model's whole answer has it, its top note kept on top. */
