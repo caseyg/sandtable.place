@@ -61,6 +61,8 @@ import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, typ
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
 import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
+import { applySection, readSection, readTree, reorganizable } from './reorganize';
+import type { ReorganizeLine, ReorganizeRequest } from '$lib/reorganize';
 import { MindSproutOverlayUtil } from './mindSprout';
 import { MindDragOverlayUtil, mindDragVisibility } from './mindDrag';
 import { VoiceSteerOverlayUtil, installVoiceFollow } from './voiceSteer';
@@ -232,6 +234,16 @@ export interface TableApi {
 	 * copying it as an outline in Markdown (`./copyOutline`).
 	 */
 	selectionAction(action: SelectionAction): void;
+	/** The selected part of a mind map (with what hangs from it) as notes and lines, to be reorganized; null with fewer than two notes or too many (`./reorganize`). */
+	readSection(options?: { all?: boolean }): ReorganizeRequest | null;
+	/** The tree that hangs from one note, read the same way: a part of a whole table reorganized in parts. */
+	readTree(id: string): ReorganizeRequest | null;
+	/** A place in the table's history to go back to: what a reorganize shown for review is undone to. */
+	mark(name: string): string;
+	/** Takes back everything since that place (and nothing before it), as one undo would. */
+	revertTo(mark: string): void;
+	/** A model's outline of that part applied as one change to undo; answers the headings made, or null when the part changed meanwhile. */
+	applySection(request: ReorganizeRequest, lines: ReorganizeLine[], options?: { mark?: boolean }): string[] | null;
 	/**
 	 * Everything selected, to find the like of: blocks as they are, stickies, text boxes, shapes and
 	 * areas by their words, pictures set down from this device by their address.
@@ -648,6 +660,19 @@ function apiFor(editor: Editor): TableApi {
 				: { arrowheadStart: change.heads === 'start' || change.heads === 'both' ? ('arrow' as const) : ('none' as const), arrowheadEnd: change.heads === 'end' || change.heads === 'both' ? ('arrow' as const) : ('none' as const) };
 			editor.updateShapes(lines.map((line) => ({ id: line.id, type: 'arrow' as const, props })));
 		},
+		readSection: (options) => readSection(editor, options),
+		readTree: (id) => readTree(editor, id),
+		mark: (name) => editor.markHistoryStoppingPoint(name),
+		revertTo(mark) {
+			// What is still gliding lands first, so going back finds it where it was going.
+			landing?.();
+			editor.bailToMark(mark);
+		},
+		applySection: (request, lines, options) => applySection(editor, request, lines, {
+			tie: (editor, from, to) => void connect(editor, [{ from: short(from), to: short(to) }]),
+			setOut: (editor, id) => void setOutTreeOf(editor, id, layOutTree),
+			settle: () => landing?.()
+		}, options),
 		selectionAction(action) {
 			const ids = editor.getSelectedShapeIds();
 			if (!ids.length) return;
@@ -844,7 +869,7 @@ function apiFor(editor: Editor): TableApi {
 					...(picture ? { crop: editor.isIn('select.crop') ? ('on' as const) : ('off' as const), cropped: !!(picture.props as { crop?: unknown }).crop } : {}),
 					...(selectedAreaLayout(editor) && !editor.getIsReadonly() ? { area: selectedAreaLayout(editor) } : {}),
 					...(lineStyle(editor) && !editor.getIsReadonly() ? { line: lineStyle(editor) } : {}),
-					arrange: { group: editor.getSelectedShapeIds().length > 1, ungroup: editor.getSelectedShapes().some((shape) => shape.type === 'group') },
+					arrange: { group: editor.getSelectedShapeIds().length > 1, ungroup: editor.getSelectedShapes().some((shape) => shape.type === 'group'), ...(!editor.getIsReadonly() && reorganizable(editor) ? { reorganize: true } : {}) },
 					selection: editor.getSelectedShapes().map((shape) => selectionItem(editor, shape)),
 					taggable: taggable.get(),
 					following: followingOf(editor),

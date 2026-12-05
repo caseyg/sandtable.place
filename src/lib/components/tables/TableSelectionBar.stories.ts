@@ -40,3 +40,5 @@ export const LinesMixed: Story = { args: { details: undefined, line: { heads: 'm
 export const SeveralSelected: Story = { args: { arrange: { group: true, ungroup: true } } };
 /** On a phone the bar shares a row with history and view, so every button is its icon alone. */
 export const Phone: Story = { args: { compact: true, crop: 'off', oncrop: () => {}, onscreenshot: () => {} } };
+/** Part of a mind map selected, with reorganizing notes on: ⋯ leads with Reorganize, which sets the notes out again with AI. */
+export const MindMapSelected: Story = { args: { details: undefined, arrange: { group: true, reorganize: true } } };

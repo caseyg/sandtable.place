@@ -5,7 +5,7 @@
 
 	const { Story } = defineMeta({ title: 'Tables/TableContextMenu', parameters: { docs: { story: { height: '620px' } } } });
 
-	const table: TableContextState = { selection: [], tool: 'select', canUndo: true, canRedo: false, auto: true, media: true, voice: { status: 'off', correct: true, arrange: false, commands: true }, published: false, post: true, history: true, mindMap: false };
+	const table: TableContextState = { selection: [], tool: 'select', canUndo: true, canRedo: false, auto: true, media: true, voice: { status: 'off', correct: true, arrange: false, commands: true }, published: false, post: true, history: true, mindMap: false, reorganize: true };
 	const selected: TableContextState = { ...table, selection: [{ id: 'a', type: 'post' }, { id: 'b', type: 'note' }, { id: 'c', type: 'book' }], details: 'shown', autoLayout: 'tree', mindMap: true };
 	const link: TableContextState = { ...table, selection: [{ id: 'a', type: 'link' }], details: 'shown', screenshot: 'ready' };
 </script>
