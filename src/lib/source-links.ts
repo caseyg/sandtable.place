@@ -10,7 +10,9 @@
  * so a person can only bring in their own accounts, never someone else's.
  */
 
-export type SourceId = 'arena' | 'bluesky' | 'mastodon' | 'raindrop' | 'websites' | 'readwise';
+import type { BookmarkFile } from './bookmarks';
+
+export type SourceId = 'arena' | 'bluesky' | 'mastodon' | 'raindrop' | 'websites' | 'readwise' | 'bookmarks';
 
 /** What a person chose to include from one source. Empty lists mean everything. */
 export interface SourceScope {
@@ -54,6 +56,8 @@ export interface SourceLink {
 	urls?: string[];
 	/** Readwise only: the person's own access token. Never shown again once saved. */
 	token?: string;
+	/** Bookmarks only: how many bookmarks the file brought, kept with the file itself apart from the link (`$lib/bookmarks`). */
+	items?: number;
 	/** Sources linked by signing in: what it left to read with. */
 	auth?: SourceAuth;
 	scope: SourceScope;
@@ -94,7 +98,10 @@ export type SourceHookView = Omit<SourceHook, 'secret'> & { hasSecret?: boolean 
 export type SourceLinkView = Omit<SourceLink, 'token' | 'auth' | 'hook'> & { hasToken?: boolean; connected?: boolean; hook?: SourceHookView };
 
 /** What linking a source is given: from the person's page, or (`auth`) from a finished sign-in. */
-export interface LinkGiven { source: SourceId; account?: string; urls?: string[]; token?: string; auth?: SourceAuth; scope?: unknown; confirm?: boolean }
+export interface LinkGiven { source: SourceId; account?: string; urls?: string[]; token?: string; auth?: SourceAuth; scope?: unknown; confirm?: boolean; bookmarks?: BookmarkFile }
+
+/** Why Browser bookmarks can't be linked yet. */
+export const NO_FILE = 'Choose your bookmarks file first.';
 
 /** Why a source that is linked by signing in can't be linked or changed yet. */
 export const NOT_CONNECTED = 'Sign in to it first, with Connect.';
@@ -116,7 +123,7 @@ export interface SourceInfo {
 	 * What to ask for to link it. `connect` is signing in to the service; its label and placeholder,
 	 * when there are any, are for what has to be known first (a Bluesky handle, a Mastodon server).
 	 */
-	ask: { label: string; placeholder: string; kind: 'account' | 'urls' | 'token' | 'connect'; input?: boolean };
+	ask: { label: string; placeholder: string; kind: 'account' | 'urls' | 'token' | 'connect' | 'file'; input?: boolean };
 	/** Plain statements of what is read, kept and not touched. */
 	reads: string;
 	keeps: string;
@@ -162,6 +169,13 @@ export const SOURCES: readonly SourceInfo[] = [
 		reads: 'The public pages of the sites you list: their feed or sitemap, and the pages those name on the same site, up to 500 pages a site.',
 		keeps: 'Each page’s title, text and main picture.',
 		never: 'Pages behind a sign-in, pages a site’s robots.txt asks crawlers to leave alone, or other sites.'
+	},
+	{
+		id: 'bookmarks', name: 'Browser bookmarks', icon: '🔖', private: true, tags: false, placesLabel: 'Folders',
+		ask: { label: 'Bookmarks file', placeholder: 'bookmarks.html', kind: 'file' },
+		reads: 'The bookmarks file you choose: in Chrome, open the Bookmark manager (⌥⌘B), press ⋮ and choose Export bookmarks. Firefox and Safari export the same kind of file. It is read in your browser; only each bookmark’s link, name, folder and date are sent.',
+		keeps: 'Each bookmark’s link, name, folder and the date you saved it, up to 5,000 bookmarks; for thin bookmarks, the text of the page it links to. Choosing a newer file replaces the old one.',
+		never: 'Your browsing history, passwords, or anything else in your browser. Nothing is read from Chrome itself, so new bookmarks come in only when you choose a newer file.'
 	},
 	{
 		id: 'readwise', name: 'Readwise and Reader', icon: '📚', private: true, tags: true, placesLabel: 'Kinds and locations',

@@ -38,7 +38,7 @@
 	<section class="points">
 		<div>
 			<h2>Your things, findable</h2>
-			<p>Link your sources and search all of it from any table, by words, or by likeness if you turn that on. Only public things are read, unless you choose to add <span class="service"><ServiceMark service="readwise" />Readwise</span> or private Raindrop collections.</p>
+			<p>Link your sources and search all of it from any table, by words, or by likeness if you turn that on. Only public things are read, unless you choose to add <span class="service"><ServiceMark service="readwise" />Readwise</span> or private Raindrop collections, or bring in your browser’s bookmarks.</p>
 		</div>
 		<div>
 			<h2>Tables together</h2>

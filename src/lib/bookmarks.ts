@@ -18,6 +18,8 @@
 export interface Bookmark {
 	title: string;
 	url: string;
+	/** ISO time it was bookmarked, where the file says (`ADD_DATE`). */
+	added?: string;
 }
 
 export interface BookmarkFolder {
@@ -95,7 +97,8 @@ function walk(element: Element, into: BookmarkFolder, state: { folder: BookmarkF
 		const name = tag(child);
 		if (name === 'A') {
 			const url = webLink(child.getAttribute('href') ?? child.getAttribute('HREF'));
-			if (url) into.items.push({ title: wordsOf(child) || url, url });
+			const added = addedAt(child.getAttribute('add_date') ?? child.getAttribute('ADD_DATE'));
+			if (url) into.items.push({ title: wordsOf(child) || url, url, ...(added ? { added } : {}) });
 		} else if (name === 'H3') {
 			const folder: BookmarkFolder = { title: wordsOf(child) || 'Folder', items: [] };
 			into.items.push(folder);
@@ -106,6 +109,15 @@ function walk(element: Element, into: BookmarkFolder, state: { folder: BookmarkF
 			walk(child, folder ?? into, { folder: null });
 		} else if (name !== 'H1' && name !== 'TITLE' && name !== 'META' && name !== 'SCRIPT' && name !== 'STYLE') walk(child, into, state);
 	}
+}
+
+/** `ADD_DATE` as an ISO time: seconds since 1970 (Chrome, Safari), or milli- or microseconds where a browser wrote those. */
+function addedAt(value: string | null): string | undefined {
+	const number = Number(value);
+	if (!value || !Number.isFinite(number) || number <= 0) return undefined;
+	const ms = number > 1e14 ? number / 1000 : number > 1e11 ? number : number * 1000;
+	const date = new Date(ms);
+	return date.getFullYear() >= 1990 && date.getTime() <= Date.now() + 86_400_000 ? date.toISOString() : undefined;
 }
 
 /** A folder without the folders in it that hold no links. Null when it holds none. */
@@ -172,4 +184,68 @@ export function bookmarkNodes(folder: BookmarkFolder): BookmarkNode[] {
 	if (folder.title) add(folder);
 	else for (const item of folder.items) add(item);
 	return nodes;
+}
+
+/**
+ * A bookmarks file kept as a source (`server/sources/plugins/bookmarks.ts`): small enough to keep
+ * whole in the person's own copy. Each folder path is written once (`Bookmarks bar / Reading`);
+ * each bookmark is `[address, title, folder, seconds it was added]`, its folder an index into
+ * `folders` (-1 when it sits in no folder).
+ */
+export interface BookmarkFile {
+	/** The file's own name, as the person's page shows it. */
+	name?: string;
+	folders: string[];
+	items: [url: string, title: string, folder: number, added?: number][];
+}
+
+/** As many bookmarks as a file brings in. */
+export const BOOKMARK_FILE_MAX = 5000;
+const TITLE_MOST = 300;
+const FOLDER_MOST = 300;
+
+/** A file's bookmarks packed to keep: folder paths without the file's own title, the first `max` links. */
+export function packBookmarks(folder: BookmarkFolder, name?: string, max = BOOKMARK_FILE_MAX): BookmarkFile {
+	const folders: string[] = [];
+	const items: BookmarkFile['items'] = [];
+	const walkFolder = (into: BookmarkFolder, path: string[]) => {
+		const at = path.length ? folders.push(path.join(' / ').slice(0, FOLDER_MOST)) - 1 : -1;
+		for (const item of into.items) {
+			if (items.length >= max) return;
+			if (isFolder(item)) walkFolder(item, [...path, item.title]);
+			else items.push([item.url, item.title.slice(0, TITLE_MOST), at, ...(item.added ? [Math.round(Date.parse(item.added) / 1000)] : [])] as BookmarkFile['items'][number]);
+		}
+	};
+	walkFolder(folder, []);
+	// Folders left with nothing of their own still name the path to those under them; unused ones go.
+	const used = new Set(items.map((item) => item[2]));
+	const kept = folders.map((path, index) => (used.has(index) ? path : null));
+	const renumber = new Map(kept.flatMap((path, index) => (path === null ? [] : [[index, 0]])).map(([index], at) => [index, at]));
+	return {
+		...(name ? { name: name.slice(0, 200) } : {}),
+		folders: kept.filter((path): path is string => path !== null),
+		items: items.map(([url, title, at, added]) => [url, title, at < 0 ? -1 : renumber.get(at)!, ...(added ? [added] : [])] as BookmarkFile['items'][number])
+	};
+}
+
+/** A bookmarks file as the browser sent it, made safe to keep. Null when it holds no web link. */
+export function cleanBookmarkFile(value: unknown): BookmarkFile | null {
+	const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+	const folders = Array.isArray(raw.folders) ? raw.folders.slice(0, BOOKMARK_FILE_MAX).map((path) => (typeof path === 'string' ? path.replace(/\s+/g, ' ').trim().slice(0, FOLDER_MOST) : '')) : [];
+	const items: BookmarkFile['items'] = [];
+	const seen = new Set<string>();
+	for (const entry of Array.isArray(raw.items) ? raw.items : []) {
+		if (items.length >= BOOKMARK_FILE_MAX) break;
+		if (!Array.isArray(entry)) continue;
+		const url = typeof entry[0] === 'string' && entry[0].length <= 4000 ? webLink(entry[0]) : null;
+		if (!url || seen.has(url)) continue;
+		seen.add(url);
+		const title = typeof entry[1] === 'string' ? entry[1].replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
+		const folder = Number.isInteger(entry[2]) && entry[2] >= 0 && entry[2] < folders.length && folders[entry[2]] ? entry[2] : -1;
+		const added = Number.isFinite(entry[3]) && entry[3] > 631152000 && entry[3] < Date.now() / 1000 + 86400 ? Math.round(entry[3]) : undefined;
+		items.push([url, title || url, folder, ...(added ? [added] : [])] as BookmarkFile['items'][number]);
+	}
+	if (!items.length) return null;
+	const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+	return { ...(name ? { name } : {}), folders, items };
 }

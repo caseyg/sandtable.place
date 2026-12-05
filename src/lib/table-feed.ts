@@ -5,7 +5,7 @@
  */
 import { mergeSame, type Block } from './tables';
 
-export type FeedSource = 'post' | 'arena' | 'bluesky' | 'mastodon' | 'raindrop' | 'websites' | 'readwise' | 'uploads';
+export type FeedSource = 'post' | 'arena' | 'bluesky' | 'mastodon' | 'raindrop' | 'websites' | 'bookmarks' | 'readwise' | 'uploads';
 
 /** One thing in the feed: the block it would be on a table, and when it was posted or saved. */
 export interface FeedItem {
@@ -28,6 +28,7 @@ export const FEED_SOURCES: { value: FeedSource; label: string; icon: string }[] 
 	{ value: 'mastodon', label: 'Mastodon', icon: '🐘' },
 	{ value: 'raindrop', label: 'Raindrop', icon: '💧' },
 	{ value: 'websites', label: 'Websites', icon: '🌐' },
+	{ value: 'bookmarks', label: 'Bookmarks', icon: '🔖' },
 	{ value: 'readwise', label: 'Readwise', icon: '📖' },
 	// Pictures set down on the person's own tables from their device.
 	{ value: 'uploads', label: 'Uploads', icon: '🖼️' }

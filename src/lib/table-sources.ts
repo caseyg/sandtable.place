@@ -11,7 +11,7 @@ const PAGE_SIZE = 24;
 /** `uploads` is the pictures set down on the person's own tables (`$lib/server/sources/uploads`). */
 export type SourceFilter = 'all' | SourceId | 'uploads';
 
-const FILTERS: readonly string[] = ['all', 'arena', 'bluesky', 'mastodon', 'raindrop', 'websites', 'readwise', 'uploads'];
+const FILTERS: readonly string[] = ['all', 'arena', 'bluesky', 'mastodon', 'raindrop', 'websites', 'bookmarks', 'readwise', 'uploads'];
 /** A filter as something else named it, or everything. */
 export const sourceFilter = (value: unknown): SourceFilter => (typeof value === 'string' && FILTERS.includes(value) ? (value as SourceFilter) : 'all');
 

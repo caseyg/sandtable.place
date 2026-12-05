@@ -39,7 +39,7 @@ describe('readBookmarks', () => {
 		expect(readBookmarks(EXPORT, parse)).toEqual({
 			title: 'Bookmarks',
 			items: [
-				{ title: 'Bookmarks bar', items: [{ title: 'Are.na', url: 'https://are.na/' }, { title: 'Reading', items: [{ title: 'An essay & more', url: 'https://example.com/essay' }] }] },
+				{ title: 'Bookmarks bar', items: [{ title: 'Are.na', url: 'https://are.na/', added: '2023-11-14T22:13:20.000Z' }, { title: 'Reading', items: [{ title: 'An essay & more', url: 'https://example.com/essay', added: '2023-11-14T22:13:20.000Z' }] }] },
 				{ title: 'Other bookmarks', items: [{ title: 'tldraw', url: 'https://tldraw.dev/' }] }
 			]
 		});
@@ -85,5 +85,58 @@ describe('bookmarkLines', () => {
 		expect(bookmarkLines('Reading\nhttps://a.com/')).toBeNull();
 		expect(bookmarkLines('javascript:void(0)')).toBeNull();
 		expect(bookmarkLines('')).toBeNull();
+	});
+});
+
+import { cleanBookmarkFile, packBookmarks } from '../src/lib/bookmarks';
+import { bookmarks as plugin } from '../src/lib/server/sources/plugins/bookmarks';
+
+const ADDED = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<H1>Bookmarks</H1>
+<DL><p>
+    <DT><H3>Bookmarks bar</H3>
+    <DL><p>
+        <DT><A HREF="https://are.na/" ADD_DATE="1600000000">Are.na</A>
+        <DT><H3>Reading</H3>
+        <DL><p>
+            <DT><A HREF="https://example.com/essay" ADD_DATE="1700000000">An essay</A>
+        </DL><p>
+    </DL><p>
+    <DT><A HREF="https://loose.example/" ADD_DATE="1750000000">Loose</A>
+</DL><p>`;
+
+describe('a bookmarks file kept as a source', () => {
+	const file = packBookmarks(readBookmarks(ADDED, parse)!, 'bookmarks_12_5_26.html');
+
+	test('packed: each folder path once, each bookmark with its folder and when it was added', () => {
+		expect(file).toEqual({
+			name: 'bookmarks_12_5_26.html',
+			folders: ['Bookmarks bar', 'Bookmarks bar / Reading'],
+			items: [['https://are.na/', 'Are.na', 0, 1600000000], ['https://example.com/essay', 'An essay', 1, 1700000000], ['https://loose.example/', 'Loose', -1, 1750000000]]
+		});
+	});
+
+	test('what the browser sends is checked: no other links, no folder that isn’t there, no doubles', () => {
+		expect(cleanBookmarkFile({ folders: ['A'], items: [['javascript:alert(1)', 'x', 0], ['https://a.com/', '  A  ', 7, 'soon'], ['https://a.com/', 'again', 0], 'junk'] })).toEqual({ folders: ['A'], items: [['https://a.com/', 'A', -1]] });
+		expect(cleanBookmarkFile({ folders: [], items: [] })).toBeNull();
+		expect(cleanBookmarkFile(null)).toBeNull();
+	});
+
+	const context = (scope = {}) => ({ env: {}, link: { source: 'bookmarks' as const, items: 3, scope, linked: '' }, file, fetcher: fetch, now: () => new Date(), markdown: () => '' });
+
+	test('the survey offers its folders, with how many each holds', async () => {
+		const survey = await plugin.survey!(context());
+		expect(survey.items).toBe(3);
+		expect(survey.places).toEqual([{ id: 'Bookmarks bar', name: 'Bookmarks bar', count: 1 }, { id: 'Bookmarks bar / Reading', name: 'Bookmarks bar / Reading', count: 1 }]);
+		expect(survey.earliest).toBe(new Date(1600000000 * 1000).toISOString());
+	});
+
+	test('a pass lists the whole file as private links, within the chosen dates', async () => {
+		const step = await plugin.sync(context({ from: new Date(1650000000 * 1000).toISOString() }), {});
+		expect(step.done && step.complete).toBe(true);
+		expect(step.documents.map((record) => [record.document.url, record.document.places, record.document.private])).toEqual([
+			['https://example.com/essay', ['Bookmarks bar / Reading'], true],
+			['https://loose.example/', [], true]
+		]);
 	});
 });

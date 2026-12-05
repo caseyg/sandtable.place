@@ -19,7 +19,7 @@ import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
 import { commons } from '../commons';
-import { cleanScope, inScope, isSourceId, settleScope, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView, type SourceCount, type SourceScope } from '../../source-links';
+import { cleanScope, inScope, isSourceId, NO_FILE, settleScope, widens, linkView, NOT_CONNECTED, sourceInfo, type LinkGiven, type SourceAuth, type SourceId, type SourceLink, type SourceLinkView, type SourceCount, type SourceScope } from '../../source-links';
 import { estimateFor, surveyCount, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
@@ -33,6 +33,7 @@ import { fromHook, READWISE_EVENTS } from './plugins/readwise';
 import { sameSecret } from './hooks';
 import { linkedOnTable } from './linked';
 import { cleanUpload, ownPicture, uploadDocument, UPLOADS } from './uploads';
+import type { BookmarkFile } from '../../bookmarks';
 import { assetKey } from '../../table-assets';
 
 export interface SourceStoreEnv extends EmbedEnv {
@@ -89,6 +90,8 @@ const ENRICH_AFTER = 4;
 
 /** The person's links, by source. */
 const LINKS = 'links';
+/** The bookmarks file a person chose (Browser bookmarks), kept apart from their links: it can be large. */
+const BOOKMARK_FILE = 'file:bookmarks';
 /** Whose copy this is: set the first time they link something, and never changed. */
 const OWNER = 'owner';
 /** Set once the person has pressed Start: until then nothing is copied. */
@@ -144,7 +147,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private links(): Partial<Record<SourceId, SourceLink>> { return this.index.state<Partial<Record<SourceId, SourceLink>>>(LINKS) ?? {}; }
 	private context(source?: SourceId) {
 		return {
-			env: this.env as Record<string, unknown>, link: source ? this.links()[source] : undefined, fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown,
+			env: this.env as Record<string, unknown>, link: source ? this.links()[source] : undefined, ...(source === 'bookmarks' ? { file: this.index.state<BookmarkFile>(BOOKMARK_FILE) } : {}), fetcher: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)) as typeof fetch, now: () => new Date(), markdown: readableMarkdown,
 			// A source whose sign-in renews itself (Raindrop) keeps the new one here.
 			saveAuth: (auth: SourceAuth) => {
 				const links = this.links();
@@ -188,6 +191,8 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		if (sourceInfo(given.source)?.ask.kind === 'connect') {
 			if (given.auth ? !given.account : given.account !== undefined || !had?.auth) throw new Error(NOT_CONNECTED);
 		}
+		// Browser bookmarks come as a file: linking keeps it, and a newer one replaces it.
+		if (given.source === 'bookmarks' && !given.bookmarks && !had) throw new Error(NO_FILE);
 		// A sign-in coming back brings no choice of its own: it takes what was chosen before leaving for it, or the default.
 		const chosen = given.scope === undefined && !had ? this.index.state<unknown>(CHOSEN(given.source)) : undefined;
 		const keep = given.scope === undefined && had;
@@ -200,13 +205,21 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			...(given.account ?? had?.account ? { account: given.account ?? had?.account } : {}),
 			...(given.urls ?? had?.urls ? { urls: given.urls ?? had?.urls } : {}),
 			...(given.token ?? had?.token ? { token: given.token ?? had?.token } : {}),
+			...(given.bookmarks ? { items: given.bookmarks.items.length } : had?.items ? { items: had.items } : {}),
 			...(given.auth ?? had?.auth ? { auth: given.auth ?? had?.auth } : {}),
 			...(had?.hook ? { hook: had.hook } : {}),
 			...(settled.pending ? { pending: { scope: settled.pending } } : keep && had.pending ? { pending: had.pending } : {}),
 			...(keep && had.count ? { count: had.count } : {})
 		};
 		// A different account, or different addresses, is a different source: what was copied from the old one goes.
-		if (had && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
+		if (had && given.source !== 'bookmarks' && (had.account !== link.account || JSON.stringify(had.urls ?? []) !== JSON.stringify(link.urls ?? []) || (given.token && given.token !== had.token))) this.index.removeSource(given.source);
+		if (given.bookmarks) {
+			if (given.bookmarks.name) link.account = given.bookmarks.name;
+			this.index.setState(BOOKMARK_FILE, given.bookmarks);
+			// A newer file: the next pass lists it all, and takes away what it no longer has.
+			const kept = this.index.state<Record<string, unknown>>(`sync:${given.source}`);
+			if (kept) this.index.setState(`sync:${given.source}`, { ...kept, full: undefined, cursor: undefined, since: undefined });
+		}
 		links[given.source] = link;
 		this.index.setState(LINKS, links);
 		if (chosen != null) this.index.setState(CHOSEN(given.source), null);
@@ -373,6 +386,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const links = this.links();
 		delete links[source];
 		this.index.setState(LINKS, links);
+		if (source === 'bookmarks') this.index.setState(BOOKMARK_FILE, null);
 		const surveys = this.index.state<Record<string, unknown>>(SURVEYS) ?? {};
 		delete surveys[source];
 		this.index.setState(SURVEYS, surveys);
