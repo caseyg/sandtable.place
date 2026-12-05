@@ -104,22 +104,45 @@ const MARKDOWN_WIDTH = { line: 280, text: VOICE_BLOCK_WIDTH, long: 480 };
  */
 export async function addMarkdownTree(editor: Editor, deps: Pick<TextBlockDeps, 'openSpot' | 'perform'>, markdown: string, at?: { x: number; y: number }): Promise<string[]> {
 	const tree = markdownTree(markdown);
-	if (!tree.nodes.length) return [];
-	const ids = new Map(tree.nodes.map((node) => [node.id, createShapeId()]));
+	const parents = new Map(tree.links.map((link) => [link.to, link.from]));
+	return addOutline(editor, deps, tree.nodes.map((node) => ({
+		id: node.id,
+		parent: parents.get(node.id),
+		make: (id, x, y) => {
+			const short_ = node.text.length <= 32 && !node.text.includes('\n');
+			const w = node.kind === 'text' ? (node.text.length > 600 ? MARKDOWN_WIDTH.long : MARKDOWN_WIDTH.text) : node.kind === 'heading' ? MARKDOWN_WIDTH.text : MARKDOWN_WIDTH.line;
+			editor.createShape<TLTextShape>({ id, type: 'text', x, y, props: { richText: node.rich as unknown as TLTextShape['props']['richText'], ...(short_ ? { autoSize: true } : { autoSize: false, w }) } });
+		}
+	})), at, 'markdown tree');
+}
+
+/** One block of an outline (`addOutline`): what it hangs from, and how it is drawn at a place. */
+export interface OutlineNode {
+	id: string;
+	parent?: string;
+	make(id: TLShapeId, x: number, y: number): void;
+}
+
+/**
+ * Blocks set down as a tree: an arrow runs to each from the one it hangs from, and the compact
+ * outline layout sets them out from `at` (a place on the page; without one, where there is room in
+ * view). One undo takes it all away. Returns the ids of the blocks made. A pasted Markdown outline
+ * (`addMarkdownTree`) and pasted bookmarks folders are set down so.
+ */
+export async function addOutline(editor: Editor, deps: Pick<TextBlockDeps, 'openSpot' | 'perform'>, nodes: OutlineNode[], at?: { x: number; y: number }, label = 'outline'): Promise<string[]> {
+	if (!nodes.length) return [];
+	const ids = new Map(nodes.map((node) => [node.id, createShapeId()]));
+	const links = nodes.flatMap((node) => (node.parent && ids.has(node.parent) ? [{ from: short(ids.get(node.parent)!), to: short(ids.get(node.id)!) }] : []));
 	const start = at ? { x: onGrid(at.x), y: onGrid(at.y) } : deps.openSpot(editor, { w: MARKDOWN_WIDTH.long, h: GRID * 12 });
-	const mark = editor.markHistoryStoppingPoint('markdown tree');
+	const mark = editor.markHistoryStoppingPoint(label);
 	editor.run(() => {
 		// The layout keeps siblings in the order their middles stand, top to bottom, so they start out
 		// on a slant in reading order, further apart than any of them is tall or wide.
-		for (const [index, node] of tree.nodes.entries()) {
-			const short_ = node.text.length <= 32 && !node.text.includes('\n');
-			const w = node.kind === 'text' ? (node.text.length > 600 ? MARKDOWN_WIDTH.long : MARKDOWN_WIDTH.text) : node.kind === 'heading' ? MARKDOWN_WIDTH.text : MARKDOWN_WIDTH.line;
-			editor.createShape<TLTextShape>({ id: ids.get(node.id)!, type: 'text', x: start.x + index * MARKDOWN_WIDTH.long * 1.5, y: start.y + index * MARKDOWN_WIDTH.long * 1.5, props: { richText: node.rich as unknown as TLTextShape['props']['richText'], ...(short_ ? { autoSize: true } : { autoSize: false, w }) } });
-		}
+		for (const [index, node] of nodes.entries()) node.make(ids.get(node.id)!, start.x + index * MARKDOWN_WIDTH.long * 1.5, start.y + index * MARKDOWN_WIDTH.long * 1.5);
 	});
 	const made = [...ids.values()].map(short);
-	if (tree.links.length) {
-		await deps.perform({ op: 'connect', links: tree.links.map((link) => ({ from: short(ids.get(link.from)!), to: short(ids.get(link.to)!) })) });
+	if (links.length) {
+		await deps.perform({ op: 'connect', links });
 		await deps.perform({ op: 'arrange', layout: 'outline', ids: made, ordered: true, at: start });
 	} else if (made.length > 1) await deps.perform({ op: 'arrange', layout: 'column', ids: made, ordered: true, at: start });
 	// Blocks, arrows and layout are one change to undo.
