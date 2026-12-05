@@ -130,6 +130,8 @@ export interface SyncContext {
 	now: () => Date;
 	/** Turns a page's HTML into Markdown. */
 	markdown: (html: string, base: string) => string;
+	/** A file the person gave the link, kept in their copy apart from it (Browser bookmarks). */
+	file?: unknown;
 	/** Keeps a renewed sign-in for this link (Raindrop's run out after two weeks). */
 	saveAuth?: (auth: SourceAuth) => void;
 }

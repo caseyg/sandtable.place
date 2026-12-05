@@ -17,7 +17,7 @@ export const PICTURE_BYTES = 150_000;
 export const STORAGE_PER_GB_MONTH = 0.015;
 
 /** How fast each part goes, in items a second, as measured on caseyagollan.com's copy. */
-const RATE = { fetch: { arena: 40, bluesky: 30, mastodon: 15, raindrop: 50, websites: 3, readwise: 8 } as Record<SourceId, number>, embed: 20, read: 6, keep: 4 };
+const RATE = { fetch: { arena: 40, bluesky: 30, mastodon: 15, raindrop: 50, websites: 3, readwise: 8, bookmarks: 500 } as Record<SourceId, number>, embed: 20, read: 6, keep: 4 };
 
 export interface SourceEstimatePart {
 	source: SourceId;

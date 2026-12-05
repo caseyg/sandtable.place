@@ -32,6 +32,7 @@ import {
 	type TLEventInfo,
 	type TLGeoShapeGeoStyle,
 	type TLImageShape,
+	type TLTextShape,
 	type TLShapeId,
 	type TldrawOptions
 } from 'tldraw';
@@ -57,7 +58,7 @@ import { canClip, clippingOf, reclipped, isClipping } from '$lib/table-clipping'
 import { quoteSize } from '$lib/table-pieces';
 import { clipSource, installClipSelection, type ClipChoice } from './clipSelection';
 import { SiteBlockShapeUtil, TableImageShapeUtil, unplacedAddresses, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
-import { addMarkdownTree, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
+import { addMarkdownTree, addOutline, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
 import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
@@ -80,6 +81,7 @@ import type { AreaLayout } from '$lib/table-stack';
 import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
 import { isMarkdownFile, looksLikeMarkdown, plainOutline } from '$lib/markdown-tree';
 import { cardBlock, linkCard, pastedLinks, pictureLink } from '$lib/link-cards';
+import { allBookmarks, bookmarkLines, firstBookmarks, bookmarkNodes, hasFolders, isBookmarkFile, mayBeBookmarkFile, readBookmarks, type Bookmark, type BookmarkFolder } from '$lib/bookmarks';
 import { copyOutline, writeCopy } from './copyOutline';
 import { markdownRich, richMarkdown, type RichDoc } from '$lib/voice-notes';
 
@@ -1865,6 +1867,57 @@ async function pasteLinks(editor: Editor, urls: string[], point?: { x: number; y
 
 const linkBlockOf = (url: string) => linkBlock(url, location.origin);
 
+/** A bookmark as a link block, under the name it was saved with. */
+function bookmarkBlock(bookmark: Bookmark): Block | null {
+	const block = linkBlockOf(bookmark.url);
+	return block && bookmark.title && bookmark.title !== bookmark.url ? { ...block, title: bookmark.title } : block;
+}
+
+/** Past this many, a bookmarks file is set down as its first this many: a table isn't a browser's whole history. */
+export const BOOKMARKS_MAX = 1000;
+
+/**
+ * Bookmarks brought from a browser (`$lib/bookmarks`), set down as they were kept. Links alone are
+ * link blocks side by side, four to a row, as pasted links are; folders are an outline, each
+ * folder's name a heading with arrows to the links and folders in it, laid out as a pasted Markdown
+ * outline is (`addOutline`). Links keep the names they were saved with, so their pages aren't asked.
+ */
+async function addBookmarks(editor: Editor, folder: BookmarkFolder, point?: { x: number; y: number }): Promise<void> {
+	const api = apiFor(editor);
+	const kept = firstBookmarks(folder, BOOKMARKS_MAX);
+	if (!hasFolders(kept)) {
+		const blocks = allBookmarks(kept).map(bookmarkBlock).filter((block): block is Block => !!block);
+		if (blocks.length) api.addBlocks(blocks, point ? editor.pageToScreen(point) : undefined, { columns: Math.min(blocks.length, 4) });
+		return;
+	}
+	const depth = new Map<string, number>();
+	await addOutline(editor, { openSpot, perform: (op) => api.perform(op) }, bookmarkNodes(kept).map((node) => {
+		depth.set(node.id, node.parent ? (depth.get(node.parent) ?? 0) + 1 : 0);
+		return {
+			id: node.id,
+			parent: node.parent,
+			make: (id, x, y) => {
+				if (node.folder !== undefined) {
+					const level = Math.min(2 + depth.get(node.id)!, 4);
+					editor.createShape<TLTextShape>({ id, type: 'text', x, y, props: { richText: { type: 'doc', content: [{ type: 'heading', attrs: { level }, content: [{ type: 'text', text: node.folder }] }] } as unknown as TLTextShape['props']['richText'], autoSize: true } });
+					return;
+				}
+				const block = bookmarkBlock(node.bookmark!);
+				if (block) editor.createShape<SiteBlockShape>({ id, type: BLOCK_SHAPE, x, y, props: blockProps(block), meta: arrivalMeta(block, false) });
+			}
+		};
+	}), point, 'paste bookmarks');
+}
+
+/** Bookmarks in what was pasted or dropped, as text and HTML: a bookmarks file or a copy of one. */
+function pastedBookmarks(text: string, html?: string): BookmarkFolder | null {
+	if (html) {
+		const read = readBookmarks(html);
+		if (read) return read;
+	}
+	return isBookmarkFile(text) ? readBookmarks(text) : null;
+}
+
 /**
  * A picture's address set down as the picture: fetched and kept on the site as a file dropped
  * from this device is, or, where its host won't let it be fetched from here, shown from where it
@@ -2078,7 +2131,8 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			let gathering = false;
 			editor.registerExternalContentHandler('url', async ({ url, point }) => {
 				// Links a blank line apart reach here as one (an address drops line breaks): they are taken apart again.
-				for (const one of pastedLinks(url) ?? [url]) pasting.push({ url: one, point });
+				// Bookmarks copied in Chrome's bookmark manager reach here as one too when a bookmarklet is among them: it is left out.
+				for (const one of pastedLinks(url) ?? bookmarkLines(url) ?? [url]) pasting.push({ url: one, point });
 				if (gathering) return;
 				gathering = true;
 				await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2103,7 +2157,11 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 			const theirs = (editor as unknown as { externalContentHandlers: { files?: ((content: { type: 'files'; files: File[]; point?: { x: number; y: number } }) => unknown) | null } }).externalContentHandlers.files;
 			editor.registerExternalContentHandler('text', async (content) => {
 				// Links alone, a blank line or more apart (which tldraw reads as words), are links all the same.
-				const links = pastedLinks(content.text);
+				// A bookmarks export, as a file's source or the page copied from the browser.
+				const bookmarks = pastedBookmarks(content.text, content.html);
+				if (bookmarks) return void (await addBookmarks(editor, bookmarks, content.point));
+				// Bookmarks copied in Chrome's bookmark manager: a link a line, bookmarklets left out.
+				const links = pastedLinks(content.text) ?? bookmarkLines(content.text);
 				if (links) return void (await pasteLinks(editor, links, content.point));
 				// A plain outline (indented lines, or bullets Markdown doesn't read) is a tree as Markdown is.
 				const outline = looksLikeMarkdown(content.text) ? content.text : plainOutline(content.text);
@@ -2111,8 +2169,18 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				else await defaultHandleExternalTextContent(editor, content);
 			});
 			editor.registerExternalContentHandler('files', async (content) => {
-				const written = content.files.filter(isMarkdownFile), rest = content.files.filter((file) => !isMarkdownFile(file));
 				let at = content.point;
+				// An exported bookmarks file (Netscape bookmark HTML, as Chrome, Firefox and Safari write it).
+				const exports = new Set<File>();
+				for (const file of content.files.filter(mayBeBookmarkFile)) {
+					const bookmarks = isBookmarkFile(await file.slice(0, 2000).text()) ? readBookmarks(await file.text()) : null;
+					if (!bookmarks) continue;
+					exports.add(file);
+					await addBookmarks(editor, bookmarks, at);
+					at = undefined;
+				}
+				const others = content.files.filter((file) => !exports.has(file));
+				const written = others.filter(isMarkdownFile), rest = others.filter((file) => !isMarkdownFile(file));
 				for (const file of written) {
 					const made = await api.addMarkdown(await file.text(), at);
 					// The next file's tree goes to the right of this one.

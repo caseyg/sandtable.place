@@ -5,7 +5,8 @@ import { setIndexing } from '$lib/server/sources/indexing';
 import { aiOf } from '$lib/server/ai-settings';
 import { dropHook, makeHook } from '$lib/server/sources/hooks';
 import { readwiseTakes } from '$lib/server/sources/plugins/readwise';
-import { cleanAccount, cleanToken, cleanUrls, isSourceId, NOT_CONNECTED, sourceInfo, type LinkGiven } from '$lib/source-links';
+import { cleanBookmarkFile } from '$lib/bookmarks';
+import { cleanAccount, cleanToken, cleanUrls, isSourceId, NO_FILE, NOT_CONNECTED, sourceInfo, type LinkGiven } from '$lib/source-links';
 
 export const prerender = false;
 
@@ -95,9 +96,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			if ((await readwiseTakes(token)) === false) return fail('Readwise didn’t accept that token. Copy it again from readwise.io/access_token: a token made there before may have been replaced.');
 			given.token = token;
 		}
+		if (info.ask.kind === 'file' && body?.bookmarks !== undefined) {
+			const file = cleanBookmarkFile(body.bookmarks);
+			if (!file) return fail('That file has no bookmarks in it. In Chrome’s Bookmark manager, press ⋮ and choose Export bookmarks, then choose the file it saves.');
+			given.bookmarks = file;
+		}
 		return Response.json(await backend.link(viewer.id, given), { headers: PRIVATE });
 	} catch (error) {
 		if (String((error as Error)?.message ?? '').includes(NOT_CONNECTED)) return fail(NOT_CONNECTED, 409);
+		if (String((error as Error)?.message ?? '').includes(NO_FILE)) return fail(NO_FILE);
 		console.error(JSON.stringify({ event: 'source_link_failed', action, message: String((error as Error)?.message ?? error).slice(0, 160) }));
 		return fail('That didn’t go through. Try again in a moment.', 500);
 	}

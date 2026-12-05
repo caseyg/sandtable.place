@@ -222,7 +222,7 @@
 	/>
 
 	{#if data.welcome}
-		<Notice role="status">Welcome to Sandtable. Link a source below to search your own things from any table, or <a href="/tables/">make a table</a> right away.</Notice>
+		<Notice role="status">Welcome to Sandtable. A quick way to start is your browser’s bookmarks: in Chrome, open the Bookmark manager, press ⋮ and choose Export bookmarks, then choose that file under <a href="#bookmarks-source">Browser bookmarks</a> below. Or link another source, or <a href="/tables/">make a table</a> right away.</Notice>
 	{/if}
 	{#if data.connected}
 		<Notice role="status">{SOURCES.find((one) => one.id === data.connected)?.name ?? 'That source'} is linked. Choose what to include below, then press Start copying.</Notice>
@@ -241,7 +241,7 @@
 
 	<Section title="Your sources">
 		<p class="lead">
-			Every source reads only what is already public, except Readwise, which you can choose to add with your own token. What is copied is
+			Every source reads only what is already public, except Readwise, which you can choose to add with your own token, and your browser’s bookmarks, from a file you choose. What is copied is
 			yours alone: it is searchable from your tables, nobody else can search it, and you can download or delete it here at any time.
 			<a href="/about/data/">How your data is handled</a>.
 		</p>
@@ -258,7 +258,7 @@
 						status={statuses.get(info.id)}
 						busy={busy !== null}
 						connectReady={data.connect[info.id] ?? false}
-						open={data.connected === info.id || !!links.get(info.id)?.pending}
+						open={data.connected === info.id || !!links.get(info.id)?.pending || (!!data.welcome && info.id === 'bookmarks' && !links.get(info.id))}
 						onconnect={(input: string, scope: SourceScope) => connect(info.id, input, scope)}
 						onlink={(given: LinkGiven) => act(info.id, { action: 'link', source: info.id, ...given })}
 						onsurvey={() => act(info.id, { action: 'survey', source: info.id })}
