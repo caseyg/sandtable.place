@@ -1,6 +1,7 @@
 /**
  * Names for tables that were never given one. A table starts as "Untitled table"; once it has
- * words on it and has been left alone, a fast model reads those words and names it. A name Casey
+ * words on it, a fast model reads those words and names it: every few minutes while it is open
+ * and something on it has changed, and again when it is left. A name Casey
  * typed is never changed: only a table still called "Untitled table" is named.
  * Shared by the server, which asks the model, and the browser, which knows when a table is left.
  */
@@ -9,6 +10,9 @@ import { cleanName, type TableSummary } from './tables';
 
 /** What a table is called until it is named. */
 export const UNTITLED = 'Untitled table';
+
+/** While an untitled table is open, how often its page asks for a name, when something has changed on it since it last asked. */
+export const NAME_WHILE_OPEN_MS = 3 * 60_000;
 
 /** Whether a table still has the name it was made with. */
 export const isUntitled = (table: Pick<TableSummary, 'name'>) => table.name.trim().toLowerCase() === UNTITLED.toLowerCase();

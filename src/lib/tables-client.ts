@@ -159,11 +159,24 @@ const naming = new Map<string, Promise<string | null>>();
  */
 export function nameOnLeave(session: TablesSession, table: { id: string; name: string }): void {
 	if (session.mode !== 'owner' || !isUntitled(table) || naming.has(table.id)) return;
-	const found = fetch(`/api/tables/${table.id}/name`, { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'x-csrf-token': session.csrf ?? '' } })
-		.then(async (response) => (response.ok ? (((await response.json()) as { name?: string | null }).name ?? null) : null))
-		.catch(() => null);
+	const found = askName(session, table.id, { keepalive: true }).then((answer) => answer.name);
 	naming.set(table.id, found);
 	void found.then(() => setTimeout(() => naming.delete(table.id), 5000));
+}
+
+/** What the site said when asked for a table's name: its name now (null while it stays untitled), and `off` when naming isn't on for it. */
+export type NameAnswer = { name: string | null; named: boolean; off: boolean };
+
+/** Asks the site to name a table that is still untitled from what is on it. Never throws: a failure is an answer with no name. */
+export async function askName(session: TablesSession, id: string, options: { keepalive?: boolean } = {}): Promise<NameAnswer> {
+	try {
+		const response = await fetch(`/api/tables/${id}/name`, { method: 'POST', credentials: 'same-origin', keepalive: options.keepalive, headers: { 'x-csrf-token': session.csrf ?? '' } });
+		if (!response.ok) return { name: null, named: false, off: false };
+		const data = (await response.json()) as { name?: string | null; named?: boolean; off?: boolean };
+		return { name: data.name ?? null, named: !!data.named, off: !!data.off };
+	} catch {
+		return { name: null, named: false, off: false };
+	}
 }
 
 /** The list with the names that were being found as it loaded: a table left a moment ago shows its new name. */
