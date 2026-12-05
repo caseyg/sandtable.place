@@ -53,9 +53,19 @@
 		return [
 			{ value: 'rename', label: 'Rename…', icon: 'pencil', disabled: !online, hint: online ? undefined : away },
 			duplicate,
-			// Side by side rather than a second menu, which has no room beside the first on a phone.
-			{ value: 'invite:edit', label: 'Invite to edit', icon: 'link', group: 'Invite', disabled: !online, hint: online ? 'Copies a link to change it with you, for a day' : away },
-			{ value: 'invite:view', label: 'Invite to view', icon: 'eye', group: 'Invite', disabled: !online, hint: online ? 'Copies a link to look and talk, for a day' : away },
+			{
+				value: 'invite',
+				label: 'Invite',
+				icon: 'link',
+				group: 'Invite',
+				disabled: !online,
+				// Copies a link that works for a day. Short rows, so the second menu fits beside the first on a phone.
+				hint: online ? 'Copies a link, for a day' : away,
+				items: [
+					{ value: 'invite:view', label: 'To view', icon: 'eye' },
+					{ value: 'invite:edit', label: 'To edit', icon: 'pencil' }
+				]
+			},
 			{ ...copy, group: 'Copy' },
 			{ value: 'delete', label: 'Delete…', icon: 'trash', destructive: true, disabled: !online, hint: online ? undefined : away }
 		];
