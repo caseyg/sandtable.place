@@ -106,7 +106,7 @@
 				{@render face(item, icons)}
 				<span class="context-menu-more" aria-hidden="true"><Icon name="chevron" size={14} /></span>
 			</MenuSubTrigger>
-			<MenuSubContent class="context-menu" sideOffset={4} collisionPadding={8}>
+			<MenuSubContent class="context-menu context-submenu" sideOffset={4} collisionPadding={8}>
 				{#if inner.some((one) => one.radio)}
 					<MenuRadioGroup value={inner.find((one) => one.radio && one.checked)?.value ?? ''} onValueChange={(next) => pick(String(next))}>{@render rows(inner, innerIcons)}</MenuRadioGroup>
 				{:else}
@@ -163,6 +163,11 @@
 		box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 0.3);
 		transform-origin: var(--transform-origin);
 		transition: opacity 120ms var(--ease-out), scale 120ms var(--ease-out);
+	}
+
+	/* A second menu is as wide as its rows, so a short one fits beside the first on a phone. */
+	:global(.context-menu.context-submenu) {
+		min-width: 8rem;
 	}
 
 	:global(.context-menu[data-starting-style]),

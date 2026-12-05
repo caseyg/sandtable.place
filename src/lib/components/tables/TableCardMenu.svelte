@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { TableSummary } from '$lib/tables';
-	import { copyLater, deleteTable, inviteLink, saveTable, tableMarkdown, type TablesSession } from '$lib/tables-client';
+	import { copyLater, deleteTable, duplicateTable, inviteLink, saveTable, tableMarkdown, type TablesSession } from '$lib/tables-client';
 	import ConfirmDialog from '../ui/ConfirmDialog.svelte';
 	import ContextMenu, { type ContextMenuItem } from '../ui/ContextMenu.svelte';
 	import Toast from '../ui/Toast.svelte';
@@ -12,11 +12,13 @@
 		/** A table was renamed: its summary as Sandtable has it now. */
 		onrenamed?: (table: TableSummary) => void;
 		ondeleted?: (id: string) => void;
+		/** A copy of a table was made: the new draft, the signed-in person's own. */
+		onduplicated?: (table: TableSummary) => void;
 		/** One of the menu's own actions was picked, for this table alone. */
 		onaction?: () => void;
 	}
 
-	let { session, onrenamed, ondeleted, onaction }: Props = $props();
+	let { session, onrenamed, ondeleted, onduplicated, onaction }: Props = $props();
 
 	let menu = $state<ContextMenu>();
 	let table = $state<TableSummary | null>(null);
@@ -45,12 +47,25 @@
 	const away = 'Needs a connection';
 	const items = $derived.by<ContextMenuItem[]>(() => {
 		const copy: ContextMenuItem = { value: 'markdown', label: 'Copy as Markdown', icon: 'list', disabled: !online, hint: online ? undefined : away };
-		if (!mine) return [copy];
+		// Anyone signed in can copy a table they can see into a draft of their own.
+		const duplicate: ContextMenuItem = { value: 'duplicate', label: 'Duplicate', icon: 'duplicate', disabled: !online, hint: online ? (mine ? undefined : 'Makes a draft of your own') : away };
+		if (!mine) return session.user ? [duplicate, copy] : [copy];
 		return [
 			{ value: 'rename', label: 'Rename…', icon: 'pencil', disabled: !online, hint: online ? undefined : away },
-			// Side by side rather than a second menu, which has no room beside the first on a phone.
-			{ value: 'invite:edit', label: 'Invite to edit', icon: 'link', group: 'Invite', disabled: !online, hint: online ? 'Copies a link to change it with you, for a day' : away },
-			{ value: 'invite:view', label: 'Invite to view', icon: 'eye', group: 'Invite', disabled: !online, hint: online ? 'Copies a link to look and talk, for a day' : away },
+			duplicate,
+			{
+				value: 'invite',
+				label: 'Invite',
+				icon: 'link',
+				group: 'Invite',
+				disabled: !online,
+				// Copies a link that works for a day. Short rows, so the second menu fits beside the first on a phone.
+				hint: online ? 'Copies a link, for a day' : away,
+				items: [
+					{ value: 'invite:view', label: 'To view', icon: 'eye' },
+					{ value: 'invite:edit', label: 'To edit', icon: 'pencil' }
+				]
+			},
 			{ ...copy, group: 'Copy' },
 			{ value: 'delete', label: 'Delete…', icon: 'trash', destructive: true, disabled: !online, hint: online ? undefined : away }
 		];
@@ -82,13 +97,25 @@
 		const chosen = table;
 		if (!chosen) return;
 		onaction?.();
-		if (value === 'markdown') void copy(tableMarkdown(chosen.id), 'Copied as Markdown.');
+		if (value === 'duplicate') void duplicate(chosen);
+		else if (value === 'markdown') void copy(tableMarkdown(chosen.id), 'Copied as Markdown.');
 		else if (value === 'invite:edit' || value === 'invite:view') void copy(inviteLink(session, chosen.id, value === 'invite:edit'), value === 'invite:edit' ? 'Link to edit copied. It works for a day.' : 'Link to view copied. It works for a day.');
 		// After the menu has closed and given focus back, so the field keeps it.
 		else if (value === 'rename') setTimeout(() => (renaming = true));
 		else if (value === 'delete') {
 			deleteError = '';
 			setTimeout(() => (deleting = true));
+		}
+	}
+
+	async function duplicate(chosen: TableSummary) {
+		say(`Duplicating “${chosen.name}”…`);
+		try {
+			const made = await duplicateTable(session, chosen);
+			onduplicated?.(made);
+			say(`Made “${made.name}”, a draft.`);
+		} catch (cause) {
+			say(cause instanceof Error ? cause.message : 'The table couldn’t be duplicated.');
 		}
 	}
 

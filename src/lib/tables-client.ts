@@ -88,6 +88,24 @@ export async function createTable(session: TablesSession, name = UNTITLED, docum
 	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}), ...(id ? { id } : {}) })).table;
 }
 
+/** What a table's copy is called: its name with “copy” after it. */
+export const copyName = (name: string) => `${name || UNTITLED} copy`;
+
+/**
+ * A copy of a table, as a new draft of the signed-in person's own: of one of their tables, or of
+ * anyone's published one. `document` is the canvas to copy when the page has it open (it may be
+ * newer than what Sandtable has kept); otherwise the kept canvas is read first.
+ */
+export async function duplicateTable(session: TablesSession, table: { id: string; name: string }, document?: unknown): Promise<Table> {
+	if (document === undefined) {
+		const response = await fetch(`/api/tables/${table.id}`, { credentials: 'same-origin' });
+		const data = (await response.json().catch(() => ({}))) as { table?: Table; error?: string };
+		if (!response.ok || !data.table) throw new Error(data.error || 'The table couldn’t be read.');
+		document = data.table.document;
+	}
+	return createTable(session, copyName(table.name), document ?? undefined);
+}
+
 /**
  * A table's history, oldest first, for whoever may change it here: the versions kept, and a reader
  * that works out each one's canvas, a segment at a time.

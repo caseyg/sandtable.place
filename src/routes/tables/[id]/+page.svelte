@@ -9,7 +9,7 @@
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
-	import { askName, createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
+	import { askName, createTable, duplicateTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
 	import { versionLabel, type HistoryReader } from '$lib/table-history';
 	import { isUntitled, NAME_WHILE_OPEN_MS, UNTITLED } from '$lib/table-names';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
@@ -1510,6 +1510,21 @@
 		}
 	}
 
+	// Duplicate (the Draft or Published menu): the canvas as it is on this page, made a new draft of
+	// your own, which then opens.
+	let duplicating = $state('');
+	async function duplicate() {
+		if (!session || duplicating === 'Duplicating…') return;
+		duplicating = 'Duplicating…';
+		try {
+			const made = await duplicateTable(session, { id, name }, api?.document() ?? document);
+			duplicating = '';
+			await goto(tableHref(made.id, session.mode));
+		} catch (error) {
+			duplicating = offlineSync.offline ? 'Duplicating needs a connection.' : String((error as Error)?.message ?? 'The table couldn’t be duplicated.').slice(0, 160);
+		}
+	}
+
 	function openRename() {
 		renameAnchor = window.document.querySelector<HTMLElement>('.page-header .trail button.segment');
 		renaming = true;
@@ -1544,6 +1559,7 @@
 			{published}
 			onpublish={limited ? undefined : publish}
 			onhistory={limited ? undefined : () => (history ? closeHistory() : void openHistory())}
+			onduplicate={limited ? undefined : () => void duplicate()}
 			status={statusText}
 			urgent={status === 'offline' || status === 'failed'}
 			onsync={limited ? undefined : () => location.assign('/offline-status')}
@@ -1783,6 +1799,8 @@
 			<div class="dock dock--toast"><Toast text={warnMessage(callWatch.warning)} action="Stay on" onaction={() => callWatch.stay()} /></div>
 		{:else if stoppedToast}
 			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
+		{:else if duplicating}
+			<div class="dock dock--toast"><Toast text={duplicating} onclose={() => (duplicating = '')} /></div>
 		{/if}
 		{#if callAs && call.status !== 'closed' && !simple}
 			<div class="dock dock--call">
