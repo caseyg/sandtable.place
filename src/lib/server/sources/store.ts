@@ -551,6 +551,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		await this.ctx.storage.deleteAlarm();
 		const objects = this.raw.STATE ? await deletePerson(this.raw.STATE, owner) : 0;
 		await this.ctx.storage.deleteAll();
+		this.index.forgetMemory();
 		return { objects };
 	}
 
@@ -574,7 +575,13 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const ai = this.ai();
 		if (!ai.similar) return [];
 		const seeds = ai.pictures ? options.seeds : options.seeds.map(({ picture: _picture, ...seed }) => seed);
-		return alike(this.index, this.work(), { ...options, seeds }, onpart);
+		// How long finding likes takes, to see where the wait is: counts and times only, never what was asked.
+		const began = Date.now();
+		let first: number | undefined;
+		const told: AlikePart | undefined = onpart && ((hits) => { first ??= Date.now() - began; return onpart(hits); });
+		const found = await alike(this.index, this.work(), { ...options, seeds }, told);
+		console.log(JSON.stringify({ event: 'alike', ms: Date.now() - began, first, seeds: seeds.length, words: seeds.filter((seed) => !seed.url && !seed.picture).length, pictures: seeds.filter((seed) => seed.picture).length, vectors: this.index.heldVectors(), found: found.length }));
+		return found;
 	}
 
 	/**
