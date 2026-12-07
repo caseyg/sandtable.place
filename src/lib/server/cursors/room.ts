@@ -1,6 +1,6 @@
 import { Server, type Connection, type ConnectionContext, type WSMessage } from 'partyserver';
 import { cursorColor, parseClientMessage, ROOM_CAPACITY, type Cursor, type ServerMessage } from '../../cursors';
-import { CALL_CAPACITY, CALL_PASSES_HEADER, CALL_REMOVED, CALL_ROLE_HEADER, callTable, parseCallMessage, type CallMember, type CallRole, type CallServerMessage } from '../../call';
+import { CALL_CAPACITY, CALL_PASSES_HEADER, CALL_REMOVED, CALL_ROLE_HEADER, CALL_USER_HEADER, callTable, parseCallMessage, type CallMember, type CallRole, type CallServerMessage } from '../../call';
 import { SYNC_PREFIX, SYNC_ROLE_HEADER } from '../../table-sync';
 import { revokePasses } from '../table-pass';
 
@@ -14,6 +14,8 @@ interface CallSeat {
 	member?: CallMember;
 	/** A guest's invitations, by the names they are stored under. */
 	passes?: string[];
+	/** Their account, as the Worker said: told to nobody but the server (`onRequest`). */
+	user?: string;
 }
 
 interface RoomEnv {
@@ -50,7 +52,7 @@ export class CursorRoom extends Server {
 
 	onConnect(connection: Connection, context: ConnectionContext) {
 		const role = context.request.headers.get(CALL_ROLE_HEADER);
-		if (role === 'owner' || role === 'guest' || role === 'viewer') return this.#callConnect(connection as Connection<CallSeat>, role, role === 'owner' ? [] : (context.request.headers.get(CALL_PASSES_HEADER) ?? '').split(',').filter(Boolean));
+		if (role === 'owner' || role === 'guest' || role === 'viewer') return this.#callConnect(connection as Connection<CallSeat>, role, role === 'owner' ? [] : (context.request.headers.get(CALL_PASSES_HEADER) ?? '').split(',').filter(Boolean), context.request.headers.get(CALL_USER_HEADER) ?? undefined);
 		if ([...this.getConnections(CURSOR)].length > ROOM_CAPACITY) {
 			connection.close(1013, 'This page is full');
 			return;
@@ -95,6 +97,20 @@ export class CursorRoom extends Server {
 		this.onClose(connection);
 	}
 
+	/**
+	 * Plain HTTP reaches a room only from the server itself (`cursors/route.ts` refuses it from
+	 * outside): `GET` answers who has joined the call, by account and the name they gave, for Mutual.
+	 */
+	onRequest(request: Request) {
+		if (request.method !== 'GET') return new Response('Not found', { status: 404 });
+		const people: { user: string; name: string }[] = [];
+		for (const other of this.getConnections<CallSeat>(CALL)) {
+			const seat = seated(other);
+			if (seat?.member && seat.user) people.push({ user: seat.user, name: seat.member.name });
+		}
+		return Response.json({ people });
+	}
+
 	/** Everyone who has joined the call, by connection. */
 	#members(): Record<string, CallMember> {
 		const members: Record<string, CallMember> = {};
@@ -106,8 +122,8 @@ export class CursorRoom extends Server {
 	}
 
 	/** Someone let in by the Worker opens the page: they are told who is on the call, and may join it. */
-	#callConnect(connection: Connection<CallSeat>, role: CallRole, passes: string[]) {
-		connection.setState({ call: true, role, ...(passes.length ? { passes } : {}) });
+	#callConnect(connection: Connection<CallSeat>, role: CallRole, passes: string[], user?: string) {
+		connection.setState({ call: true, role, ...(passes.length ? { passes } : {}), ...(user ? { user } : {}) });
 		const members = this.#members();
 		delete members[connection.id];
 		send(connection, { type: 'call:sync', self: connection.id, role, members });

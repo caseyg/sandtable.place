@@ -83,6 +83,12 @@ export interface SourceBackend {
 	setAi?(owner: string, choice: AiChoice): Promise<AiChoice>;
 	/** Keeps a picture the person set down on one of their tables among their saves (`uploads.ts`); answers its key. */
 	keepUpload?(owner: string, given: unknown): Promise<string | null>;
+	/** The person's saves by address, newest first: for Mutual, on the server alone. */
+	addressBook?(limit?: number): Promise<{ key: string; url: string; openUrl?: string }[]> | { key: string; url: string; openUrl?: string }[];
+	/** Which of these addresses the person keeps in a public save. */
+	publiclyKept?(addresses: string[]): Promise<string[]> | string[];
+	/** Saves by their keys, as the owner sees them. */
+	hitsFor?(keys: string[]): Promise<SourceHit[]> | SourceHit[];
 	/** Where each of these documents stands, with its block as it reads now (`$lib/live-progress`), for the owner alone. */
 	progress?(keys: string[]): Promise<LiveProgress[]>;
 }
@@ -120,7 +126,9 @@ export function localBackend(index: SourceIndex, env: EmbedEnv & Record<string, 
 	return {
 		search: (options) => index.search(options), get: (wanted, options) => index.get(wanted, options), places: (options) => index.places(options),
 		similar: (options) => similar(index, env, options), alike: (options, onpart) => alike(index, env, options, onpart), status: () => syncStatus(index, SOURCE_PLUGINS, {}), tick: async () => [],
-		pictures: () => picturesOf(index), keptPicture: (url) => index.keptPicture(url) ?? null, pictureFailures: () => index.pictureFailures(), readPictures: async (count) => { await readPending(index, env, count); return picturesOf(index); }
+		pictures: () => picturesOf(index), keptPicture: (url) => index.keptPicture(url) ?? null, pictureFailures: () => index.pictureFailures(),
+		addressBook: (limit = 1500) => index.addressBook(limit), publiclyKept: (addresses) => index.publiclyAt(addresses), hitsFor: (keys) => index.byKeys(keys, true),
+		readPictures: async (count) => { await readPending(index, env, count); return picturesOf(index); }
 	};
 }
 

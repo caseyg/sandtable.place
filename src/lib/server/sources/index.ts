@@ -868,6 +868,31 @@ export class SourceIndex {
 	}
 
 	/**
+	 * Each document's addresses (the page's, and the service's own), newest saved first: what another
+	 * person's saves are matched against for Mutual. Pictures set down on tables are left out.
+	 */
+	addressBook(limit: number): { key: string; url: string; openUrl?: string }[] {
+		return this.sql.all<{ key: string; url: string; open_url: string | null }>(
+			`SELECT key, url, open_url FROM docs WHERE source != 'uploads' AND (url LIKE 'http%' OR open_url LIKE 'http%') ORDER BY COALESCE(created, synced_at) DESC LIMIT ?`, limit
+		).map((row) => ({ key: row.key, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}) }));
+	}
+
+	/**
+	 * Which of these addresses are kept in a public save, never a private one: Mutual tells another
+	 * person only what they could have seen of these saves anyway. Matched as given (`addressForms`).
+	 */
+	publiclyAt(addresses: string[]): string[] {
+		if (!addresses.length) return [];
+		const asked = new Set(addresses);
+		const wanted = JSON.stringify([...asked].slice(0, 5000));
+		const found = new Set<string>();
+		for (const row of this.sql.all<{ url: string; open_url: string | null }>(
+			"SELECT url, open_url FROM docs WHERE private = 0 AND source != 'uploads' AND (url IN (SELECT value FROM json_each(?)) OR open_url IN (SELECT value FROM json_each(?)))", wanted, wanted
+		)) for (const address of [row.url, row.open_url]) if (address && asked.has(address)) found.add(address);
+		return [...found];
+	}
+
+	/**
 	 * The pages kept at these addresses (as the page's address or the service's own), with what each
 	 * links to, and whether it is a thin link whose page hasn't been read yet (`thin`). Addresses are
 	 * matched as given, as `whereAre` matches them.

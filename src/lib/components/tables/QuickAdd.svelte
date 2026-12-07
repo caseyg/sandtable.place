@@ -17,6 +17,8 @@
 	interface Props {
 		/** Where the table was tapped, in the window. */
 		at: { x: number; y: number };
+		/** Whether Search is offered, and typing starts one: the Add drawer is only for someone signed in. */
+		search?: boolean;
 		/** Whether Recent is offered (it lists the signed-in person's own saves). */
 		recent?: boolean;
 		/** A choice; for a search begun by typing, `typed` is what was typed. */
@@ -24,7 +26,7 @@
 		onclose: () => void;
 	}
 
-	let { at, recent = false, onpick, onclose }: Props = $props();
+	let { at, search = true, recent = false, onpick, onclose }: Props = $props();
 
 	const ALL: { kind: QuickAddKind; icon: IconName; label: string }[] = [
 		{ kind: 'text', icon: 'type', label: 'Text' },
@@ -32,7 +34,7 @@
 		{ kind: 'search', icon: 'search', label: 'Search or paste a link (or just start typing)' },
 		{ kind: 'recent', icon: 'history', label: 'Recent saves' }
 	];
-	const items = $derived(ALL.filter((item) => item.kind !== 'recent' || recent));
+	const items = $derived(ALL.filter((item) => (item.kind !== 'recent' || recent) && (item.kind !== 'search' || search)));
 	const RADIUS = 64;
 	const BUTTON = 46;
 
@@ -62,7 +64,7 @@
 				return;
 			}
 			// A letter or the like starts the search with it.
-			if (event.key.length !== 1 || event.key === ' ') return;
+			if (!search || event.key.length !== 1 || event.key === ' ') return;
 			event.preventDefault();
 			event.stopPropagation();
 			onpick('search', event.key);
