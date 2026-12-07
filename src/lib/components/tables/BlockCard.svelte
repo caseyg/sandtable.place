@@ -9,6 +9,7 @@
 	import SocialBlock from './SocialBlock.svelte';
 	import SourceCard from './SourceCard.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
+	import { isBareTweetTitle, isTweetUrl } from '$lib/post-words';
 
 	interface Props {
 		block: Block;
@@ -19,6 +20,11 @@
 		layout?: 'tile' | 'row';
 		/** In a row, a passage of words is drawn without an icon (only what has a picture or leads somewhere carries one) and without its page's name, which every passage in the list shares. */
 		lean?: boolean;
+		/**
+		 * In a row, leads with the block's words rather than its title, which is then named on the line
+		 * underneath: for a list where several lines share one title. A post on X always leads with its words.
+		 */
+		saying?: boolean;
 		/** Draws the tile without its text, for thumbnails too small to read. */
 		bare?: boolean;
 		/** Shows the block's details: its source line (site, author, year) and the kind tile in the corner. */
@@ -47,7 +53,7 @@
 		class?: string;
 	}
 
-	let { block, layout = 'tile', bare = false, details = true, lean = false, source, clipSrc, crop = null, pictureWidth, arriving = false, taking = false, class: className = '' }: Props = $props();
+	let { block, layout = 'tile', bare = false, details = true, lean = false, saying = false, source, clipSrc, crop = null, pictureWidth, arriving = false, taking = false, class: className = '' }: Props = $props();
 
 	// A tile draws a block like its source where it has one: a Bluesky or Mastodon post as that post, the site's
 	// notes as they read on the site, Are.na as Are.na. Rows (the picker) and bare thumbnails stay plain.
@@ -82,13 +88,23 @@
 	const placed = $derived(crop && image && layout === 'tile' ? cropPlacement(crop) : null);
 	// A quote leads with its words and names the page they come from underneath.
 	const quote = $derived(block.kind === 'quote' && !!block.excerpt);
-	const heading = $derived(quote ? block.excerpt! : block.title);
-	const line = $derived(quote ? block.title : block.meta);
+	// A post's title names only who wrote it, so in a list it leads with what it says, and the line under it says who.
+	const tweet = $derived(isTweetUrl(block.url));
+	const said = $derived(layout === 'row' && !quote && !!block.excerpt?.trim() && (saying || tweet));
+	const heading = $derived(quote || said ? block.excerpt! : block.title);
+	const line = $derived(quote ? block.title : said ? saidLine() : block.meta);
+
+	/** Who said it, then where it was kept and when; a post's site goes without saying. */
+	function saidLine() {
+		const parts = (block.meta ?? '').split(' · ').map((part) => part.trim()).filter((part) => part && !(tweet && /^(?:(?:www\.|mobile\.)?(?:twitter|x)\.com)$/i.test(part)));
+		const who = tweet && isBareTweetTitle(block.title) ? '' : block.title.trim();
+		return [who, ...parts].filter(Boolean).join(' · ');
+	}
 	const wordy = $derived(lean && layout === 'row' && block.kind === 'quote' && !image);
 </script>
 
 {#snippet plain()}
-<article class="block-card block-card--{layout} block-card--{tone} block-card--{block.kind} {className}" class:bare class:plain={!details} class:wordy data-kind={block.kind}>
+<article class="block-card block-card--{layout} block-card--{tone} block-card--{block.kind} {className}" class:bare class:plain={!details} class:wordy class:said data-kind={block.kind}>
 	{#if image}
 		<div class="media" class:cropped={!!placed}>
 			<img src={image} alt="" loading="lazy" decoding="async" draggable="false" class:loaded style:width={placed?.width} style:height={placed?.height} style:left={placed?.left} style:top={placed?.top} use:arrive onload={() => (loaded = true)} onerror={() => (failed = true)} />
@@ -348,5 +364,11 @@
 		font-size: var(--fs-sm);
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
+	}
+
+	/* What a post says reads as words, not a heading; who said it is on the line under it. */
+	.block-card--row.said .title {
+		font-weight: var(--fw-regular);
+		line-height: var(--lh-snug);
 	}
 </style>
