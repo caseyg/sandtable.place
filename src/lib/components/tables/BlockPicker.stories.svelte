@@ -87,6 +87,10 @@
 		await wait(1400);
 		return [...site, ...saved];
 	};
+	/** A sticky's likes before: the model has to read it first. */
+	const stickyBefore = async (): Promise<Block[]> => { await wait(1200); return [blocks.arenaImage, blocks.arenaLink, blocks.raindrop, blocks.arenaText]; };
+	/** And now: what shares its words straight away, then the likes in meaning. */
+	const stickyNow = async (_things: unknown, onpart?: (blocks: Block[]) => void): Promise<Block[]> => { onpart?.([blocks.arenaText, blocks.raindrop]); await wait(1200); return [blocks.arenaImage, blocks.arenaLink, blocks.raindrop, blocks.arenaText]; };
 	/** Stands in for the week's posts and saves. */
 	const recent = async (since: Date) => feedItems().filter((item) => Date.parse(item.at) >= since.getTime());
 	/** Stands in for likeness by the stored vectors. */
@@ -97,10 +101,6 @@
 
 <Story asChild name="Results">
 	<div class="dock"><BlockPicker {search} onadd={add} onclose={() => {}} query="a" /></div>
-</Story>
-
-<Story asChild name="Are.na, browsing">
-	<div class="dock"><BlockPicker {search} onadd={add} onclose={() => {}} filter="arena" /></div>
 </Story>
 
 <Story asChild name="Are.na, browsing">
@@ -241,6 +241,16 @@
 <!-- What is like the selection comes a part at a time: lines fade in, glide when a fuller answer reorders them, and gray lines wait under them until the last. -->
 <Story asChild name="Similar, as it is found">
 	<div class="dock"><BlockPicker {search} similar={streamed} source={blocks.arenaImage} onadd={add} onclose={() => {}} /></div>
+</Story>
+
+<!-- A sticky's likes as they came before: nothing but gray lines until the model has read the sticky (1.2 s, the usual wait measured on sandtable.place). -->
+<Story asChild name="Similar, a sticky, waiting on the model">
+	<div class="dock"><BlockPicker {search} similar={stickyBefore} like={[{ words: 'Why do kettles whistle? Something about steam and a narrow gap.' }]} onadd={add} onclose={() => {}} /></div>
+</Story>
+
+<!-- Now: what shares the sticky's words at once, then what is like it in meaning in its place. -->
+<Story asChild name="Similar, a sticky, words first">
+	<div class="dock"><BlockPicker {search} similar={stickyNow} like={[{ words: 'Why do kettles whistle? Something about steam and a narrow gap.' }]} onadd={add} onclose={() => {}} /></div>
 </Story>
 
 <!-- The owner's search: the site's results first, then each of the saved sources under them as it answers. -->
