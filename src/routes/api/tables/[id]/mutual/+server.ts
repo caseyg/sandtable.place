@@ -1,5 +1,4 @@
 import type { RequestHandler } from './$types';
-import { getServerByName } from 'partyserver';
 import { viewerOf } from '$lib/server/accounts/session';
 import { PRIVATE } from '$lib/server/tables-api';
 import { sourceBackend } from '$lib/server/sources/access';
@@ -23,8 +22,10 @@ export const GET: RequestHandler = async ({ params, platform, request }) => {
 	let seated: CallSeatPerson[] = [];
 	try {
 		// The room's name is the page's address as the call's socket gives it (`callRoom`).
-		const stub = await getServerByName(env.CURSORS as never, encodeURIComponent(room));
-		const answer = await (stub as unknown as { fetch: (request: Request) => Promise<Response> }).fetch(new Request('https://room/people'));
+		// partyserver itself can't be loaded here (it needs the Workers runtime when the site is built), so the room is told its name as partyserver tells it.
+		const name = encodeURIComponent(room);
+		const stub = env.CURSORS.get(env.CURSORS.idFromName(name));
+		const answer = await stub.fetch(new Request('https://room/people', { headers: { 'x-partykit-room': name } }));
 		seated = answer.ok ? (((await answer.json()) as { people?: CallSeatPerson[] }).people ?? []) : [];
 	} catch (error) {
 		console.error(JSON.stringify({ event: 'mutual_room_failed', message: String(error) }));
