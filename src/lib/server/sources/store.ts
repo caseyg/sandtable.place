@@ -15,6 +15,7 @@ import { alike, embedPending, EMBED_MODEL, imageWords, readPending, similar, EMB
 import { keepPending, type KeptPicture } from './pictures';
 import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument, type StoredRecord } from './index';
 import { readPageText } from './page';
+import { isTweetUrl, tweetWords } from '../../post-words';
 import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
 import { deletePerson, personBucket } from './person-bucket';
@@ -703,7 +704,8 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 	private async pageText(url: string, isPublic: boolean) {
 		const shared = isPublic ? this.env.COMMONS : undefined;
 		const had = await shared?.page(url);
-		if (had) return had;
+		// A post on X read before its words were looked for kept only the page's frame: read it again.
+		if (had && !(isTweetUrl(url) && !tweetWords(had.text))) return had;
 		const page = await readPageText(url);
 		if (page?.text && shared) await shared.keepPage(url, page);
 		return page;
