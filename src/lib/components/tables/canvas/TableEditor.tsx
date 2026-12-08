@@ -23,6 +23,7 @@ import {
 	toRichText,
 	type Editor,
 	type TLArrowShape,
+	type TLNoteShape,
 	type TLAssetId,
 	type TLEditorSnapshot,
 	type TLShape,
@@ -64,7 +65,7 @@ import { quoteBlocks, type TranscriptLine } from '$lib/transcript';
 import { installMindMap, setOutTreeOf } from './mindMap';
 import { applySection, readSection, readTree, reorganizable } from './reorganize';
 import type { ReorganizeLine, ReorganizeRequest } from '$lib/reorganize';
-import { MindSproutOverlayUtil } from './mindSprout';
+import { MindSproutOverlayUtil, sproutGrow } from './mindSprout';
 import { MindDragOverlayUtil, mindDragVisibility } from './mindDrag';
 import { VoiceSteerOverlayUtil, installVoiceFollow } from './voiceSteer';
 import { dropOnto, dropTarget, installDropLinks, type DropLinkDeps } from './dropLinks';
@@ -201,6 +202,12 @@ export interface TableApi {
 	 * opens it for writing. A text starts where the point is; a note is centred on it.
 	 */
 	write(kind: 'text' | 'note', at: { x: number; y: number }): void;
+	/**
+	 * The next node after a thing on the table (a selected link's 📝 or 🟨): an empty text or sticky
+	 * note set down just right of it, where there is room, joined to it by a line, and opened for
+	 * writing. In mind map mode a text is its child, as a tap on its "+" makes one.
+	 */
+	writeNext(kind: 'text' | 'note', from: string): void;
 	/** Sets pictures or videos from this device down in the middle of the view. */
 	addMedia(files: File[]): Promise<void>;
 	/** Sets Markdown down as a tree of text blocks (`addMarkdownTree`), at a place on the page or where there is room. Resolves with the blocks' ids. */
@@ -594,6 +601,41 @@ function apiFor(editor: Editor): TableApi {
 			}
 			editor.select(id);
 			const shape = editor.getShape(id);
+			if (shape && editor.canEditShape(shape)) startEditingShapeWithRichText(editor, id);
+		},
+		writeNext(kind, from) {
+			if (editor.getIsReadonly()) return;
+			const source = shapeOf(editor, from);
+			if (!source) return;
+			if (kind === 'text' && sproutGrow(editor, source.id)) return;
+			editor.markHistoryStoppingPoint(`add next ${kind}`);
+			const id = createShapeId();
+			const size = kind === 'note' ? { w: 200, h: 200 } : { w: 200, h: 40 };
+			// Just right of it, a little further than blocks set side by side so the line between shows, or the nearest free place around there.
+			const spot = openSpot(editor, { w: size.w + GAP * 2, h: size.h }, source.id);
+			const level = { x: spot.x + GAP * 2, y: spot.y };
+			editor.run(() => {
+				if (kind === 'note') editor.createShape({ id, type: 'note', x: level.x, y: level.y, props: { richText: toRichText('') } });
+				else editor.createShape({ id, type: 'text', x: level.x, y: level.y, props: { richText: toRichText(''), autoSize: true } });
+				connect(editor, [{ from: short(source.id), to: short(id) }]);
+			});
+			// Left empty, it goes when its edit ends (tldraw removes an empty text; a sticky note goes the same way), its line with it, and what it followed is selected again.
+			const line = editor.getBindingsToShape(id, 'arrow').map((binding) => binding.fromId);
+			const off = editor.sideEffects.registerAfterChangeHandler('instance_page_state', (prev, next) => {
+				if (prev.editingShapeId !== id || next.editingShapeId === id) return;
+				off();
+				setTimeout(() => {
+					const left = editor.getShape(id);
+					const blank = left?.type === 'note' && !renderPlaintextFromRichText(editor, (left as TLNoteShape).props.richText).trim();
+					if (left && !blank) return;
+					editor.run(() => editor.deleteShapes([...(blank ? [id] : []), ...line.filter((arrow) => editor.getShape(arrow))]));
+					if (!editor.getSelectedShapeIds().length && editor.getShape(source.id)) editor.select(source.id);
+				}, 0);
+			});
+			editor.select(id);
+			const shape = editor.getShape(id);
+			const made = editor.getShapePageBounds(id);
+			if (made && !editor.getViewportPageBounds().contains(made)) editor.centerOnPoint(made.center, { animation: { duration: 220 } });
 			if (shape && editor.canEditShape(shape)) startEditingShapeWithRichText(editor, id);
 		},
 		setTool(tool, geo) {

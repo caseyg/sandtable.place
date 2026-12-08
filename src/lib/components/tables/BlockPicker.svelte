@@ -72,8 +72,11 @@
 		onpin?: (pinned: boolean) => void;
 		/** The list showing. It starts on Recent in the sidebar and on Search in the menu. */
 		tab?: Tab;
-		/** The list to open on when the selection has both pieces and likes; left out, its pieces. */
-		prefer?: 'page' | 'similar';
+		/**
+		 * The list to open on when the selection has both pieces and likes; left out, its pieces. Recent
+		 * or Search is opened on as asked even with something selected (a selected link's next-node buttons).
+		 */
+		prefer?: 'page' | 'similar' | 'recent' | 'site';
 		/**
 		 * Told the lines that can be added from the list showing, top to bottom, and whether more are on
 		 * their way: what a spoken "add the second one" counts along. The Recent feed isn't counted.
@@ -143,7 +146,9 @@
 		const was = untrack(() => tab);
 		const kept = !first && (was === 'recent' || was === 'mutual' || (was === 'site' && !!untrack(() => query).trim()) || (was === undefined && !!untrack(() => query).trim()));
 		const wanted = untrack(() => prefer) === 'similar' || (!first && was === 'similar');
-		if (!kept) tab = (cut || shot) && !(wanted && thingsKey) ? 'page' : thingsKey ? 'similar' : 'page';
+		const asked = untrack(() => prefer);
+		if (asked === 'recent' || asked === 'site') tab = asked;
+		else if (!kept) tab = (cut || shot) && !(wanted && thingsKey) ? 'page' : thingsKey ? 'similar' : 'page';
 		const settle = () => {
 			if (!live) return;
 			// Leave a list that turned out empty for the next one that has something.
