@@ -72,6 +72,9 @@ export async function cachedScreenshot(env: ScreenshotEnvironment, normalizedUrl
 
 export class ScreenshotError extends Error {}
 
+/** How long a page's first screen is given to settle before it is taken as it stands, in milliseconds. */
+export const FIRST_SCREEN_SETTLE = 4_000;
+
 /** Captures a fresh screenshot and stores it; throws `ScreenshotError` when it can't. */
 export async function captureScreenshot(env: ScreenshotEnvironment, normalizedUrl: string): Promise<ArrayBuffer> {
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID;
@@ -84,7 +87,10 @@ export async function captureScreenshot(env: ScreenshotEnvironment, normalizedUr
 			url: normalizedUrl,
 			viewport: { width: 1280, height: 800 },
 			screenshotOptions: { type: 'png', clip: { x: 0, y: 0, width: 1280, height: 800 } },
-			gotoOptions: { waitUntil: 'networkidle0', timeout: 15000 }
+			// The first screen is up long before a page with ads and trackers goes quiet: give it a few
+			// seconds to settle, then take it as it stands (`bestAttempt`) instead of failing at 15.
+			gotoOptions: { waitUntil: 'networkidle2', timeout: FIRST_SCREEN_SETTLE },
+			bestAttempt: true
 		})
 	});
 	if (!response.ok) {
@@ -124,8 +130,11 @@ export async function warmScreenshot(env: ScreenshotEnvironment, url: string): P
 export const FULL_WIDTH = 1280;
 /** The longest a kept capture is, in pixels: the most `IMAGES` will read, so every capture can have lighter copies. */
 export const FULL_MAX_HEIGHT = 12_000;
-/** How long a whole-page capture may take to load, in milliseconds (Browser Rendering's most is 60,000). */
-const FULL_TIMEOUT = 30_000;
+/**
+ * How long a whole page is given to settle before it is taken as it stands, in milliseconds. A news or
+ * magazine page never goes quiet: waiting for it to took 20 to 60 seconds, for a picture no different.
+ */
+export const FULL_SETTLE = 8_000;
 
 export interface FullScreenshot { key: string; width: number; height: number; bytes: number; cached: boolean }
 
@@ -165,8 +174,8 @@ export async function cachedFullScreenshot(env: ScreenshotEnvironment, normalize
 
 /**
  * A screenshot of a whole page, top to bottom, as a JPEG kept in R2: the one already there, or a
- * fresh capture (`refresh` always captures). The page is given until its network goes quiet; one
- * that never does (a feed that keeps loading) is taken as it stands once it has loaded.
+ * fresh capture (`refresh` always captures). The page is given until its network goes quiet, or
+ * `FULL_SETTLE` if that comes first, and is then taken as it stands.
  * Throws `ScreenshotError` when it can't. The caller checks the address is a public one.
  */
 export async function fullScreenshot(env: ScreenshotEnvironment, normalizedUrl: string, options: { refresh?: boolean; fetcher?: typeof fetch } = {}): Promise<FullScreenshot> {
@@ -181,13 +190,14 @@ export async function fullScreenshot(env: ScreenshotEnvironment, normalizedUrl: 
 			url: normalizedUrl,
 			viewport: { width: FULL_WIDTH, height: 800 },
 			screenshotOptions: { type: 'jpeg', quality: 80, ...shot },
-			gotoOptions: { waitUntil, timeout: FULL_TIMEOUT }
+			gotoOptions: { waitUntil, timeout: FULL_SETTLE },
+			bestAttempt: true
 		})
 	});
 	let response = await capture('networkidle2');
 	if (!response.ok) {
 		console.warn(JSON.stringify({ event: 'full_screenshot_retry', status: response.status, detail: (await response.text()).slice(0, 200) }));
-		response = await capture('load');
+		response = await capture('domcontentloaded');
 	}
 	if (!response.ok) {
 		console.error('Browser Rendering API error:', response.status, (await response.text()).slice(0, 300));
@@ -199,7 +209,7 @@ export async function fullScreenshot(env: ScreenshotEnvironment, normalizedUrl: 
 	// A page longer than lighter copies can be made of is taken again from its top to that length;
 	// if that can't be done, the long capture stands.
 	if (size.height > FULL_MAX_HEIGHT) {
-		const top = await capture('load', { clip: { x: 0, y: 0, width: size.width, height: FULL_MAX_HEIGHT } }).catch(() => null);
+		const top = await capture('domcontentloaded', { clip: { x: 0, y: 0, width: size.width, height: FULL_MAX_HEIGHT } }).catch(() => null);
 		const cut = top?.ok ? await top.arrayBuffer() : null;
 		const cutSize = cut && jpegSize(cut);
 		if (cut && cutSize && cutSize.height <= FULL_MAX_HEIGHT) { image = cut; size = cutSize; }
