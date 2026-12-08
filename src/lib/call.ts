@@ -20,6 +20,8 @@ export const CALL_QUERY = 'call';
 export const CALL_ROLE_HEADER = 'x-call-role';
 /** With it for anyone but the owner: which invitations their browser holds (`table-pass.ts`), so the owner can take them back. */
 export const CALL_PASSES_HEADER = 'x-call-passes';
+/** The header the Worker tells a table's room the account of whoever connects to its call by; the room never repeats it to a browser. */
+export const CALL_USER_HEADER = 'x-call-user';
 /** The close code of a line whose holder the owner removed: it isn't to be opened again. */
 export const CALL_REMOVED = 4403;
 /** Free, and all a call needs unless a network between two people blocks direct connections. */

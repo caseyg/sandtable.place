@@ -60,6 +60,8 @@ const LIVE_FRESH_MS = 3 * 60_000;
 const LIVE_FRESH_MOST = 12;
 /** As long as a live round spends keeping pictures. */
 const LIVE_KEEP_MS = 4_000;
+/** The most saves, newest first, that Mutual matches against someone else's. */
+const MUTUAL_BOOK = 1500;
 /** Until when (milliseconds) live rounds fill in what was just saved. */
 const FRESH_UNTIL = 'live:fresh-until';
 /** How many more pictures the owner asked to have read for their words; none are read in bulk without it. */
@@ -477,6 +479,21 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 			this.index.setState(SENT, sent);
 		}
 		return result;
+	}
+
+	/** The person's saves by address, newest first, for Mutual (`$lib/server/mutual`): never told to anyone but the server. */
+	addressBook(limit = MUTUAL_BOOK): { key: string; url: string; openUrl?: string }[] {
+		return this.index.addressBook(Math.min(Math.max(Math.floor(limit) || 0, 0), MUTUAL_BOOK));
+	}
+
+	/** Which of these addresses the person keeps in a public save: what Mutual may tell someone on a call with them. */
+	publiclyKept(addresses: string[]): string[] {
+		return this.index.publiclyAt((Array.isArray(addresses) ? addresses : []).filter((one) => typeof one === 'string' && one.length <= 2000).slice(0, 5000));
+	}
+
+	/** Saves by their keys, as the owner sees them, in the order asked. */
+	hitsFor(keys: string[]): SourceHit[] {
+		return this.index.byKeys((Array.isArray(keys) ? keys : []).filter((key) => typeof key === 'string').slice(0, 200), true);
 	}
 
 	/** Which of these addresses are kept in any of the person's places, or were sent to one: each with the sources it is in. */
