@@ -11,6 +11,10 @@ import type { ProgressFacts } from '../../live-progress';
 import { isBareTweetTitle, isTweetUrl, tweetAuthor, tweetWords } from '../../post-words';
 import { documentKey, type LooseHighlight, type SourceDocument, type SourceHighlight, type SyncState } from './types';
 import { VectorMemory } from './vector-memory';
+import { PASSAGE_CHARS, PASSAGES_FROM } from './passages';
+
+/** What a vector is of: a document's words, its picture, or one passage of its words. */
+export type VectorKind = 'text' | 'image' | 'passage';
 
 /** The little of a SQLite connection this needs. */
 export interface Sql {
@@ -91,6 +95,8 @@ export interface SourceHit {
 	author?: string;
 	/** The words around the match, or the summary when browsing. */
 	excerpt?: string;
+	/** One passage of the document, found on its own by likeness (`passages.ts`): its key is then the passage's. */
+	passage?: { doc: string; text: string };
 	image?: string;
 	tags: string[];
 	places: string[];
@@ -166,6 +172,10 @@ export function ftsTerms(query: string): string[] {
 	return [...new Set((query.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length > 1 || /\p{N}/u.test(word)))].slice(0, 12).map((word) => `"${word}"`);
 }
 
+/** Memory for passages' vectors, beside the documents' own 40 MB: about 250,000 passages at `PASSAGE_DIMS`. */
+const PASSAGE_BYTES = 32_000_000;
+/** Numbers of a passage's vector compared in memory. */
+const PASSAGE_DIMS = 128;
 /** Questions whose vectors are kept (`asked`): a few hundred kilobytes at most. */
 const ASKED_KEPT = 400;
 /** Vectors compared at a time in `nearest`: a few megabytes. */
@@ -178,11 +188,16 @@ export class SourceIndex {
 
 	/** Every vector in memory (`vector-memory.ts`), read in full the first time something near is asked for. */
 	private readonly memory = new VectorMemory();
+	/** Passages' vectors, apart: there are many more of them, so they are compared at a shorter length, and only they go to the database when there are too many. */
+	private readonly passageMemory = new VectorMemory(PASSAGE_BYTES, PASSAGE_DIMS);
 	private remembered = false;
+	private memoryOf(what: string): VectorMemory { return what === 'passage' ? this.passageMemory : this.memory; }
 	/** Forgets what is held in memory, to be read again: for when the database was emptied from outside. */
-	forgetMemory(): void { this.memory.clear(); this.remembered = false; }
+	forgetMemory(): void { this.memory.clear(); this.passageMemory.clear(); this.remembered = false; }
 	/** How many vectors are held in memory; -1 when there are too many to hold. */
 	heldVectors(): number { return this.memory.tooMany ? -1 : this.memory.count; }
+	/** How many passages' vectors are held in memory; -1 when there are too many to hold. */
+	heldPassages(): number { return this.passageMemory.tooMany ? -1 : this.passageMemory.count; }
 
 	/** Creates the tables. Safe to call on every start. */
 	migrate(): void {
@@ -202,6 +217,11 @@ export class SourceIndex {
 		this.sql.all('CREATE TABLE IF NOT EXISTS vectors (key TEXT NOT NULL, what TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY (key, what))');
 		// The vectors of what was asked about (a sticky's words, a picture set down), by a hash of the model and what was asked: asked again, no model is needed.
 		this.sql.all('CREATE TABLE IF NOT EXISTS asked (hash TEXT PRIMARY KEY, v BLOB NOT NULL, at INTEGER NOT NULL)');
+		// The passages of long pages and the highlights in them (`passages.ts`), each found on its own: its vector is kept as `what` 'passage' under the passage's key.
+		this.sql.all('CREATE TABLE IF NOT EXISTS passages (key TEXT PRIMARY KEY, doc TEXT NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL)');
+		this.sql.all('CREATE INDEX IF NOT EXISTS passages_doc ON passages (doc, n)');
+		// When the passages were embedded: the stamp of the words' own vector they go with, so words that change are cut up again.
+		if (!this.sql.all<{ name: string }>('PRAGMA table_info(docs)').some((column) => column.name === 'passaged')) this.sql.all('ALTER TABLE docs ADD COLUMN passaged TEXT');
 		// The words read out of a picture, by the picture's address: read once, kept, and searched with the documents that show it.
 		this.sql.all('CREATE TABLE IF NOT EXISTS image_text (url TEXT PRIMARY KEY, text TEXT NOT NULL, model TEXT, at TEXT NOT NULL)');
 		// What a picture shows, in a sentence or two. NULL marks a picture read before descriptions were asked for, which is read again.
@@ -319,6 +339,7 @@ export class SourceIndex {
 			this.sql.all('DELETE FROM docs WHERE rowid = ?', row.rowid);
 			this.sql.all('DELETE FROM vectors WHERE key = ?', documentKey(source, id));
 			this.memory.remove(documentKey(source, id));
+			this.dropPassages(documentKey(source, id));
 			gone.push(documentKey(source, id));
 		}
 		return gone;
@@ -704,7 +725,10 @@ export class SourceIndex {
 	forgetLikeness(): void {
 		this.sql.all('DELETE FROM vectors');
 		this.sql.all('DELETE FROM asked');
+		this.sql.all('DELETE FROM passages');
+		this.sql.all('UPDATE docs SET passaged = NULL');
 		this.memory.clear();
+		this.passageMemory.clear();
 		this.remembered = true;
 		this.sql.all("UPDATE docs SET embedded = NULL, image_embedded = CASE WHEN image_embedded = 'failed' THEN 'failed' ELSE NULL END");
 	}
@@ -735,14 +759,14 @@ export class SourceIndex {
 	}
 
 	/** Keeps a vector, scaled to unit length so likeness is a dot product. */
-	saveVector(key: string, what: 'text' | 'image', values: ArrayLike<number>): void {
+	saveVector(key: string, what: VectorKind, values: ArrayLike<number>): void {
 		const vector = Float32Array.from(values);
 		let norm = 0;
 		for (const value of vector) norm += value * value;
 		norm = Math.sqrt(norm) || 1;
 		for (let index = 0; index < vector.length; index++) vector[index] /= norm;
 		this.sql.all('INSERT OR REPLACE INTO vectors (key, what, v) VALUES (?, ?, ?)', key, what, new Uint8Array(vector.buffer));
-		if (this.remembered) this.memory.put(key, what, vector);
+		if (this.remembered) this.memoryOf(what).put(key, what, vector);
 	}
 
 	/** A question's vector made before, by the hash of the model and words (or picture) it was made from. */
@@ -758,20 +782,66 @@ export class SourceIndex {
 		this.sql.all('DELETE FROM asked WHERE hash NOT IN (SELECT hash FROM asked ORDER BY at DESC LIMIT ?)', ASKED_KEPT);
 	}
 
+	/**
+	 * Documents whose words have their vector but whose passages don't yet (or are of words since changed):
+	 * pages long enough to have passages, and anything with highlights. Newest first.
+	 */
+	unpassaged(limit: number, keys?: string[]): { key: string; stamp: string; title: string; text: string; highlights: string[]; private: boolean }[] {
+		return this.sql.all<{ key: string; stamp: string; title: string; text: string; source: string; id: string; private: number; highlight_count: number }>(
+			`SELECT d.key, d.embedded AS stamp, d.title, substr(f.body, 1, ${PASSAGE_CHARS}) AS text, d.source, d.id, d.private, d.highlight_count FROM docs d JOIN docs_fts f ON f.rowid = d.rowid
+			 WHERE d.embedded IS NOT NULL AND d.embedded != 'failed' AND (d.passaged IS NULL OR d.passaged != d.embedded) AND (d.length >= ? OR d.highlight_count > 0)
+			 AND (? IS NULL OR d.key IN (SELECT value FROM json_each(?))) ORDER BY d.created DESC LIMIT ?`,
+			PASSAGES_FROM, keysJson(keys), keysJson(keys), limit
+		).map((row) => ({
+			key: row.key, stamp: row.stamp, title: row.title, text: row.text ?? '', private: !!row.private,
+			highlights: row.highlight_count ? this.sql.all<{ text: string }>('SELECT text FROM highlights WHERE source = ? AND parent = ? ORDER BY created, key', row.source, row.id).map((one) => one.text) : []
+		}));
+	}
+	/** Keeps a document's passages and their vectors in place of those it had, and marks them made with its words' vector `stamp`. */
+	keepPassages(doc: string, stamp: string, passages: { text: string; vector: ArrayLike<number> }[]): void {
+		this.dropPassages(doc);
+		passages.forEach((passage, n) => {
+			const key = `${doc}#${n}`;
+			this.sql.all('INSERT OR REPLACE INTO passages (key, doc, n, text) VALUES (?, ?, ?, ?)', key, doc, n, passage.text);
+			this.saveVector(key, 'passage', passage.vector);
+		});
+		this.sql.all('UPDATE docs SET passaged = ? WHERE key = ?', stamp, doc);
+	}
+	/** Passages by key, each with its document's key. */
+	passagesByKeys(keys: string[]): Map<string, { doc: string; n: number; text: string }> {
+		if (!keys.length) return new Map();
+		return new Map(this.sql.all<{ key: string; doc: string; n: number; text: string }>(`SELECT key, doc, n, text FROM passages WHERE key IN (${keys.map(() => '?').join(', ')})`, ...keys).map((row) => [row.key, row]));
+	}
+	/** How many passages are kept, and how many documents have theirs. */
+	passageCounts(): { passages: number; documents: number } {
+		const [row] = this.sql.all<{ passages: number; documents: number }>('SELECT COUNT(*) AS passages, COUNT(DISTINCT doc) AS documents FROM passages');
+		return row;
+	}
+	private dropPassages(doc: string): void {
+		const keys = this.sql.all<{ key: string }>('SELECT key FROM passages WHERE doc = ?', doc).map((row) => row.key);
+		if (!keys.length) return;
+		this.sql.all('DELETE FROM passages WHERE doc = ?', doc);
+		for (const key of keys) {
+			this.sql.all('DELETE FROM vectors WHERE key = ?', key);
+			this.passageMemory.remove(key);
+		}
+	}
+
 	/** Reads every vector into memory, unless there are too many to hold. */
 	private remember(): void {
 		if (this.remembered) return;
 		this.memory.clear();
+		this.passageMemory.clear();
 		for (let after = 0; ; ) {
 			const rows = this.sql.all<{ id: number; key: string; what: string; v: ArrayBuffer | Uint8Array }>(`SELECT rowid AS id, key, what, v FROM vectors WHERE rowid > ? ORDER BY rowid LIMIT ${VECTOR_PAGE}`, after);
-			for (const row of rows) this.memory.put(row.key, row.what, floats(row.v));
-			if (this.memory.tooMany || rows.length < VECTOR_PAGE) break;
+			for (const row of rows) this.memoryOf(row.what).put(row.key, row.what, floats(row.v));
+			if ((this.memory.tooMany && this.passageMemory.tooMany) || rows.length < VECTOR_PAGE) break;
 			after = rows[rows.length - 1].id;
 		}
 		this.remembered = true;
 	}
 
-	vectorOf(key: string, what: 'text' | 'image'): Float32Array | undefined {
+	vectorOf(key: string, what: VectorKind): Float32Array | undefined {
 		const row = this.sql.all<{ v: ArrayBuffer | Uint8Array }>('SELECT v FROM vectors WHERE key = ? AND what = ?', key, what)[0];
 		return row ? floats(row.v) : undefined;
 	}
@@ -781,17 +851,19 @@ export class SourceIndex {
 	 * vector). Compared one by one, a few thousand rows at a time: every vector at once is more
 	 * memory than the object has once there are tens of thousands, and reset it.
 	 */
-	nearest(query: ArrayLike<number>, options: { what?: 'text' | 'image'; not?: string; limit?: number } = {}): { key: string; score: number; what: string }[] {
+	nearest(query: ArrayLike<number>, options: { what?: VectorKind; not?: string; limit?: number } = {}): { key: string; score: number; what: string }[] {
 		let norm = 0;
 		for (let index = 0; index < query.length; index++) norm += query[index] * query[index];
 		norm = Math.sqrt(norm) || 1;
 		const limit = options.limit ?? 20;
 		this.remember();
-		if (!this.memory.tooMany) {
+		const memory = this.memoryOf(options.what ?? 'text');
+		if (!memory.tooMany) {
 			// The nearest by the bytes held in memory, then put in their exact order by the stored numbers.
 			const exact = new Map<string, { key: string; score: number; what: string }>();
-			for (const candidate of this.memory.candidates(query, { what: options.what, not: options.not, count: Math.max(limit * 2, 64) })) {
-				const vector = this.vectorOf(candidate.key, candidate.what as 'text' | 'image');
+			// Passages are compared at a shorter length (`PASSAGE_DIMS`): more of them are looked at again with their stored numbers.
+			for (const candidate of memory.candidates(query, { what: options.what, not: options.not, count: options.what === 'passage' ? Math.max(limit * 4, 160) : Math.max(limit * 2, 64) })) {
+				const vector = this.vectorOf(candidate.key, candidate.what as VectorKind);
 				if (!vector || vector.length !== query.length) continue;
 				let dot = 0;
 				for (let index = 0; index < vector.length; index++) dot += vector[index] * query[index];
@@ -802,7 +874,7 @@ export class SourceIndex {
 		}
 		let best = new Map<string, { key: string; score: number; what: string }>();
 		for (let after = 0; ; ) {
-			const rows = this.sql.all<{ id: number; key: string; what: string; v: ArrayBuffer | Uint8Array }>(`SELECT rowid AS id, key, what, v FROM vectors WHERE rowid > ?${options.what ? ' AND what = ?' : ''} ORDER BY rowid LIMIT ${VECTOR_PAGE}`, ...(options.what ? [after, options.what] : [after]));
+			const rows = this.sql.all<{ id: number; key: string; what: string; v: ArrayBuffer | Uint8Array }>(`SELECT rowid AS id, key, what, v FROM vectors WHERE rowid > ? AND ${options.what ? 'what = ?' : "what != 'passage'"} ORDER BY rowid LIMIT ${VECTOR_PAGE}`, ...(options.what ? [after, options.what] : [after]));
 			for (const row of rows) {
 				if (row.key === options.not) continue;
 				const vector = floats(row.v);

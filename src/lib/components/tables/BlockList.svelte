@@ -8,6 +8,8 @@
 		note?: string;
 		/** Already on the table: drawn gray, and neither added nor dragged again. A click goes to it there (`ongoto`). */
 		placed?: boolean;
+		/** A passage of the line above it: set in under it, drawn as its words alone. */
+		inner?: boolean;
 	}
 
 	/** Lines under a heading, such as a day. */
@@ -68,7 +70,8 @@
 	// those lines lead with their own words instead, so they can be told apart.
 	const shared = $derived.by(() => {
 		const seen = new Map<string, number>();
-		for (const row of groups.flatMap((group) => group.rows)) { const title = row.block.title.trim().toLowerCase(); seen.set(title, (seen.get(title) ?? 0) + 1); }
+		// A passage set in under its page shares that page's title by being of it: it doesn't count.
+		for (const row of groups.flatMap((group) => group.rows).filter((row) => !row.inner)) { const title = row.block.title.trim().toLowerCase(); seen.set(title, (seen.get(title) ?? 0) + 1); }
 		return new Set([...seen].filter(([, count]) => count > 1).map(([title]) => title));
 	});
 
@@ -147,6 +150,7 @@
 									class="row"
 									class:placed={row.placed}
 									class:goes={row.placed && !!ongoto}
+									class:inner={row.inner}
 									type="button"
 									draggable={!row.placed}
 									aria-pressed={row.placed ? undefined : chosen.has(key)}
@@ -157,7 +161,7 @@
 									onclick={(event) => onclick(event, row)}
 								>
 									{#if numbered && !row.placed}<span class="place" aria-hidden="true">{keys.indexOf(key) + 1}</span>{/if}
-									{#snippet card()}<BlockCard block={row.block} layout="row" lean={naming === 'kind'} saying={naming === 'title' && shared.has(row.block.title.trim().toLowerCase())} />{/snippet}
+									{#snippet card()}<BlockCard block={row.block} layout="row" lean={naming === 'kind' || !!row.inner} saying={naming === 'title' && shared.has(row.block.title.trim().toLowerCase())} />{/snippet}
 									{#if clipped && canClip(row.block)}
 										<!-- A passage as its page prints it, once its clipping has come; its words until then, and for good if none can be taken. -->
 										<div class="row-clip"><Clipping src={clippingSrc(row.block)} alt={row.block.excerpt ?? ''} fallback={card} quiet /></div>
@@ -315,6 +319,14 @@
 		min-width: 0;
 	}
 
+	/* A passage under its page: set in, with a rule down its left like a quotation. */
+	.row.inner {
+		margin-left: var(--space-5);
+		width: calc(100% - var(--space-5));
+		padding-left: var(--space-2);
+		border-left: 2px solid var(--border);
+		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+	}
 	/* A clipping in a row is as tall as its picture, never stretched, and no taller than a short paragraph. */
 	.row-clip {
 		flex: 1;

@@ -31,6 +31,12 @@ interface Shelf {
 export interface Near { key: string; score: number; what: string }
 
 export class VectorMemory {
+	/**
+	 * `most`: the bytes it may hold. `shorten`: each vector cut to its first this many numbers (and
+	 * made unit length again) for comparing in memory, which the embedding models allow (their
+	 * vectors are trained to be cut short); the stored numbers still put what is found in order.
+	 */
+	constructor(private readonly most = MOST_BYTES, private readonly shorten?: number) {}
 	private shelves = new Map<number, Shelf>();
 	private slots = new Map<string, { dims: number; slot: number }>();
 	private size = 0;
@@ -40,8 +46,9 @@ export class VectorMemory {
 	get count(): number { return this.size; }
 
 	/** Keeps a vector, unit length already, in place of the one it had. */
-	put(key: string, what: string, vector: ArrayLike<number>): void {
+	put(key: string, what: string, whole: ArrayLike<number>): void {
 		if (this.tooMany) return;
+		const vector = this.short(whole);
 		const dims = vector.length;
 		const at = this.slots.get(`${key}\t${what}`);
 		let shelf = this.shelves.get(dims);
@@ -49,7 +56,7 @@ export class VectorMemory {
 		if (at && at.dims === dims) slot = at.slot;
 		else {
 			if (at) this.drop(key, what);
-			if (this.bytesHeld() + dims > MOST_BYTES) {
+			if (this.bytesHeld() + dims > this.most) {
 				this.tooMany = true;
 				this.clear(true);
 				return;
@@ -74,7 +81,7 @@ export class VectorMemory {
 
 	/** A document's vectors are gone. */
 	remove(key: string): void {
-		for (const what of ['text', 'image']) this.drop(key, what);
+		for (const what of ['text', 'image', 'passage']) this.drop(key, what);
 	}
 
 	/** Every vector is gone, or will be read again. */
@@ -90,16 +97,17 @@ export class VectorMemory {
 	 * to put in their exact order. Only vectors as long as `query` are compared.
 	 */
 	candidates(query: ArrayLike<number>, options: { what?: string; not?: string; count: number }): { key: string; what: string; score: number }[] {
-		const shelf = this.shelves.get(query.length);
+		const asked = this.short(query);
+		const shelf = this.shelves.get(asked.length);
 		if (!shelf || !shelf.count) return [];
 		const dims = shelf.dims, count = options.count;
-		const asked = Float32Array.from(query);
 		// The best so far, kept as a small heap by score: the worst of them at the top, to be pushed out.
 		const heapScore = new Float32Array(count), heapSlot = new Int32Array(count);
 		let held = 0;
 		for (let slot = 0; slot < shelf.count; slot++) {
 			if (shelf.gone[slot]) continue;
-			if (options.what && shelf.whats[slot] !== options.what) continue;
+			// Asked for no kind, a document's own vectors: passages only when asked for.
+			if (options.what ? shelf.whats[slot] !== options.what : shelf.whats[slot] === 'passage') continue;
 			const offset = slot * dims;
 			let dot = 0;
 			for (let index = 0; index < dims; index++) dot += shelf.bytes[offset + index] * asked[index];
@@ -120,6 +128,20 @@ export class VectorMemory {
 		}
 		return found.sort((a, b) => b.score - a.score);
 	}
+
+	/** A vector as it is compared here: cut short and made unit length again, when this memory shortens them. */
+	private short(vector: ArrayLike<number>): Float32Array {
+		if (!this.shorten || vector.length <= this.shorten) return Float32Array.from(vector);
+		const cut = Float32Array.from({ length: this.shorten }, (_, index) => vector[index]);
+		let norm = 0;
+		for (const value of cut) norm += value * value;
+		norm = Math.sqrt(norm) || 1;
+		for (let index = 0; index < cut.length; index++) cut[index] /= norm;
+		return cut;
+	}
+
+	/** Bytes held, for the room left to another memory. */
+	get bytes(): number { return this.bytesHeld(); }
 
 	private drop(key: string, what: string): void {
 		const at = this.slots.get(`${key}\t${what}`);

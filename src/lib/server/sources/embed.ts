@@ -18,6 +18,7 @@ import { READ_MARK, ftsTerms, pictureKey, type SourceHit, type SourceIndex } fro
 import { FETCH_AT_ONCE, PictureGone, fetchPictureBytes, inTurn, keepPicture, type PictureBucket, type PictureEnv } from './pictures';
 import type { Coop } from '../coop';
 import { ownAddress } from './uploads';
+import { passagesOf } from './passages';
 import { COOP_EMBED_DIMENSIONS, COOP_EMBED_MODEL, COOP_VISION_MODEL } from '../../ai-features';
 
 export const EMBED_MODEL = '@cf/google/embeddinggemma-2';
@@ -352,8 +353,8 @@ export async function readPending(index: SourceIndex, env: EmbedEnv, count: numb
 }
 
 /** Embeds a batch of what has no vector yet. `left` says there is more to do. */
-export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { text?: boolean; images?: boolean; keys?: string[] } = {}): Promise<{ text: number; images: number; left: boolean }> {
-	if (!env.AI) return { text: 0, images: 0, left: false };
+export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { text?: boolean; images?: boolean; keys?: string[] } = {}): Promise<{ text: number; images: number; passages: number; left: boolean }> {
+	if (!env.AI) return { text: 0, images: 0, passages: 0, left: false };
 	const stamp = new Date().toISOString();
 	// What the person has turned off is never sent (`$lib/ai-features`): text for finding similar things, pictures for reading them.
 	const documents = wanted.text === false ? [] : index.unembedded('text', TEXT_ROUND, wanted.keys);
@@ -378,6 +379,8 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 	}));
 	const failed = sent.find((call): call is PromiseRejectedResult => call.status === 'rejected');
 	if (failed) throw failed.reason;
+	// Then the passages of long pages and their highlights (`passages.ts`), a few documents a round, so a paragraph is found on its own.
+	const passaged = wanted.text === false ? { documents: 0, passages: 0, left: false } : await embedPassages(index, env, wanted.keys);
 	const pictured = wanted.images === false || env.COOP ? [] : index.unembedded('image', IMAGE_BATCH, wanted.keys);
 	let images = 0;
 	// Each on its own: a picture that can't be fetched or read is marked and not tried again.
@@ -422,7 +425,48 @@ export async function embedPending(index: SourceIndex, env: EmbedEnv, wanted: { 
 	let busy = false;
 	const waiting = [...pictured];
 	await Promise.all(Array.from({ length: IMAGE_AT_ONCE }, async () => { for (let next = waiting.shift(); next && !busy; next = waiting.shift()) await one(next); }));
-	return { text: documents.length, images, left: documents.length === TEXT_ROUND || pictured.length === IMAGE_BATCH };
+	return { text: documents.length, images, passages: passaged.passages, left: documents.length === TEXT_ROUND || pictured.length === IMAGE_BATCH || passaged.left };
+}
+
+/** Documents cut into passages and embedded in one round: at most `PASSAGES_MOST` passages each. */
+export const PASSAGE_ROUND = 8;
+
+/**
+ * Embeds the passages of documents whose words have their vector but whose passages don't. Each
+ * document's are kept together once all of them have vectors; public ones take vectors from the
+ * shared cache where the same words were embedded before.
+ */
+export async function embedPassages(index: SourceIndex, env: EmbedEnv, keys?: string[]): Promise<{ documents: number; passages: number; left: boolean }> {
+	const documents = index.unpassaged(PASSAGE_ROUND, keys);
+	if (!documents.length) return { documents: 0, passages: 0, left: false };
+	const cuts = documents.map((document) => ({ document, texts: passagesOf(document.text, document.highlights) }));
+	const inputs = cuts.flatMap(({ document, texts }) => texts.map((text) => ({ document, text, input: asDocument(document.title, text) })));
+	const vectors: (ArrayLike<number> | null)[] = inputs.map(() => null);
+	const calls: number[][] = [];
+	for (let at = 0; at < inputs.length; at += TEXT_BATCH) calls.push(inputs.slice(at, at + TEXT_BATCH).map((_, i) => at + i));
+	const sent = await Promise.allSettled(calls.map(async (batch) => {
+		const shared = env.COMMONS ? await env.COMMONS.vectors(...embedding(env), batch.map((at) => (inputs[at].document.private ? '' : inputs[at].input))) : batch.map(() => null);
+		batch.forEach((at, i) => { if (!inputs[at].document.private && shared[i]) vectors[at] = shared[i]; });
+		const missing = batch.filter((at) => !vectors[at]);
+		if (!missing.length) return;
+		const { vectors: made, tokens: spent } = await counted(env, { input: missing.map((at) => inputs[at].input) });
+		used(index, 'text', missing.length, spent);
+		missing.forEach((at, i) => (vectors[at] = made[i] ?? null));
+		const keep = missing.filter((at) => !inputs[at].document.private && vectors[at]).map((at) => ({ input: inputs[at].input, vector: vectors[at]! }));
+		if (keep.length) await env.COMMONS?.keepVectors(...embedding(env), keep);
+	}));
+	let passages = 0, offset = 0;
+	for (const { document, texts } of cuts) {
+		const own = vectors.slice(offset, offset + texts.length);
+		offset += texts.length;
+		// Kept only whole: a document with a passage whose call failed is cut up again next round.
+		if (own.some((vector) => !vector)) continue;
+		index.keepPassages(document.key, document.stamp, texts.map((text, at) => ({ text, vector: own[at]! })));
+		passages += texts.length;
+	}
+	const failed = sent.find((call): call is PromiseRejectedResult => call.status === 'rejected');
+	if (failed && !passages) throw failed.reason;
+	return { documents: documents.length, passages, left: documents.length === PASSAGE_ROUND };
 }
 
 /** Characters of a question that are embedded: enough for a long sticky. */
@@ -437,8 +481,8 @@ export interface SimilarOptions {
 	query?: string;
 	/** A picture's address: what looks like it. */
 	image?: string;
-	/** Compare against pictures only, or words only; both when absent. */
-	what?: 'text' | 'image';
+	/** Compare against pictures only, or words only; both when absent. `passage`: passages of documents, each as its document with the passage. */
+	what?: 'text' | 'image' | 'passage';
 	source?: string;
 	limit?: number;
 }
@@ -460,6 +504,7 @@ export async function similar(index: SourceIndex, env: EmbedEnv, options: Simila
 		vector = await asked(index, env, `words ${words}`, async () => (await run(env, { input: [words] }))[0]);
 	}
 	if (!vector) return [];
+	if (options.what === 'passage') return passagesNear(index, vector, { owner: options.owner, not, source: options.source, limit });
 	// More than asked for, since some may be private to this reader or from another source.
 	const near = index.nearest(vector, { what: options.what, not, limit: limit * 4 });
 	const scores = new Map(near.map((entry) => [entry.key, entry.score]));
@@ -467,6 +512,18 @@ export async function similar(index: SourceIndex, env: EmbedEnv, options: Simila
 		.filter((hit) => !options.source || hit.source === options.source)
 		.slice(0, limit)
 		.map((hit) => ({ ...hit, score: Math.round((scores.get(hit.key) ?? 0) * 1000) / 1000 }));
+}
+
+/** The passages nearest a vector, each as its document with the passage's words, privacy applied as for documents. */
+function passagesNear(index: SourceIndex, vector: ArrayLike<number>, options: { owner: boolean; not?: string; source?: string; limit: number }): (SourceHit & { score: number })[] {
+	const near = index.nearest(vector, { what: 'passage', limit: options.limit * 3 });
+	const passages = index.passagesByKeys(near.map((entry) => entry.key));
+	const docs = new Map(index.byKeys([...new Set([...passages.values()].map((passage) => passage.doc))], options.owner).map((hit) => [hit.key, hit]));
+	return near.flatMap((entry) => {
+		const passage = passages.get(entry.key), doc = passage && docs.get(passage.doc);
+		if (!passage || !doc || doc.key === options.not || (options.source && doc.source !== options.source)) return [];
+		return [{ ...doc, key: entry.key, passage: { doc: doc.key, text: passage.text }, score: Math.round(entry.score * 1000) / 1000 }];
+	}).slice(0, options.limit);
 }
 
 /**
@@ -503,18 +560,29 @@ export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOpt
 	const ask = (asked: Omit<SimilarOptions, 'owner' | 'limit'>) => similar(index, env, { ...asked, owner, limit }).catch(() => []);
 	// The things themselves are left out, a picture's own save among them.
 	const own = new Set(seeds.flatMap((seed) => [...(seed.url ? [seed.url, index.get(seed.url, { owner, limit: 1 })?.key ?? ''] : []), ...(seed.picture ? [seed.picture] : [])]).filter(Boolean));
-	const fuse = (lists: SourceHit[][]) => {
+	const fuse = (lists: SourceHit[][], most = limit) => {
 		const fused = new Map<string, { hit: SourceHit; score: number }>();
 		for (const list of lists) {
 			list.forEach((hit, rank) => {
-				if (own.has(hit.key) || own.has(hit.url) || (hit.openUrl && own.has(hit.openUrl))) return;
+				if (own.has(hit.key) || own.has(hit.passage?.doc ?? '') || own.has(hit.url) || (hit.openUrl && own.has(hit.openUrl))) return;
 				const had = fused.get(hit.key);
 				const score = 1 / (FUSE + rank);
 				if (had) had.score += score;
 				else fused.set(hit.key, { hit, score });
 			});
 		}
-		return [...fused.values()].sort((a, b) => b.score - a.score).slice(0, limit).map(({ hit, score }) => ({ ...hit, score: Math.round(score * 1000) / 1000 }));
+		return [...fused.values()].sort((a, b) => b.score - a.score).slice(0, most).map(({ hit, score }) => ({ ...hit, score: Math.round(score * 1000) / 1000 }));
+	};
+	/**
+	 * Documents put together from every list, a document counting too for each passage of it found; then
+	 * under each document the passages of it that were found, best first, so a paragraph can be taken on its own.
+	 */
+	const arrange = (lists: SourceHit[][]) => {
+		const passageLists = lists.filter((list) => list.some((hit) => hit.passage));
+		const asDocs = lists.map((list) => list.map((hit) => (hit.passage ? { ...hit, key: hit.passage.doc, passage: undefined } : hit)));
+		const docs = fuse(asDocs);
+		const passages = fuse(passageLists, PASSAGES_SHOWN);
+		return docs.flatMap((doc) => [doc, ...passages.filter((passage) => passage.passage!.doc === doc.key).slice(0, PASSAGES_A_DOCUMENT)]);
 	};
 	// Each answer is passed on as it comes, put together with those before it. The last isn't: it is what is returned.
 	const sofar: SourceHit[][] = [];
@@ -523,8 +591,14 @@ export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOpt
 		if (last) open--;
 		if (!list.length) return list;
 		sofar.push(list);
-		if (onpart && open > 0) void Promise.resolve().then(() => onpart(fuse(sofar))).catch(() => {});
+		if (onpart && open > 0) void Promise.resolve().then(() => onpart(arrange(sofar))).catch(() => {});
 		return list;
+	};
+	// A document's own vector, and its passages', for the same question: the passages' only when the documents have them.
+	const withPassages = async (asked: Omit<SimilarOptions, 'owner' | 'limit' | 'what'>, what?: 'text') => {
+		const docs = await ask({ ...asked, what });
+		const passages = docs.length ? await ask({ ...asked, what: 'passage' }) : [];
+		return passages.length ? [...docs, ...passages] : docs;
 	};
 	// While the model is asked about words it hasn't seen before, what shares those words (`search`, which needs no model)
 	// is passed on at once, to look at until what is like them in meaning takes its place.
@@ -537,8 +611,10 @@ export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOpt
 			if (said.length) void Promise.resolve().then(() => onpart(said)).catch(() => {});
 		}
 	}
+	// A list of documents and their passages, split in two so each is ranked among its own kind.
+	const split = (list: SourceHit[]) => [list.filter((hit) => !hit.passage), list.filter((hit) => hit.passage)].filter((one) => one.length);
 	let reads = 0;
-	const lists = (await Promise.all(seeds.map(async (seed) => {
+	const lists = (await Promise.all(seeds.map(async (seed): Promise<SourceHit[][]> => {
 		if (seed.picture) {
 			let looks = seed.url ? await ask({ like: seed.url, what: 'image' }) : [];
 			// A picture kept among the saves already has its likeness.
@@ -549,17 +625,24 @@ export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOpt
 			// Only so many pictures are read for the first time in one go; the rest answer from what was kept.
 			const fresh = !index.imageDescribed(seed.picture) && reads++ < READ_AT_ONCE;
 			const seen = await imageWords(index, env, seed.picture, { fresh }).catch(() => undefined);
-			const readsLike = seen && seen.length >= READ_WORTH ? await ask({ query: seen, what: 'text' }) : [];
-			if (looks.length || readsLike.length) return [looks, part(readsLike)];
+			const readsLike = seen && seen.length >= READ_WORTH ? split(await withPassages({ query: seen }, 'text')) : [];
+			if (looks.length || readsLike.length) { readsLike.forEach((list, at) => part(list, at === readsLike.length - 1)); if (!readsLike.length) open--; return [looks, ...readsLike]; }
 		}
 		if (seed.url) {
-			const near = await ask({ like: seed.url });
-			if (near.length) return [part(near)];
+			const near = split(await withPassages({ like: seed.url }));
+			if (near.length) { near.forEach((list, at) => part(list, at === near.length - 1)); return near; }
 		}
-		return [part(seed.words?.trim() ? await ask({ query: seed.words }) : [])];
+		const found = seed.words?.trim() ? split(await withPassages({ query: seed.words })) : [];
+		if (!found.length) part([]);
+		found.forEach((list, at) => part(list, at === found.length - 1));
+		return found;
 	}))).flat();
-	return fuse(lists);
+	return arrange(lists);
 }
+
+/** Passages found shown in all, and under any one document. */
+const PASSAGES_SHOWN = 12;
+const PASSAGES_A_DOCUMENT = 2;
 
 /** Told what has been found so far, best first, each time more is: every time but the last, which `alike` returns. */
 export type AlikePart = (hits: (SourceHit & { score: number })[]) => void | Promise<void>;

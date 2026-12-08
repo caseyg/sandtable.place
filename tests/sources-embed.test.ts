@@ -18,9 +18,9 @@ describe('likeness between saved things', () => {
 			document({ id: 'boat', title: 'Sailing', text: 'A boat with a sail.' })
 		], '2026-11-27T12:00:00.000Z');
 		const env = { AI: fakeAI(calls) };
-		expect(await embedPending(index, env)).toEqual({ text: 3, images: 0, left: false });
+		expect(await embedPending(index, env)).toEqual({ text: 3, images: 0, passages: 0, left: false });
 		expect(calls).toEqual([{ model: EMBED_MODEL, texts: 3, dimensions: EMBED_DIMENSIONS }]);
-		expect(await embedPending(index, env)).toEqual({ text: 0, images: 0, left: false });
+		expect(await embedPending(index, env)).toEqual({ text: 0, images: 0, passages: 0, left: false });
 		const like = await similar(index, env, { owner: true, like: 'readwise:tea' });
 		expect(like.map((hit) => hit.key)).toEqual(['arena:tea2', 'readwise:boat']);
 		expect(like[0].score).toBeGreaterThan(like[1].score);
@@ -65,7 +65,7 @@ describe('likeness between saved things', () => {
 	test('a round embeds many documents as several calls, and keeps what answered when one call fails', async () => {
 		const index = memoryIndex(), calls: { model: string; texts: number; dimensions: number }[] = [];
 		index.upsert(Array.from({ length: 120 }, (_, at) => document({ id: `m${at}`, title: `Note ${at}`, text: `tea ${at}` })), '2026-11-27T12:00:00.000Z');
-		expect(await embedPending(index, { AI: fakeAI(calls) })).toEqual({ text: TEXT_ROUND, images: 0, left: true });
+		expect(await embedPending(index, { AI: fakeAI(calls) })).toEqual({ text: TEXT_ROUND, images: 0, passages: 0, left: true });
 		expect(calls.map((call) => call.texts)).toEqual([16, 16, 16, 16, 16, 16]);
 		// How far the vectors have got, for the owner's settings; this stand-in model counts no tokens, so none are kept.
 		expect(index.vectorCounts()).toEqual({ text: { total: 120, done: 96 }, images: { total: 0, done: 0, failed: 0 } });
@@ -84,7 +84,7 @@ describe('likeness between saved things', () => {
 	test('without the model nothing is embedded and nothing breaks', async () => {
 		const index = memoryIndex();
 		index.upsert([document({ id: 'tea', text: 'tea' })], '2026-11-27T12:00:00.000Z');
-		expect(await embedPending(index, {})).toEqual({ text: 0, images: 0, left: false });
+		expect(await embedPending(index, {})).toEqual({ text: 0, images: 0, passages: 0, left: false });
 		expect(await similar(index, {}, { owner: true, query: 'tea' })).toEqual([]);
 	});
 
