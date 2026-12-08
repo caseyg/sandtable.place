@@ -56,7 +56,7 @@ import { GRID, onGrid, arrowCrossings, columnLayout, columnsLayout, gridLayout, 
 import { tagRef } from '$lib/tag-edits';
 import { canClip, clippingOf, reclipped, isClipping } from '$lib/table-clipping';
 import { quoteSize } from '$lib/table-pieces';
-import { clipSource, installClipSelection, type ClipChoice } from './clipSelection';
+import { choosingIn, clipSource, installClipSelection, type ClipChoice } from './clipSelection';
 import { SiteBlockShapeUtil, TableImageShapeUtil, unplacedAddresses, arrivalMeta, blockOf, blockProps, growShape, openBlock, picturesArriving, trimToPicture, uncrop, type SiteBlockShape } from './SiteBlockShapeUtil';
 import { addMarkdownTree, addOutline, installTextBlocks, reveal, voiceCanvas, writeOver, type VoiceCanvas } from './textBlocks';
 import { isTranscript, readTranscript, transcriptCanvas, watchTranscript, type TranscriptCanvas, type TranscriptView } from './transcriptBlocks';
@@ -624,7 +624,7 @@ function apiFor(editor: Editor): TableApi {
 		},
 		clipSelection() {
 			const choice = clipChoices.get(editor)?.choice();
-			const from = editor.getEditingShape();
+			const from = choosingIn(editor);
 			const source = clipSource(editor, from);
 			if (!choice || !from || !source) return [];
 			editor.getContainer().ownerDocument.getSelection()?.removeAllRanges();
@@ -2248,7 +2248,7 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 				if (onto) dropOnto(editor, made, onto, dropLinks);
 			});
 			const stopLayout = editable ? keepLaidOut(editor, api) : () => {};
-			if (editable) clipChoices.set(editor, installClipSelection(editor));
+			if (editable) clipChoices.set(editor, installClipSelection(editor, () => void api.clipSelection()));
 			onReady?.(api);
 			// Read-only once the page has set anything out, so a seeded table can still be shown to visitors.
 			editor.updateInstanceState({ isReadonly: !editable });

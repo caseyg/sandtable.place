@@ -1,6 +1,7 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
-	import { blocks, feedItems } from '$lib/storybook/fixtures';
+	import { blocks, clippingPictures, feedItems } from '$lib/storybook/fixtures';
+	import { useClippingPictures } from '$lib/table-clipping';
 	import type { Block } from '$lib/tables';
 	import type { SourceFilter } from '$lib/table-sources';
 	import { socialLinks } from '$lib/table-pieces';
@@ -10,6 +11,9 @@
 	const { Story } = defineMeta({ title: 'Tables/BlockPicker', component: BlockPicker, tags: ['!autodocs'] });
 
 	const all: Block[] = Object.values(blocks);
+	useClippingPictures(clippingPictures);
+	/** A page's passages: two whose clippings have been taken, and one still its words. */
+	const passages = async (): Promise<Block[]> => [{ ...blocks.clipping, form: undefined }, { ...blocks.clippingLine, form: undefined }, { ...blocks.quote, url: '/2026/11/06/changelog/#:~:text=Third', excerpt: 'A third paragraph whose clipping hasn’t come yet, so it shows as its words.' }];
 	/** Stands in for site search: filters the fixtures by kind and title. */
 	async function search(query: string, filter: SourceFilter): Promise<Block[]> {
 		if (!query.trim() && filter === 'all') return [];
@@ -164,6 +168,11 @@
 <!-- Opened with a block selected: its page's pieces come first, and the ones already on the table are gray. -->
 <Story asChild name="Pieces of the selected page">
 	<div class="dock"><BlockPicker {search} {pieces} source={blocks.wiki} placed={[blocks.quote.url]} onadd={add} onclose={() => {}} /></div>
+</Story>
+
+<!-- A page's passages shown as their clippings, each loaded as it scrolls into view; one not yet taken shows its words. -->
+<Story asChild name="Pieces as clippings">
+	<div class="dock"><BlockPicker {search} pieces={passages} source={{ ...blocks.wiki, url: '/2026/11/06/changelog/', title: 'Changelog' }} onadd={add} onclose={() => {}} /></div>
 </Story>
 
 <!-- A long page: a box filters its pieces, passages of words carry no icon, and each link sits under the paragraph it is in. -->

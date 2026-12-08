@@ -23,10 +23,14 @@
 	import Button from '../ui/Button.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
 	import BlockCard from './BlockCard.svelte';
+	import Clipping from './Clipping.svelte';
+	import { canClip, clippingSrc } from '$lib/table-clipping';
 	import { BLOCK_DRAG_TYPE, BLOCK_LINK_TYPE } from './TableCanvas.svelte';
 
 	interface Props {
 		groups: BlockGroup[];
+		/** Passages shown as their clippings (`$lib/table-clipping`), loaded as they scroll into view, their words until then. */
+		clipped?: boolean;
 		/** Adds blocks to the table: the one clicked, or the ones selected. */
 		onadd: (blocks: Block[]) => void;
 		/** Goes to a block that is on the table already: what a click on a gray line does. */
@@ -48,7 +52,7 @@
 		class?: string;
 	}
 
-	let { groups, onadd, ongoto, empty, busy = false, naming = 'title', numbered = false, selected = $bindable([]), link, linkAs, class: className = '' }: Props = $props();
+	let { groups, clipped = false, onadd, ongoto, empty, busy = false, naming = 'title', numbered = false, selected = $bindable([]), link, linkAs, class: className = '' }: Props = $props();
 
 	// Every line that can still be added, top to bottom: the order a range and a drag keep.
 	const open = $derived(groups.flatMap((group) => group.rows).filter((row) => !row.placed));
@@ -153,7 +157,13 @@
 									onclick={(event) => onclick(event, row)}
 								>
 									{#if numbered && !row.placed}<span class="place" aria-hidden="true">{keys.indexOf(key) + 1}</span>{/if}
-									<BlockCard block={row.block} layout="row" lean={naming === 'kind'} saying={naming === 'title' && shared.has(row.block.title.trim().toLowerCase())} />
+									{#snippet card()}<BlockCard block={row.block} layout="row" lean={naming === 'kind'} saying={naming === 'title' && shared.has(row.block.title.trim().toLowerCase())} />{/snippet}
+									{#if clipped && canClip(row.block)}
+										<!-- A passage as its page prints it, once its clipping has come; its words until then, and for good if none can be taken. -->
+										<div class="row-clip"><Clipping src={clippingSrc(row.block)} alt={row.block.excerpt ?? ''} fallback={card} quiet /></div>
+									{:else}
+										{@render card()}
+									{/if}
 									{#if row.placed}<span class="note">On table</span>{:else if row.note}<span class="note">{row.note}</span>{/if}
 								</button>
 							</li>
@@ -303,6 +313,23 @@
 	.row :global(.block-card) {
 		flex: 1;
 		min-width: 0;
+	}
+
+	/* A clipping in a row is as tall as its picture, never stretched, and no taller than a short paragraph. */
+	.row-clip {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.row-clip :global(.clipping) {
+		height: auto;
+	}
+
+	.row-clip :global(.clipping--ready .clipping-picture) {
+		width: auto;
+		max-width: 100%;
+		height: auto;
+		max-height: 12rem;
 	}
 
 	.row:active:not(.placed) {
