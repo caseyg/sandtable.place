@@ -10,7 +10,7 @@
 		problem?: string;
 	}
 
-	export interface LinkGiven { account?: string; urls?: string[]; token?: string; scope: import('$lib/source-links').SourceScope }
+	export interface LinkGiven { account?: string; urls?: string[]; token?: string; bookmarks?: import('$lib/bookmarks').BookmarkFile; scope: import('$lib/source-links').SourceScope }
 </script>
 
 <script lang="ts">
@@ -22,6 +22,7 @@
 	import { DEFAULT_SPAN, reachOf, SPANS, spanFrom, type SourceInfo, type SourceLinkView, type SourceScope, type SourceSpan } from '$lib/source-links';
 	import type { SourceStatus } from '$lib/source-status';
 	import { untrack } from 'svelte';
+	import { BOOKMARK_FILE_MAX, isBookmarkFile, packBookmarks, readBookmarks, type BookmarkFile } from '$lib/bookmarks';
 
 	interface Props {
 		info: SourceInfo;
@@ -143,6 +144,28 @@
 		return chosen;
 	}
 
+	/** Browser bookmarks: the file chosen, read here, waiting to be saved; and what was wrong with one that wasn't a bookmarks file. */
+	let file = $state<BookmarkFile | null>(null);
+	let fileTotal = $state(0);
+	let fileError = $state('');
+	async function chooseFile(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const chosen = input.files?.[0];
+		file = null;
+		fileError = '';
+		if (!chosen) return;
+		const text = await chosen.text();
+		const read = isBookmarkFile(text) ? readBookmarks(text) : null;
+		if (!read) {
+			fileError = 'That isn’t a bookmarks file. In Chrome’s Bookmark manager, press ⋮ and choose Export bookmarks, then choose the file it saves.';
+			input.value = '';
+			return;
+		}
+		file = packBookmarks(read, chosen.name);
+		const all = (folder: typeof read): number => folder.items.reduce((sum, item) => sum + ('items' in item ? all(item) : 1), 0);
+		fileTotal = all(read);
+	}
+
 	/** Why the last Save didn't go through, shown on the card where it was pressed. */
 	let saveError = $state('');
 	async function save(event: SubmitEvent) {
@@ -151,11 +174,15 @@
 		if (info.ask.kind === 'account') given.account = account;
 		if (info.ask.kind === 'urls') given.urls = urls.split(/\s+/).filter(Boolean);
 		if (info.ask.kind === 'token' && token.trim()) given.token = token.trim();
+		if (info.ask.kind === 'file' && file) given.bookmarks = file;
 		saveError = '';
 		const result = await onlink(given);
 		// The token stays in the box when it wasn't saved, so it can be fixed rather than pasted again.
 		if (typeof result === 'string' && result) saveError = result;
-		else token = '';
+		else {
+			token = '';
+			file = null;
+		}
 	}
 
 	function togglePlace(id: string, on: boolean) {
@@ -172,8 +199,8 @@
 	const paused = $derived(linked && (status?.configured === false || (connects && !link?.connected) || (info.ask.kind === 'token' && !link?.hasToken)));
 	/** The one line a closed card shows: where it stands, and the most useful number. */
 	const brief = $derived.by(() => {
-		if (!linked) return connects && !connectReady ? `Signing in to ${info.name} isn’t set up here yet.` : info.ask.kind === 'urls' ? 'Not added yet.' : 'Not linked yet.';
-		const who = link?.account && info.ask.kind !== 'urls' ? link.account : info.ask.kind === 'urls' && link?.urls?.length ? `${link.urls.length} ${link.urls.length === 1 ? 'address' : 'addresses'}` : '';
+		if (!linked) return connects && !connectReady ? `Signing in to ${info.name} isn’t set up here yet.` : info.ask.kind === 'urls' || info.ask.kind === 'file' ? 'Not added yet.' : 'Not linked yet.';
+		const who = info.ask.kind === 'file' && link?.items ? `${count(link.items)} bookmarks` : link?.account && info.ask.kind !== 'urls' ? link.account : info.ask.kind === 'urls' && link?.urls?.length ? `${link.urls.length} ${link.urls.length === 1 ? 'address' : 'addresses'}` : '';
 		const state = paused
 			? info.ask.kind === 'token' && !link?.hasToken ? 'no token saved, nothing new coming in' : 'nothing new coming in until you sign in again'
 			: status?.documents ? `${count(status.documents)} copied${status.syncing ? ', copying now' : status.synced ? `, checked ${when(status.synced)}` : ''}`
@@ -212,7 +239,7 @@
 		<button type="button" aria-expanded={open} aria-controls="{info.id}-source" onclick={() => (open = !open)}>
 			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
 			<span class="chips">
-				{#if info.private}<Chip variant="soft" title="This source reads data that is private on Readwise"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
+				{#if info.private}<Chip variant="soft" title="Only you see what this source brings in"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
 				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if link?.pending}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Waiting for you</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
 			</span>
 			<span class="brief">{brief}</span>
@@ -291,6 +318,21 @@
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} bind:value={account} autocomplete="off" spellcheck="false" />
 		{:else if info.ask.kind === 'urls'}
 			<TextField label={info.ask.label} placeholder={info.ask.placeholder} hint="One per line, up to 20." multiline bind:value={urls} spellcheck="false" />
+		{:else if info.ask.kind === 'file'}
+			<!-- Read here: only the bookmarks are sent, never the file. -->
+			<div class="file">
+				<p class="muted small">In Chrome, open the Bookmark manager (⌥⌘B), press <strong>⋮</strong> at the top right and choose <strong>Export bookmarks</strong>. Then choose the file it saves.{linked ? ' A newer file replaces the one you chose before.' : ''}</p>
+				<label class="pick">
+					<span>{linked ? 'Choose a newer file' : 'Choose your bookmarks file'}</span>
+					<input type="file" accept=".html,.htm,text/html" onchange={chooseFile} disabled={busy} />
+				</label>
+				{#if file}
+					<p class="found" role="status">
+						{count(file.items.length)} bookmarks{file.folders.length ? ` in ${count(file.folders.length)} ${file.folders.length === 1 ? 'folder' : 'folders'}` : ''}{fileTotal > file.items.length ? `: the first ${count(BOOKMARK_FILE_MAX)} of ${count(fileTotal)}` : ''}. Press {linked ? 'Save' : `Link ${info.name}`} to bring them in.
+					</p>
+				{/if}
+				{#if fileError}<Notice tone="error" role="alert">{fileError}</Notice>{/if}
+			</div>
 		{:else}
 			{#if linked && !link?.hasToken}<p class="warn">No token is saved, so nothing is being copied from {info.name}. Paste one below and press Save.</p>{/if}
 			<p class="muted small">Get it from <a href="https://readwise.io/access_token" target="_blank" rel="noopener noreferrer">readwise.io/access_token</a>: sign in to Readwise there and press Get Access Token, then copy it here.</p>
@@ -346,7 +388,7 @@
 		{#if !linked && !connects}{@render howFar()}{/if}
 
 		<div class="actions">
-			{#if linked || !connects}<Button type="submit" variant={linked ? 'secondary' : 'primary'} disabled={busy}>{linked ? 'Save' : `Link ${info.name}`}</Button>{/if}
+			{#if linked || !connects}<Button type="submit" variant={linked ? 'secondary' : 'primary'} disabled={busy || (info.ask.kind === 'file' && !linked && !file)}>{linked ? 'Save' : `Link ${info.name}`}</Button>{/if}
 			{#if linked}
 				<Button variant="quiet" disabled={busy} onclick={onsurvey}>Look again</Button>
 				<Button variant="quiet" disabled={busy} onclick={onunlink}>Remove and delete its copy</Button>
@@ -369,6 +411,35 @@
 		overflow: hidden;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md, 10px);
+	}
+
+	.file {
+		display: grid;
+		gap: var(--space-2);
+	}
+
+	/* The file picker, drawn as a button; the input stays in it for the keyboard and screen readers. */
+	.pick {
+		position: relative;
+		justify-self: start;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm, 6px);
+		background: var(--surface-1);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.pick:focus-within {
+		outline: 2px solid currentColor;
+		outline-offset: 2px;
+	}
+
+	.pick input {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		cursor: pointer;
 	}
 
 	.source.private {

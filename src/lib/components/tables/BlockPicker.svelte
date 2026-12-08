@@ -235,6 +235,7 @@
 					{ label: 'Mastodon', value: 'mastodon', icon: '🐘' },
 					{ label: 'Raindrop', value: 'raindrop', icon: '💧' },
 					{ label: 'Websites', value: 'websites', icon: '🌐' },
+					{ label: 'Bookmarks', value: 'bookmarks', icon: '🔖' },
 					{ label: 'Readwise', value: 'readwise', icon: '📖' },
 					{ label: 'Uploads', value: 'uploads', icon: '🖼️' }
 				]
