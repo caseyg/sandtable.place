@@ -25,6 +25,11 @@
 	import { LiveFill } from '$lib/live-fill';
 	import type { LiveProgress, LiveStage } from '$lib/live-progress';
 	import { joinsFor, linkedWith, linksForSelection, type LinkLine } from '$lib/page-links';
+	import TableSelectionBar from './TableSelectionBar.svelte';
+	import Toast from '../ui/Toast.svelte';
+	import { PLANNING_CALL, scriptedPart, scriptedReorganize, scriptedSort } from '$lib/storybook/reorganize';
+	import { reorganizeEach, sortParts, type Revise } from '$lib/reorganize';
+	import ReorganizeReview from './ReorganizeReview.svelte';
 
 	const { Story } = defineMeta({ title: 'Tables/TableCanvas', component: TableCanvas, tags: ['!autodocs'] });
 	const sample = Object.values(blocks);
@@ -132,6 +137,67 @@
 		extra: () => (callHost.listening ? [{ id: 'shared-sound', name: 'Tab sound', role: 'viewer', audio: true, video: false, state: 'connected', stream: {} as MediaStream }] : [])
 	});
 	$effect(() => callNotes.sync());
+	/**
+	 * Reorganize: notes on a planning call, mapped as they were said, all selected; ⋯ → Reorganize
+	 * sets them out again with the outline the model answered, and Undo puts them back.
+	 */
+	let reorganizeSaid = $state<{ text: string; undo?: boolean }>();
+	async function onreorganizeready(ready: TableApi) {
+		api = ready;
+		ready.subscribe((state) => (view = state));
+		ready.setMindMap(true);
+		await ready.addMarkdown(PLANNING_CALL, { x: 0, y: 0 });
+		ready.zoomToFit();
+	}
+	async function reorganizeStory() {
+		const request = api?.readSection();
+		if (!api || !request) return;
+		reorganizeSaid = { text: `Reorganizing ${request.notes.length} notes…` };
+		const answer = await scriptedReorganize(request);
+		const made = api.applySection(request, answer.lines) ?? [];
+		reorganizeSaid = { text: `Reorganized ${request.notes.length} notes${made.length ? `, with ${made.length} new heading${made.length === 1 ? '' : 's'}` : ''}.`, undo: true };
+		setTimeout(() => api?.zoomToFit(), 400);
+	}
+
+	/**
+	 * The whole table in parts, reviewed as the page does it: its trees sorted by subject and shown,
+	 * to carry on, undo, or say what to change (asked again); then each subject in turn, as it
+	 * lands, and a last look to keep or undo.
+	 */
+	let review = $state<{ text: string; busy?: boolean; primary?: string; onprimary?: () => void; onundo?: () => void; onfeedback?: (said: string) => void }>();
+	async function reorganizeTableStory(revise?: Revise) {
+		const request = api?.readSection({ all: true });
+		const canvas = api;
+		if (!canvas || !request) return;
+		const count = request.notes.length;
+		let mark: string | undefined;
+		const fit = () => setTimeout(() => canvas.zoomToFit(), 400);
+		const progress = ({ stage, done, parts, subjects }: { stage: string; done: number; parts: number; subjects: number }) =>
+			(review = { text: stage === 'sorting' ? `${revise ? `Asking again: “${revise.feedback}”. ` : ''}Reorganizing ${count} notes: sorting them by subject…` : `Reorganizing ${count} notes in ${subjects} subjects: ${done} of ${parts} done…`, busy: true });
+		const sorted = await sortParts(request, {
+			sort: (trees, signal) => scriptedSort(trees, signal, revise),
+			apply: (part, lines) => { mark ??= canvas.mark('reorganize'); fit(); return canvas.applySection(part, lines, { mark: false }); },
+			progress
+		});
+		const start = mark!;
+		review = {
+			text: `Sorted ${count} notes into ${sorted.subjects} subjects. Next, each subject is reorganized inside.`,
+			primary: 'Continue',
+			onundo: () => { canvas.revertTo(start); review = undefined; fit(); },
+			onfeedback: (said) => { canvas.revertTo(start); void reorganizeTableStory({ feedback: said, previous: sorted.groups }); },
+			onprimary: async () => {
+				const result = await reorganizeEach(sorted.tops, {
+					sort: scriptedSort,
+					ask: scriptedPart(request),
+					apply: (part, lines) => { fit(); return canvas.applySection(part, lines, { mark: false }); },
+					read: (id) => canvas.readTree(id),
+					progress
+				});
+				review = { text: `Reorganized ${count} notes in ${result.subjects} subjects. Keep it?`, primary: 'Keep', onprimary: () => (review = undefined), onundo: () => { canvas.revertTo(start); review = undefined; fit(); } };
+			}
+		};
+	}
+
 	async function oncallnotesready(ready: TableApi) {
 		onvoicemindmap(ready);
 		await callHost.start();
@@ -869,6 +935,38 @@ Each morning starts with a short demo, then people work on their own sites.
 	</div>
 </Story>
 
+<!-- Reorganize: notes on a planning call, mapped as they were said; ⋯ → Reorganize sets them out again with the outline the model answered, and Undo puts them back. -->
+<Story asChild name="Reorganize notes on a call">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onreorganizeready} />
+		{#if view.selection.length}
+			<div class="bar"><TableSelectionBar arrange={{ ...view.arrange, reorganize: !!view.arrange?.reorganize }} onaction={(action) => (action === 'reorganize' ? void reorganizeStory() : api?.selectionAction(action))} /></div>
+		{/if}
+		{#if reorganizeSaid}
+			<div class="toast"><Toast text={reorganizeSaid.text} action={reorganizeSaid.undo ? 'Undo' : undefined} onaction={() => { api?.undo(); reorganizeSaid = undefined; setTimeout(() => api?.zoomToFit(), 400); }} onclose={() => (reorganizeSaid = undefined)} /></div>
+		{/if}
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+		/>
+	</div>
+</Story>
+
+<!-- Reorganize the whole table: the trees sorted by subject, then each subject reorganized in turn, as it lands. -->
+<Story asChild name="Reorganize the whole table in parts">
+	<div class="frame tall">
+		<TableCanvas document={null} editable onready={onreorganizeready} />
+		{#if !review}<div class="bar"><Button variant="primary" onclick={() => void reorganizeTableStory()}>Reorganize the whole table</Button></div>{/if}
+		{#if review}
+			<div class="toast"><ReorganizeReview {...review} onstop={() => {}} /></div>
+		{/if}
+		<TableControls
+			editable tool={view.tool} canUndo={view.canUndo} canRedo={view.canRedo}
+			ontool={(tool, geo) => api?.setTool(tool as TableTool, geo)} onundo={() => api?.undo()} onredo={() => api?.redo()} onfit={() => api?.zoomToFit()}
+		/>
+	</div>
+</Story>
+
 <!-- A call's shared sound, as on Casey's 11:43 call: once its map has three trees, it is looked back over and trees on one subject are gathered under it. -->
 <Story asChild name="Call notes gathered by subject">
 	<div class="frame tall">
@@ -1290,5 +1388,7 @@ Each morning starts with a short demo, then people work on their own sites.
 	.frame { position: relative; width: 100%; height: 36rem; }
 	.frame.tall { height: 44rem; }
 	.keys { position: absolute; left: var(--space-4); bottom: calc(var(--space-4) + 4rem); }
+	.bar { position: absolute; left: 50%; bottom: 5rem; transform: translateX(-50%); z-index: 3; }
+	.toast { position: absolute; left: 50%; top: var(--space-4); transform: translateX(-50%); z-index: 3; }
 	.picker { position: absolute; top: var(--space-4); right: var(--space-4); bottom: 5rem; width: 22rem; }
 </style>

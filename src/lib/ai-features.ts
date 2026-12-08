@@ -13,7 +13,7 @@
  * them (`voice-notes.ts`, `server/text-model.ts`, `server/coop.ts`, `server/sources/embed.ts`).
  */
 
-export type AiFeature = 'voice' | 'naming' | 'similar' | 'pictures';
+export type AiFeature = 'voice' | 'naming' | 'reorganize' | 'similar' | 'pictures';
 
 /**
  * Which features a person has on. Anything missing is off. `cooperative` asks for the cooperative
@@ -54,6 +54,8 @@ export const AI_PROVIDERS = {
  * renewable power, never its Tinfoil ones (Casey, 2026-11-30). The text model is as `$lib/chat-models` lists it.
  */
 export const COOP_TEXT_MODEL = 'greenpt/glm-5.3-flash';
+/** What reorganizes notes on Workers AI (`server/reorganize.ts`). */
+export const REORGANIZE_WORKERS_MODEL = '@cf/openai/gpt-oss-120b';
 export const COOP_VISION_MODEL = 'greenpt/deepseek-v4.1-flash';
 export const COOP_EMBED_MODEL = 'greenpt/qwen3-embedding-8b';
 /** Its 4096 numbers cut to the first 1024 (it is trained to be cut short): a quarter of the storage. */
@@ -94,6 +96,13 @@ export const AI_FEATURES: readonly AiFeatureInfo[] = [
 		sends: 'The titles and a little of the text of the blocks on an untitled table, once it has been left alone for a while.',
 		without: 'Untitled tables stay untitled until you name them.',
 		models: [{ role: 'Suggests a name', ...LLAMA, price: LLAMA.price.replace('a note', 'a name'), cooperative: { ...GLM, price: GLM.price.replace('a note', 'a name') } }]
+	},
+	{
+		id: 'reorganize', name: 'Reorganizing notes', icon: '🗂️',
+		enables: 'Select part of a mind map and choose Reorganize: its notes are set out again as a clearer outline, related points gathered under a few subjects. Nothing is reworded or removed, and one undo puts it back as it was.',
+		sends: 'The words of the notes you selected, and which hangs from which, each time you choose Reorganize.',
+		without: 'Mind maps are rearranged by hand, by dragging notes.',
+		models: [{ role: 'Sets the notes out again', name: 'gpt-oss-120b', maker: 'OpenAI', provider: WORKERS_AI, id: REORGANIZE_WORKERS_MODEL, price: '$0.35 per million tokens in and $0.75 per million out, about a tenth of a cent for a hundred notes', cooperative: { ...GLM, price: GLM.price.replace('about a quarter of the corporate price', 'about a tenth of a cent for a hundred notes') } }]
 	},
 	{
 		id: 'similar', name: 'Finding similar things', icon: '🧲',

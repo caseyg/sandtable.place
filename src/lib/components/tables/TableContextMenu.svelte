@@ -37,9 +37,11 @@
 		onsend?: (value: string) => void;
 		/** Marks, or stops marking, what isn't in the person's places. */
 		onunplaced?: (on: boolean) => void;
+		/** Reorganizes the whole table's notes with AI. */
+		onreorganize?: () => void;
 	}
 
-	let { state: table, ontool, onmedia, onlayout, onautolayout, onmindmap, onmindmapkeys, onadd, onorigin, ondetails, oncrop, onresetcrop, onarea, online, onselection, onscreenshot, onundo, onredo, onfit, onvoice, onvoicechoice, onpublish, onhistory, onsend, onunplaced }: Props = $props();
+	let { state: table, ontool, onmedia, onlayout, onautolayout, onmindmap, onmindmapkeys, onadd, onorigin, ondetails, oncrop, onresetcrop, onarea, online, onselection, onscreenshot, onundo, onredo, onfit, onvoice, onvoicechoice, onpublish, onhistory, onsend, onunplaced, onreorganize }: Props = $props();
 
 	let menu = $state<ContextMenu>();
 	let picker = $state<HTMLInputElement>();
@@ -91,6 +93,7 @@
 		else if (kind === 'fit') onfit?.();
 		else if (kind === 'send' && arg.includes(':')) onsend?.(arg);
 		else if (kind === 'unplaced') onunplaced?.(!table.unplaced);
+		else if (kind === 'reorganize') onreorganize?.();
 	}
 </script>
 
