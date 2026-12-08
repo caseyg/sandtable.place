@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { feedSources, groupByDay, isPicture, likeSeeds, likeTitle, localDay, rangeStart, recentFeed, recentSaves, similarBlocks, sortFeed, timeLabel, type FeedItem } from '../src/lib/table-feed';
+import { feedSources, forgetFound, groupByDay, isPicture, likeSeeds, likeTitle, localDay, rangeStart, recentFeed, recentSaves, similarBlocks, sortFeed, timeLabel, type FeedItem } from '../src/lib/table-feed';
 import { linkKey, mergeBlocks, placedKeys, placedTest, type Block } from '../src/lib/tables';
 
 const NY = 'America/New_York';
@@ -102,12 +102,28 @@ describe('likeness', () => {
 	});
 
 	test('what is found along the way is told as it comes, and the last line is the answer', async () => {
+		forgetFound();
 		const lines = [{ blocks: [picture] }, { blocks: [article, picture] }, { blocks: [article, picture], done: true }].map((line) => `${JSON.stringify(line)}\n`).join('');
 		// Cut mid-line, as the network may cut it.
 		const fetcher = (async () => new Response(new ReadableStream({ start(controller) { for (const piece of [lines.slice(0, 40), lines.slice(40)]) controller.enqueue(new TextEncoder().encode(piece)); controller.close(); } }), { headers: { 'content-type': 'application/x-ndjson' } })) as unknown as typeof fetch;
 		const parts: Block[][] = [];
 		expect(await similarBlocks([{ block: picture }], 12, fetcher, 'https://site.test', (blocks) => parts.push(blocks))).toEqual([article, picture]);
 		expect(parts).toEqual([[picture], [article, picture]]);
+	});
+
+	test('the same things selected again show what was found before at once, while they are asked about again', async () => {
+		forgetFound();
+		let answer = [picture];
+		const fetcher = (async () => ({ ok: true, headers: new Headers(), json: async () => ({ blocks: answer }) }) as unknown as Response) as unknown as typeof fetch;
+		const parts: Block[][] = [];
+		expect(await similarBlocks([{ words: 'Kettles' }], 12, fetcher, 'https://site.test', (blocks) => parts.push(blocks))).toEqual([picture]);
+		expect(parts).toEqual([]);
+		answer = [article, picture];
+		expect(await similarBlocks([{ words: 'Kettles' }], 12, fetcher, 'https://site.test', (blocks) => parts.push(blocks))).toEqual([article, picture]);
+		expect(parts).toEqual([[picture]]);
+		// Asking fails: what was found before stands.
+		const failing = (async () => ({ ok: false }) as Response) as unknown as typeof fetch;
+		expect(await similarBlocks([{ words: 'Kettles' }], 12, failing, 'https://site.test')).toEqual([article, picture]);
 	});
 
 	test('the same thing selected twice is asked about once, and only so many at a time', () => {

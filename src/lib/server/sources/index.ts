@@ -9,6 +9,7 @@
  */
 import type { ProgressFacts } from '../../live-progress';
 import { documentKey, type LooseHighlight, type SourceDocument, type SourceHighlight, type SyncState } from './types';
+import { VectorMemory } from './vector-memory';
 
 /** The little of a SQLite connection this needs. */
 export interface Sql {
@@ -159,6 +160,8 @@ export function ftsTerms(query: string): string[] {
 	return [...new Set((query.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length > 1 || /\p{N}/u.test(word)))].slice(0, 12).map((word) => `"${word}"`);
 }
 
+/** Questions whose vectors are kept (`asked`): a few hundred kilobytes at most. */
+const ASKED_KEPT = 400;
 /** Vectors compared at a time in `nearest`: a few megabytes. */
 const VECTOR_PAGE = 4000;
 /** A stored vector as numbers. Copied, since a blob needn't start where four-byte numbers can. */
@@ -166,6 +169,14 @@ const floats = (blob: ArrayBuffer | Uint8Array) => { const bytes = blob instance
 
 export class SourceIndex {
 	constructor(private readonly sql: Sql) {}
+
+	/** Every vector in memory (`vector-memory.ts`), read in full the first time something near is asked for. */
+	private readonly memory = new VectorMemory();
+	private remembered = false;
+	/** Forgets what is held in memory, to be read again: for when the database was emptied from outside. */
+	forgetMemory(): void { this.memory.clear(); this.remembered = false; }
+	/** How many vectors are held in memory; -1 when there are too many to hold. */
+	heldVectors(): number { return this.memory.tooMany ? -1 : this.memory.count; }
 
 	/** Creates the tables. Safe to call on every start. */
 	migrate(): void {
@@ -183,6 +194,8 @@ export class SourceIndex {
 		this.sql.all('CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
 		// One vector for a document's words and one for its picture, as little-endian 32-bit floats of unit length.
 		this.sql.all('CREATE TABLE IF NOT EXISTS vectors (key TEXT NOT NULL, what TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY (key, what))');
+		// The vectors of what was asked about (a sticky's words, a picture set down), by a hash of the model and what was asked: asked again, no model is needed.
+		this.sql.all('CREATE TABLE IF NOT EXISTS asked (hash TEXT PRIMARY KEY, v BLOB NOT NULL, at INTEGER NOT NULL)');
 		// The words read out of a picture, by the picture's address: read once, kept, and searched with the documents that show it.
 		this.sql.all('CREATE TABLE IF NOT EXISTS image_text (url TEXT PRIMARY KEY, text TEXT NOT NULL, model TEXT, at TEXT NOT NULL)');
 		// What a picture shows, in a sentence or two. NULL marks a picture read before descriptions were asked for, which is read again.
@@ -294,6 +307,7 @@ export class SourceIndex {
 			this.sql.all('DELETE FROM docs_fts WHERE rowid = ?', row.rowid);
 			this.sql.all('DELETE FROM docs WHERE rowid = ?', row.rowid);
 			this.sql.all('DELETE FROM vectors WHERE key = ?', documentKey(source, id));
+			this.memory.remove(documentKey(source, id));
 			gone.push(documentKey(source, id));
 		}
 		return gone;
@@ -678,6 +692,9 @@ export class SourceIndex {
 	/** Forgets every vector, so all are made again: for when the model that makes them changes (cooperative chosen or not). */
 	forgetLikeness(): void {
 		this.sql.all('DELETE FROM vectors');
+		this.sql.all('DELETE FROM asked');
+		this.memory.clear();
+		this.remembered = true;
 		this.sql.all("UPDATE docs SET embedded = NULL, image_embedded = CASE WHEN image_embedded = 'failed' THEN 'failed' ELSE NULL END");
 	}
 
@@ -714,6 +731,33 @@ export class SourceIndex {
 		norm = Math.sqrt(norm) || 1;
 		for (let index = 0; index < vector.length; index++) vector[index] /= norm;
 		this.sql.all('INSERT OR REPLACE INTO vectors (key, what, v) VALUES (?, ?, ?)', key, what, new Uint8Array(vector.buffer));
+		if (this.remembered) this.memory.put(key, what, vector);
+	}
+
+	/** A question's vector made before, by the hash of the model and words (or picture) it was made from. */
+	askedVector(hash: string): Float32Array | undefined {
+		const row = this.sql.all<{ v: ArrayBuffer | Uint8Array }>('SELECT v FROM asked WHERE hash = ?', hash)[0];
+		if (!row) return undefined;
+		this.sql.all('UPDATE asked SET at = ? WHERE hash = ?', Date.now(), hash);
+		return floats(row.v);
+	}
+	/** Keeps a question's vector, so asking the same again needs no model; only the latest `ASKED_KEPT` are kept. */
+	keepAsked(hash: string, values: ArrayLike<number>): void {
+		this.sql.all('INSERT OR REPLACE INTO asked (hash, v, at) VALUES (?, ?, ?)', hash, new Uint8Array(Float32Array.from(values).buffer), Date.now());
+		this.sql.all('DELETE FROM asked WHERE hash NOT IN (SELECT hash FROM asked ORDER BY at DESC LIMIT ?)', ASKED_KEPT);
+	}
+
+	/** Reads every vector into memory, unless there are too many to hold. */
+	private remember(): void {
+		if (this.remembered) return;
+		this.memory.clear();
+		for (let after = 0; ; ) {
+			const rows = this.sql.all<{ id: number; key: string; what: string; v: ArrayBuffer | Uint8Array }>(`SELECT rowid AS id, key, what, v FROM vectors WHERE rowid > ? ORDER BY rowid LIMIT ${VECTOR_PAGE}`, after);
+			for (const row of rows) this.memory.put(row.key, row.what, floats(row.v));
+			if (this.memory.tooMany || rows.length < VECTOR_PAGE) break;
+			after = rows[rows.length - 1].id;
+		}
+		this.remembered = true;
 	}
 
 	vectorOf(key: string, what: 'text' | 'image'): Float32Array | undefined {
@@ -731,6 +775,20 @@ export class SourceIndex {
 		for (let index = 0; index < query.length; index++) norm += query[index] * query[index];
 		norm = Math.sqrt(norm) || 1;
 		const limit = options.limit ?? 20;
+		this.remember();
+		if (!this.memory.tooMany) {
+			// The nearest by the bytes held in memory, then put in their exact order by the stored numbers.
+			const exact = new Map<string, { key: string; score: number; what: string }>();
+			for (const candidate of this.memory.candidates(query, { what: options.what, not: options.not, count: Math.max(limit * 2, 64) })) {
+				const vector = this.vectorOf(candidate.key, candidate.what as 'text' | 'image');
+				if (!vector || vector.length !== query.length) continue;
+				let dot = 0;
+				for (let index = 0; index < vector.length; index++) dot += vector[index] * query[index];
+				const score = dot / norm, had = exact.get(candidate.key);
+				if (!had || score > had.score) exact.set(candidate.key, { key: candidate.key, score, what: candidate.what });
+			}
+			return [...exact.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+		}
 		let best = new Map<string, { key: string; score: number; what: string }>();
 		for (let after = 0; ; ) {
 			const rows = this.sql.all<{ id: number; key: string; what: string; v: ArrayBuffer | Uint8Array }>(`SELECT rowid AS id, key, what, v FROM vectors WHERE rowid > ?${options.what ? ' AND what = ?' : ''} ORDER BY rowid LIMIT ${VECTOR_PAGE}`, ...(options.what ? [after, options.what] : [after]));
