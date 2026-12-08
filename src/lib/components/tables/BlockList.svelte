@@ -60,6 +60,14 @@
 	let anchor = $state<string>();
 	let badge = $state<HTMLElement>();
 
+	// Titles that more than one line shares (posts saved under their author's name, pages that all say "Twitter"):
+	// those lines lead with their own words instead, so they can be told apart.
+	const shared = $derived.by(() => {
+		const seen = new Map<string, number>();
+		for (const row of groups.flatMap((group) => group.rows)) { const title = row.block.title.trim().toLowerCase(); seen.set(title, (seen.get(title) ?? 0) + 1); }
+		return new Set([...seen].filter(([, count]) => count > 1).map(([title]) => title));
+	});
+
 	// The lines still to come, each a little different so they read as a list and not a grid.
 	const GHOSTS = [72, 54, 86, 61, 78, 48];
 	const ghosts = $derived(busy ? GHOSTS.slice(0, open.length || groups.some((group) => group.rows.length) ? 2 : GHOSTS.length) : []);
@@ -145,7 +153,7 @@
 									onclick={(event) => onclick(event, row)}
 								>
 									{#if numbered && !row.placed}<span class="place" aria-hidden="true">{keys.indexOf(key) + 1}</span>{/if}
-									<BlockCard block={row.block} layout="row" lean={naming === 'kind'} />
+									<BlockCard block={row.block} layout="row" lean={naming === 'kind'} saying={naming === 'title' && shared.has(row.block.title.trim().toLowerCase())} />
 									{#if row.placed}<span class="note">On table</span>{:else if row.note}<span class="note">{row.note}</span>{/if}
 								</button>
 							</li>

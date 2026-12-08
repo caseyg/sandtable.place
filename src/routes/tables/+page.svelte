@@ -190,18 +190,28 @@
 		}
 	}
 
-	// Choosing several of your tables, to delete them together: started by a long press on one.
+	// Choosing several of your tables, to delete them together: started by a long press on one, a
+	// right-click, or a ⌘- or ⇧-click.
 	let selected = $state<string[] | null>(null);
-	// Long-press or right-click a table: rename, invite, copy as Markdown, delete.
+	/** The table the last pick was made on, where a ⇧-click's run starts. */
+	let anchor: string | null = null;
+	/** Your tables that can be chosen: on Sandtable already, in the order they are shown. */
+	const choosable = (table: TableSummary) => !madeHere.some((one) => one.id === table.id) && table.owner === session.user?.id && !!session.tables?.some((one) => one.id === table.id);
+	// Long-press or right-click a table: rename, duplicate, invite, copy as Markdown, delete.
 	let cardMenu = $state<TableCardMenu>();
 	const openMenu = (table: TableSummary, point: { x: number; y: number; touch: boolean }) => {
 		// A long press on one of your own tables selects it, and the others show ticks to tap; its own
-		// actions are then on the bar's ⋯. A right-click, or a long press on someone else's, opens the menu.
+		// actions are then on the bar's ⋯. A right-click on one of yours selects it too (the ticks show
+		// on the rest) and opens its menu. On someone else's, either opens the menu alone.
 		// A table made on this device and not yet on Sandtable has nothing to rename or delete there yet.
 		if (madeHere.some((one) => one.id === table.id)) return;
-		if (point.touch && table.owner === session.user?.id && session.tables?.some((one) => one.id === table.id)) {
-			selected = [table.id];
-			return;
+		if (choosable(table)) {
+			anchor = table.id;
+			if (point.touch) {
+				selected = [table.id];
+				return;
+			}
+			selected = selected?.includes(table.id) ? selected : [...(selected ?? []), table.id];
 		}
 		cardMenu?.openFor(table, point);
 	};
@@ -215,9 +225,24 @@
 		session.published = (session.published ?? data.tables).filter((one) => one.id !== id);
 	};
 
-	const toggle = (table: TableSummary) => {
-		if (!selected) return;
-		selected = selected.includes(table.id) ? selected.filter((id) => id !== table.id) : [...selected, table.id];
+	// A copy is a new draft of your own: it goes at the top of your tables.
+	const duplicated = (table: TableSummary) => {
+		session.tables = [table, ...(session.tables ?? []).filter((one) => one.id !== table.id)];
+		void refreshWords();
+	};
+
+	const select = (table: TableSummary, how: 'toggle' | 'range') => {
+		if (!choosable(table)) return;
+		const list = mineFound.map(({ table: one }) => one).filter(choosable).map((one) => one.id);
+		const from = anchor && selected?.length ? list.indexOf(anchor) : -1;
+		if (how === 'range' && from >= 0) {
+			const to = list.indexOf(table.id);
+			const run = list.slice(Math.min(from, to), Math.max(from, to) + 1);
+			selected = [...new Set([...(selected ?? []), ...run])];
+			return;
+		}
+		anchor = table.id;
+		selected = !selected ? [table.id] : selected.includes(table.id) ? selected.filter((id) => id !== table.id) : [...selected, table.id];
 	};
 
 	useTablesCommands(() => ({ tables: [...mine, ...published.filter((table) => !mine.some((own) => own.id === table.id))], mode: session.mode, onNew: signedIn ? newTable : undefined, untitled, onNameUntitled: untitled && !naming ? nameUntitled : undefined }));
@@ -247,7 +272,7 @@
 
 	{#if signedIn}
 		<Section title="Your tables">
-			<TableGrid tables={mineFound.map(({ table }) => table)} href={openHref} thumbnail={(table) => (madeHere.some((one) => one.id === table.id) ? undefined : thumbnailUrl(table))} onNew={searching ? undefined : newTable} {creating} {query} {found} empty={searching ? `None of your tables has “${query.trim()}” on it.` : undefined} onmenu={openMenu} {selected} onselect={toggle} />
+			<TableGrid tables={mineFound.map(({ table }) => table)} href={openHref} thumbnail={(table) => (madeHere.some((one) => one.id === table.id) ? undefined : thumbnailUrl(table))} onNew={searching ? undefined : newTable} {creating} {query} {found} empty={searching ? `None of your tables has “${query.trim()}” on it.` : undefined} onmenu={openMenu} {selected} onselect={select} />
 		</Section>
 	{:else if !data.signedIn}
 		<Notice>
@@ -260,7 +285,7 @@
 	</Section>
 </Page>
 
-<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onaction={() => (selected = null)} />
+<TableCardMenu bind:this={cardMenu} {session} onrenamed={renamed} ondeleted={deleted} onduplicated={duplicated} onaction={() => (selected = null)} />
 {#if selected}
 	<TableSelectionDock {session} tables={mine.filter((table) => selected!.includes(table.id))} ondeleted={(id) => { deleted(id); selected = selected?.filter((one) => one !== id) ?? null; }} ondone={() => (selected = null)} onmore={(table, point) => cardMenu?.openFor(table as TableSummary, point)} />
 {/if}

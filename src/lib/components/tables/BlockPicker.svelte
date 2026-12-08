@@ -14,8 +14,9 @@
 	import SidePanel from '../ui/SidePanel.svelte';
 	import BlockFeed from './BlockFeed.svelte';
 	import BlockList from './BlockList.svelte';
+	import { mutualGroups, type MutualList } from '$lib/mutual';
 
-	type Tab = 'page' | 'similar' | 'recent' | 'site';
+	type Tab = 'page' | 'similar' | 'recent' | 'mutual' | 'site';
 
 	interface Props {
 		/** Finds site content; resolves null when there is no search index. */
@@ -78,6 +79,12 @@
 		 * their way: what a spoken "add the second one" counts along. The Recent feed isn't counted.
 		 */
 		onlisted?: (blocks: Block[], busy: boolean) => void;
+		/**
+		 * On a call with other signed-in people: what this person and they have both saved, from this
+		 * person's own copy. With it the picker has a Mutual list, read again when `mutualKey` (who is on the call) changes.
+		 */
+		mutual?: () => Promise<MutualList | null>;
+		mutualKey?: string;
 		/** Numbers the lines that can be added, for adding by voice ("add the second one"). */
 		numbered?: boolean;
 		/** Starting query and filter, for stories. */
@@ -85,7 +92,7 @@
 		filter?: SourceFilter;
 	}
 
-	let { search, onadd, ongoto, onclose, placed = [], source, like, linkFrom, sourceFrom, onaddlinked, pieces, onscreenshot, pdf = false, shooting = false, owner = false, recent, live, paused, similar, pinned = false, onpin, prefer, onlisted, numbered = false, tab = $bindable(), query = $bindable(''), filter = $bindable('all') }: Props = $props();
+	let { search, onadd, ongoto, onclose, placed = [], source, like, linkFrom, sourceFrom, onaddlinked, pieces, onscreenshot, pdf = false, shooting = false, owner = false, recent, live, paused, similar, mutual, mutualKey = '', pinned = false, onpin, prefer, onlisted, numbered = false, tab = $bindable(), query = $bindable(''), filter = $bindable('all') }: Props = $props();
 
 	const onTable = $derived(placedTest(placed));
 	/** A list's lines: the same link from several sources as one, and what is on the table in gray. */
@@ -134,7 +141,7 @@
 		const from = untrack(() => source), likened = untrack(() => things);
 		// The selection moved while the picker was open: Recent, once chosen, and a search under way stay; Similar stays Similar.
 		const was = untrack(() => tab);
-		const kept = !first && (was === 'recent' || (was === 'site' && !!untrack(() => query).trim()) || (was === undefined && !!untrack(() => query).trim()));
+		const kept = !first && (was === 'recent' || was === 'mutual' || (was === 'site' && !!untrack(() => query).trim()) || (was === undefined && !!untrack(() => query).trim()));
 		const wanted = untrack(() => prefer) === 'similar' || (!first && was === 'similar');
 		if (!kept) tab = (cut || shot) && !(wanted && thingsKey) ? 'page' : thingsKey ? 'similar' : 'page';
 		const settle = () => {
@@ -179,13 +186,34 @@
 		if (showing === 'page' && sourceKey) onlisted(partsLeft, parts === null);
 		else if (showing === 'similar' && thingsKey) onlisted(alikeLeft, alike === null);
 		else if (showing === 'recent' && recent) onlisted([], false);
+		else if (showing === 'mutual' && mutual) onlisted(sharedLeft, shared === null);
 		else onlisted(results, phase === 'loading');
 	});
+	// Mutual is read when it is first shown, and again once someone joins or leaves the call.
+	let shared = $state<MutualList | null>(null);
+	let sharedFor: string | null = null;
+	$effect(() => {
+		const key = mutualKey;
+		if (!mutual) {
+			shared = null;
+			sharedFor = null;
+			if (untrack(() => tab) === 'mutual') tab = undefined;
+			return;
+		}
+		if (showing !== 'mutual' || sharedFor === key) return;
+		sharedFor = key;
+		shared = null;
+		// Only the answer for who is on the call now is shown.
+		void mutual().then((list) => { if (sharedFor === key) shared = list ?? { people: [], items: [] }; });
+	});
+	const sharedGroups = $derived(shared ? mutualGroups(shared).map((group) => ({ label: group.label, rows: rows(group.blocks) })) : []);
+	const sharedLeft = $derived(sharedGroups.flatMap((group) => left(group.rows)));
 	const tabs = $derived.by(() => {
 		const all = [
 			...(sourceKey && ((pieces && parts?.length !== 0) || shot || unread) ? [{ label: 'This page', value: 'page', icon: '✂️' }] : []),
 			...(thingsKey && alike?.length !== 0 ? [{ label: 'Similar', value: 'similar', icon: '🧲' }] : []),
 			...(recent ? [{ label: 'Recent', value: 'recent', icon: '🗓️' }] : []),
+			...(mutual ? [{ label: 'Mutual', value: 'mutual', icon: '🤝' }] : []),
 			{ label: 'Search', value: 'site', icon: '🔎' }
 		];
 		// Four don't fit with their emoji, and words say more than emoji alone.
@@ -289,6 +317,8 @@
 		<BlockList groups={[{ rows: partRows }]} onadd={linked(sourceFrom, 'piece')} {ongoto} link={sourceFrom} linkAs="piece" {numbered} naming="kind" busy={parts === null} empty={unread ? 'That page couldn’t be read.' : sift.trim() ? 'Nothing matches.' : parts?.length === 0 ? 'Nothing to take from that page.' : undefined} />
 	{:else if showing === 'similar' && thingsKey}
 		<BlockList groups={[{ rows: alikeRows }]} onadd={linked(linkFrom, 'alike')} {ongoto} link={linkFrom} linkAs="alike" {numbered} busy={alike === null} />
+	{:else if showing === 'mutual' && mutual}
+		<BlockList groups={sharedGroups} {onadd} {ongoto} {numbered} busy={shared === null} empty="Nothing you’ve both saved yet. Only what the others keep in public saves counts." />
 	{:else if showing === 'recent' && recent}
 		<BlockFeed load={recent} {onadd} {ongoto} {placed} {live} {paused} />
 	{:else}

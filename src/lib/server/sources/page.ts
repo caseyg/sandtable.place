@@ -8,6 +8,7 @@ import { parseHTML } from 'linkedom';
 import { readableMarkdown } from '../net/fetch-page';
 import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
 import { linksIn } from './plugins/http';
+import { isTweetUrl, tweetPageText } from '../../post-words';
 import type { PageText } from './sync';
 
 /** Pages larger than this are left alone: parsing one whole can take more memory than the Worker has. */
@@ -23,6 +24,11 @@ export async function readPageText(address: string, fetcher?: PublicFetcher): Pr
 	if (html.length > PAGE_BYTES) return null;
 	const { document } = parseHTML(html);
 	const meta = (name: string) => document.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.getAttribute('content')?.trim() || undefined;
+	// A post on X: its page is a script that draws it, but it names the post's words and author for link previews.
+	if (isTweetUrl(address) || isTweetUrl(base)) {
+		const text = tweetPageText({ title: meta('og:title'), description: meta('og:description') });
+		return text ? { text, links: linksIn(text) } : null;
+	}
 	const article = new Defuddle(document as unknown as Document, { url: base }).parse();
 	const text = readableMarkdown(article.content, base);
 	let image: string | undefined;

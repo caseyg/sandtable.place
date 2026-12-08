@@ -219,10 +219,20 @@ export function likeSeeds(things: LikeThing[], origin = globalThis.location?.ori
 export async function similarBlocks(things: LikeThing[], limit = 24, fetcher: Fetcher = fetch, origin = globalThis.location?.origin, onpart?: (blocks: Block[]) => void, signal?: AbortSignal): Promise<Block[]> {
 	const seeds = likeSeeds(things, origin);
 	if (!seeds.length) return [];
+	// What was found for the same things before is shown at once, while it is looked for again.
+	const asked = `${limit}\n${JSON.stringify(seeds)}`;
+	const before = foundBefore.get(asked);
+	if (before?.length) onpart?.(before);
+	const keep = (blocks: Block[]) => {
+		foundBefore.delete(asked);
+		foundBefore.set(asked, blocks);
+		while (foundBefore.size > FOUND_KEPT) foundBefore.delete(foundBefore.keys().next().value!);
+		return blocks;
+	};
 	try {
 		const response = await fetcher('/api/sources/alike', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/x-ndjson, application/json' }, body: JSON.stringify({ seeds, limit }), ...(signal ? { signal } : {}) });
-		if (!response.ok) return [];
-		if (!response.headers?.get('content-type')?.includes('ndjson') || !response.body) return ((await response.json()) as { blocks?: Block[] }).blocks ?? [];
+		if (!response.ok) return before ?? [];
+		if (!response.headers?.get('content-type')?.includes('ndjson') || !response.body) return keep(((await response.json()) as { blocks?: Block[] }).blocks ?? []);
 		// A line for each time more was found; the last line is the answer.
 		let blocks: Block[] = [], rest = '';
 		const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -235,11 +245,17 @@ export async function similarBlocks(things: LikeThing[], limit = 24, fetcher: Fe
 				if (!line.trim()) continue;
 				const part = JSON.parse(line) as { blocks?: Block[]; done?: boolean };
 				blocks = part.blocks ?? [];
-				if (!part.done) onpart?.(blocks);
+				if (!part.done && !before?.length) onpart?.(blocks);
 			}
-			if (done) return blocks;
+			if (done) return keep(blocks);
 		}
 	} catch {
-		return [];
+		return signal?.aborted ? [] : before ?? [];
 	}
 }
+
+/** What was found like each selection lately, newest last: picking one again shows its likes at once. */
+const foundBefore = new Map<string, Block[]>();
+/** Forgets what was found: for tests. */
+export const forgetFound = () => foundBefore.clear();
+const FOUND_KEPT = 30;

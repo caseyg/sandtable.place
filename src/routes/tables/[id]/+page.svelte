@@ -9,9 +9,9 @@
 	import { PageHeader } from '$lib/components/ui';
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
-	import { createTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesSession } from '$lib/tables-client';
+	import { askName, createTable, duplicateTable, listTables, nameOnLeave, saveTable, tableHistory, tableHref, tablesSession, type TablesPerson, type TablesSession } from '$lib/tables-client';
 	import { versionLabel, type HistoryReader } from '$lib/table-history';
-	import { isUntitled, UNTITLED } from '$lib/table-names';
+	import { isUntitled, NAME_WHILE_OPEN_MS, UNTITLED } from '$lib/table-names';
 	import { useTablesCommands } from '$lib/tables-commands.svelte';
 	import { hashItem } from '$lib/table-search';
 	import { withOwnerSources } from '$lib/table-sources';
@@ -22,6 +22,7 @@
 	import { askLinked, joinsFor, linksForSelection, type LinkLine } from '$lib/page-links';
 	import { pausedSources, type SourceStatus } from '$lib/source-status';
 	import { isLookupOp, lookupOp } from '$lib/table-page-ops';
+	import { mutualSaves } from '$lib/mutual';
 	import type { TableBars } from '$lib/table-bars';
 	import type { TableCamera } from '$lib/table-camera';
 	import { layoutLabel, layoutOp, type LayoutScope, type SelectionAction } from '$lib/table-menus';
@@ -55,7 +56,7 @@
 	import TranscriptPanel from '$lib/components/tables/TranscriptPanel.svelte';
 	import type { TableItem, TableOp, TableOpEvent, TableOpResult } from '$lib/table-agent';
 	import { offlineSync } from '$lib/offline-sync.svelte';
-	import { keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sendToLiveCall, sentTable } from '$lib/offline-tables';
+	import { isLocalTable, keepStorage, keepTable, keptTable, logSync, mergeCanvases, newerCopy, offlineError, sendLocalTable, sendToLiveCall, sentTable } from '$lib/offline-tables';
 	import { addressesToCheck, loadDestinations, NEW_CHANNEL, newChannel, notInPlaces, OPEN, sendChoice, sendItems, sendMenu, sendSummary, sendTo, whereIs, type SendDestination, type SendItem, type WhereKept } from '$lib/table-send';
 
 	let { data }: { data: PageData } = $props();
@@ -67,6 +68,8 @@
 	const openedId = untrack(() => data.id);
 
 	let session = $state<TablesSession | null>(null);
+	/** Who is signed in here, whatever the page lets them do: someone holding an invitation's pass stays who they are. */
+	let me = $state<TablesPerson | null>(null);
 	// The Add menu finds what the signed-in person linked: their own copy, nobody else's.
 	const ownerSearch = withOwnerSources();
 	/** What is like the selection, shown as it is found. */
@@ -138,7 +141,13 @@
 	let narrow = $state(false);
 	const pinned = $derived(pinnedWanted && !narrow);
 	// The week's feed: what the signed-in person saved lately, from their own copy.
-	const recent = $derived(recentFeed({ saves: !!session?.user }));
+	const recent = $derived(recentFeed({ saves: !!me }));
+	/**
+	 * The Add drawer lists the signed-in person's own saves and nobody else's, so it is only for
+	 * someone signed in: a guest who isn't (an invitation's pass alone) gets no Add at all. What it
+	 * asks of Sandtable answers only a signed-in person, and only from their own copy.
+	 */
+	const canAdd = $derived(!!me && !offlineSync.offline);
 
 	/**
 	 * Live mode: while it is on, what the signed-in person saves elsewhere turns up in Recent within
@@ -237,10 +246,11 @@
 		}
 	}
 	$effect(() => {
-		if (session?.user && adding) void readPaused();
+		if (me && adding) void readPaused();
 	});
 	/** Opens the Add menu on Recent, where live mode is switched and shows what it found. */
 	function showRecent() {
+		if (!canAdd) return;
 		pickerTab = 'recent';
 		showAdding(true);
 	}
@@ -282,7 +292,7 @@
 	// The id on the table of `source`: what pieces taken from its page are linked from.
 	let sourceIds = $state<string[]>([]);
 	// The list the picker shows, the one it was asked aloud to open on, and the lines that can be added from it.
-	let pickerTab = $state<'page' | 'similar' | 'recent' | 'site'>();
+	let pickerTab = $state<'page' | 'similar' | 'recent' | 'mutual' | 'site'>();
 	let prefer = $state<'page' | 'similar'>();
 	let listed: { blocks: Block[]; busy: boolean } = { blocks: [], busy: false };
 
@@ -306,6 +316,7 @@
 		quickAt = null;
 		if (!at || !api) return;
 		if (kind === 'text' || kind === 'note') return api.write(kind, at);
+		if (!canAdd) return;
 		addAt = api.tablePoint(at.x, at.y) ?? undefined;
 		if (kind === 'recent') return showRecent();
 		// Nothing is selected, so Add opens to search, with the cursor in the box: a link can be pasted there.
@@ -367,6 +378,7 @@
 	/** The picker as a voice note uses it: "show similar items", "get context", then "add the second one". */
 	const drawer: VoiceDrawer = {
 		show(list) {
+			if (!canAdd) return 'Add needs you signed in';
 			const selected = api?.selectedThings() ?? [];
 			if (list === 'similar') {
 				if (session?.mode !== 'owner') return 'Similar needs you signed in';
@@ -444,6 +456,12 @@
 		// Someone new on the call is told whether what they say is being written down.
 		reached: (person) => { if (call.role === 'owner') call.send({ type: 'listening', on: voice.listening }, person.id); }
 	});
+	/** On the call with someone else, Add has Mutual: what they and this person have both saved (`$lib/mutual`). Everyone on a call is signed in. */
+	const mutualOn = $derived(canAdd && call.joined && call.people.length > 0);
+	/** Who else is on the call: Mutual is read again when it changes. */
+	const mutualKey = $derived(call.people.map((person) => person.id).sort().join(','));
+	const readMutual = () => mutualSaves(openedId);
+
 	$effect(() => {
 		if (!callAs) return;
 		call.open();
@@ -831,6 +849,7 @@
 			else void logSync({ from: 'page', what: 'opened', table: id, detail: `${found.offline ? 'offline' : 'online'}; ${found.user ? 'signed in as someone else' : 'nobody known as signed in on this device'}: read-only, nothing kept` });
 			// Opened from an invitation that lets it change this table: it saves, but isn't the owner.
 			session = found.mode === 'visitor' && data.pass?.edit && data.pass.csrf ? { mode: 'pass', csrf: data.pass.csrf } : found;
+			me = found.user ?? null;
 			if (pending !== undefined && !found.offline) void flush();
 			void listTables(session).then((list) => (tables = list));
 			if (!data.table) missing = true;
@@ -933,6 +952,7 @@
 		// A guest's changes are saved by the owner's page.
 		if (!editable || guest) return;
 		pending = next;
+		changedSinceNamed = true;
 		postError = '';
 		status = 'unsaved';
 		clearTimeout(timer);
@@ -1043,6 +1063,7 @@
 			const found = await tablesSession(data.table?.owner);
 			if (found.offline) return failed(new TypeError('offline'));
 			session = found;
+			me = found.user ?? null;
 		}
 		status = 'saving';
 		// Made on this device without a connection: Sandtable makes it now, and the page moves to its address there.
@@ -1190,6 +1211,39 @@
 		}
 	}
 
+	/*
+	 * An untitled table is named while it is open, not only once it is left: every few minutes, if
+	 * something on it changed since the last ask, what's waiting is saved and the site is asked for a
+	 * name. Only the owner's page asks, only where naming is on for the table, and only while it is
+	 * still untitled: a name typed in, here or anywhere, is never replaced (the site renames a table
+	 * only while it is still untitled, and the answer is dropped here if a name was typed meanwhile).
+	 */
+	let changedSinceNamed = true;
+	let askingName = false;
+	let namingOff = false;
+	async function nameWhileOpen() {
+		if (!session || session.mode !== 'owner' || session.offline || guest || !data.ai?.naming || namingOff) return;
+		if (askingName || !changedSinceNamed || !isUntitled({ name }) || view.empty || renaming || history || isLocalTable(id)) return;
+		askingName = true;
+		changedSinceNamed = false;
+		try {
+			await flush();
+			// Not saved (offline, or it failed): asked again next time.
+			if (status !== 'saved') changedSinceNamed = true;
+			if (status !== 'saved' || !isUntitled({ name })) return;
+			const asked = id;
+			const answer = await askName(session, asked);
+			if (answer.off) namingOff = true;
+			if (answer.name && !isUntitled({ name: answer.name }) && asked === id && isUntitled({ name })) name = answer.name;
+		} finally {
+			askingName = false;
+		}
+	}
+	onMount(() => {
+		const every = setInterval(() => void nameWhileOpen(), NAME_WHILE_OPEN_MS);
+		return () => clearInterval(every);
+	});
+
 	async function rename(next: string) {
 		if (!session) return;
 		const previous = name;
@@ -1242,6 +1296,7 @@
 
 	/** Add, from the toolbar or the right-click menu: opens or closes the picker. */
 	function add() {
+		if (!canAdd) return;
 		// With the sidebar open, Add with something else selected turns the sidebar to that.
 		const selected = api?.selectedThings() ?? [];
 		const turned = pinned && adding && selected.length > 0 && selected.map(likeKey).join('\n') !== like.map(likeKey).join('\n');
@@ -1635,6 +1690,21 @@
 		}
 	}
 
+	// Duplicate (the Draft or Published menu): the canvas as it is on this page, made a new draft of
+	// your own, which then opens.
+	let duplicating = $state('');
+	async function duplicate() {
+		if (!session || duplicating === 'Duplicating…') return;
+		duplicating = 'Duplicating…';
+		try {
+			const made = await duplicateTable(session, { id, name }, api?.document() ?? document);
+			duplicating = '';
+			await goto(tableHref(made.id, session.mode));
+		} catch (error) {
+			duplicating = offlineSync.offline ? 'Duplicating needs a connection.' : String((error as Error)?.message ?? 'The table couldn’t be duplicated.').slice(0, 160);
+		}
+	}
+
 	function openRename() {
 		renameAnchor = window.document.querySelector<HTMLElement>('.page-header .trail button.segment');
 		renaming = true;
@@ -1669,6 +1739,7 @@
 			{published}
 			onpublish={limited ? undefined : publish}
 			onhistory={limited ? undefined : () => (history ? closeHistory() : void openHistory())}
+			onduplicate={limited ? undefined : () => void duplicate()}
 			status={statusText}
 			urgent={status === 'offline' || status === 'failed'}
 			onsync={limited ? undefined : () => location.assign('/offline-status')}
@@ -1725,7 +1796,7 @@
 				onautolayout={(value) => api?.setAutoLayout(value)}
 				onmindmap={(on) => api?.setMindMap(on)}
 				onmindmapkeys={() => (mindKeys = !mindKeys)}
-				onadd={offlineSync.offline ? undefined : add}
+				onadd={canAdd ? add : undefined}
 				onorigin={() => { if (origin) window.open(origin.url, '_blank', 'noopener,noreferrer'); }}
 				ondetails={(shown) => api?.setDetails(shown)}
 				oncrop={(on) => api?.setCrop(on)}
@@ -1791,7 +1862,7 @@
 			onundo={() => api?.undo()}
 			onredo={() => api?.redo()}
 			onfit={() => api?.zoomToFit()}
-			onadd={offlineSync.offline ? undefined : add}
+			onadd={canAdd ? add : undefined}
 			onscreenshot={canShoot ? (pages) => void screenshot(pages) : undefined}
 			pdf={isPdf(view.selected)}
 			{shooting}
@@ -1845,15 +1916,15 @@
 			<div class="dock dock--keys"><MindMapHelp active={view.mindMap} bind:open={mindKeys} /></div>
 		{/if}
 		{#if working && quickAt}
-			<QuickAdd at={quickAt} recent={!!session.user && !!recent} onpick={quickPick} onclose={() => (quickAt = null)} />
+			<QuickAdd at={quickAt} search={canAdd} recent={canAdd && !!recent} onpick={quickPick} onclose={() => (quickAt = null)} />
 		{/if}
-		{#if working && adding}
+		{#if working && adding && canAdd}
 			<!-- One picker in two places: a menu over the table, or a sidebar the table makes room for. It keeps what it was showing when it moves. -->
 			<div class={pinned ? 'sidebar' : 'dock dock--picker'} data-covers={pinned ? undefined : 'top-right'}>
 				<BlockPicker
 					bind:this={picker}
-					search={session.user ? ownerSearch : async () => null}
-					owner={!!session.user}
+					search={ownerSearch}
+					owner
 					placed={view.placed}
 					{source}
 					{like}
@@ -1865,9 +1936,11 @@
 					pdf={isPdf(source)}
 					{shooting}
 					{recent}
-					live={session.user ? live : undefined}
-					paused={session.user ? paused : []}
-					similar={session.user && data.ai?.similar ? ownerSimilar : undefined}
+					{live}
+					{paused}
+					similar={data.ai?.similar ? ownerSimilar : undefined}
+					mutual={mutualOn ? readMutual : undefined}
+					mutualKey={mutualKey}
 					{pinned}
 					onpin={pin}
 					{prefer}
@@ -1881,7 +1954,7 @@
 				/>
 			</div>
 		{/if}
-		{#if live.on && !(adding && pickerTab === 'recent')}
+		{#if canAdd && live.on && !(adding && pickerTab === 'recent')}
 			<!-- Live mode carries on with the Add menu closed: this says so, and opens Recent. -->
 			<div class="dock dock--live">
 				<button type="button" class="live-pill" onclick={showRecent} title="Watching for new saves{live.add ? ' and adding them to the table' : ''}. Open Recent">
@@ -1912,6 +1985,8 @@
 			<div class="dock dock--toast"><Toast text={stoppedToast.text} action={canUndoStop ? stoppedToast.action : undefined} onaction={undoStop} onclose={() => (stopped = undefined)} /></div>
 		{:else if reorganized}
 			<div class="dock dock--toast"><ReorganizeReview text={reorganized.text} busy={reorganized.busy} primary={reorganized.primary} onprimary={reorganized.onprimary} onundo={reorganized.onundo} onfeedback={reorganized.onfeedback} onstop={() => reorganizing?.abort()} onclose={reorganized.primary ? undefined : () => reorganizeSaid(undefined)} /></div>
+		{:else if duplicating}
+			<div class="dock dock--toast"><Toast text={duplicating} onclose={() => (duplicating = '')} /></div>
 		{/if}
 		{#if callAs && call.status !== 'closed' && !simple}
 			<div class="dock dock--call">

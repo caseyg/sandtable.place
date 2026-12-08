@@ -88,6 +88,24 @@ export async function createTable(session: TablesSession, name = UNTITLED, docum
 	return (await send<{ table: Table }>(session, 'POST', '/api/tables', { name, ...(document ? { document } : {}), ...(id ? { id } : {}) })).table;
 }
 
+/** What a table's copy is called: its name with “copy” after it. */
+export const copyName = (name: string) => `${name || UNTITLED} copy`;
+
+/**
+ * A copy of a table, as a new draft of the signed-in person's own: of one of their tables, or of
+ * anyone's published one. `document` is the canvas to copy when the page has it open (it may be
+ * newer than what Sandtable has kept); otherwise the kept canvas is read first.
+ */
+export async function duplicateTable(session: TablesSession, table: { id: string; name: string }, document?: unknown): Promise<Table> {
+	if (document === undefined) {
+		const response = await fetch(`/api/tables/${table.id}`, { credentials: 'same-origin' });
+		const data = (await response.json().catch(() => ({}))) as { table?: Table; error?: string };
+		if (!response.ok || !data.table) throw new Error(data.error || 'The table couldn’t be read.');
+		document = data.table.document;
+	}
+	return createTable(session, copyName(table.name), document ?? undefined);
+}
+
 /**
  * A table's history, oldest first, for whoever may change it here: the versions kept, and a reader
  * that works out each one's canvas, a segment at a time.
@@ -159,11 +177,24 @@ const naming = new Map<string, Promise<string | null>>();
  */
 export function nameOnLeave(session: TablesSession, table: { id: string; name: string }): void {
 	if (session.mode !== 'owner' || !isUntitled(table) || naming.has(table.id)) return;
-	const found = fetch(`/api/tables/${table.id}/name`, { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'x-csrf-token': session.csrf ?? '' } })
-		.then(async (response) => (response.ok ? (((await response.json()) as { name?: string | null }).name ?? null) : null))
-		.catch(() => null);
+	const found = askName(session, table.id, { keepalive: true }).then((answer) => answer.name);
 	naming.set(table.id, found);
 	void found.then(() => setTimeout(() => naming.delete(table.id), 5000));
+}
+
+/** What the site said when asked for a table's name: its name now (null while it stays untitled), and `off` when naming isn't on for it. */
+export type NameAnswer = { name: string | null; named: boolean; off: boolean };
+
+/** Asks the site to name a table that is still untitled from what is on it. Never throws: a failure is an answer with no name. */
+export async function askName(session: TablesSession, id: string, options: { keepalive?: boolean } = {}): Promise<NameAnswer> {
+	try {
+		const response = await fetch(`/api/tables/${id}/name`, { method: 'POST', credentials: 'same-origin', keepalive: options.keepalive, headers: { 'x-csrf-token': session.csrf ?? '' } });
+		if (!response.ok) return { name: null, named: false, off: false };
+		const data = (await response.json()) as { name?: string | null; named?: boolean; off?: boolean };
+		return { name: data.name ?? null, named: !!data.named, off: !!data.off };
+	} catch {
+		return { name: null, named: false, off: false };
+	}
 }
 
 /** The list with the names that were being found as it loaded: a table left a moment ago shows its new name. */

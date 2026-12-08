@@ -7,6 +7,8 @@
 		onpublish?: (published: boolean) => void;
 		/** With `onhistory`, the menu opens the table's history: its past versions, to play back and bring back. */
 		onhistory?: () => void;
+		/** With `onduplicate`, the menu makes a copy of the table: a new draft. */
+		onduplicate?: () => void;
 		/** Something about saving worth saying: “Saving…”, “Couldn’t save”. Nothing while all is saved. */
 		status?: string;
 		/** Saving can't reach Sandtable: the status shows on a phone too. */
@@ -16,24 +18,26 @@
 		align?: 'start' | 'end';
 	}
 
-	let { published = false, onpublish, onhistory, status, urgent = false, onsync, align = 'start' }: Props = $props();
+	let { published = false, onpublish, onhistory, onduplicate, status, urgent = false, onsync, align = 'start' }: Props = $props();
 
 	const items = $derived<ActionItem[]>([
 		...(onpublish ? [{ value: 'publish', label: published ? 'Unpublish' : 'Publish', icon: 'globe' as const }] : []),
 		...(onhistory ? [{ value: 'history', label: 'History', icon: 'history' as const }] : []),
+		...(onduplicate ? [{ value: 'duplicate', label: 'Duplicate', icon: 'duplicate' as const }] : []),
 		...(onsync ? [{ value: 'sync', label: 'Offline', icon: 'status' as const }] : [])
 	]);
 
 	function act(value: string) {
 		if (value === 'publish') onpublish?.(!published);
 		else if (value === 'history') onhistory?.();
+		else if (value === 'duplicate') onduplicate?.();
 		else if (value === 'sync') onsync?.();
 	}
 </script>
 
 <!--
 	The table as a document, beside its name: whether it is a draft or published, and what is done
-	with the whole of it (publish, its history). Saving is mentioned only while it is
+	with the whole of it (publish, its history, a copy). Saving is mentioned only while it is
 	under way or has failed.
 -->
 <span class="table-document">
