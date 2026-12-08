@@ -28,7 +28,7 @@
 	import { layoutLabel, layoutOp, type LayoutScope, type SelectionAction } from '$lib/table-menus';
 	import type { TableTool } from '$lib/components/tables/canvas/TableEditor';
 	import { blockPieces, pagePieces, pickPieces } from '$lib/table-pieces';
-	import { useClipContext } from '$lib/table-clipping';
+	import { clippedByDefault, useClipContext } from '$lib/table-clipping';
 	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage, type RenderWaiting } from '$lib/table-render';
 	/** Sandtable has no wiki: no block's page is read through one. */
 	const wikiHref = () => null;
@@ -301,6 +301,8 @@
 		// Opened from the quick-add ring: the first thing added goes where the table was tapped.
 		const at = addAt;
 		addAt = undefined;
+		// Quotes are set down as clippings of their page, their words kept as the backup.
+		blocks = blocks.map(clippedByDefault);
 		api?.addBlocks(blocks, at, { near: source, select, cards: true, ...(at ? { page: true } : {}), ...(from?.length ? { linkFrom: from, linkAs: as } : {}), ...(blocks.length > 1 ? { columns: Math.min(blocks.length, 4) } : {}) });
 		hold();
 	}
