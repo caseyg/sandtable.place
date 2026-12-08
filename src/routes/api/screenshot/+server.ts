@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { cachedFullScreenshot, cachedScreenshot, captureScreenshot, screenshotSize, copyWidth, fullScreenshot, fullScreenshotCopy, ScreenshotError, screenshotTarget, type ScreenshotEnvironment } from '$lib/server/screenshot';
 import { publicUrl, safePublicFetch } from '$lib/server/net/public-fetch';
+import { cachedScreenshotText, screenshotText } from '$lib/server/screenshot-text';
 import { viewerOf } from '$lib/server/accounts/session';
 import { rateLimited } from '$lib/server/rate-limit';
 
@@ -17,7 +18,8 @@ const failure = (error: string, status = 500) => Response.json({ error }, { stat
  * someone signed in has a new one taken, of public addresses only. `&w=` asks for a whole page's
  * lighter copy at about that width (`SCREENSHOT_COPIES`). `&full=1&size=1` answers only how big the
  * whole-page capture is, or will probably be (`screenshotSize`), so its place can be drawn near
- * that size while it is taken.
+ * that size while it is taken. `&full=1&text=1` answers the words of a kept capture and where they
+ * lie in it (`screenshotText`), so they can be selected over the picture.
  */
 export const GET: RequestHandler = async ({ url, platform, request }) => {
 	const targetUrl = url.searchParams.get('url');
@@ -28,6 +30,13 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 	if (!normalizedUrl) return failure('Invalid URL', 400);
 
 	const env: ScreenshotEnvironment = platform?.env ?? {};
+	if (url.searchParams.has('full') && url.searchParams.has('text')) {
+		const kept = await cachedScreenshotText(env, normalizedUrl);
+		if (kept) return Response.json(kept, { headers: { 'cache-control': 'public, max-age=604800' } });
+		if (!(await viewerOf(request, platform?.env).catch(() => null))) return failure('That page’s words haven’t been read.', 404);
+		const text = await screenshotText(env, normalizedUrl);
+		return text ? Response.json(text, { headers: { 'cache-control': 'public, max-age=604800' } }) : failure('That page’s words couldn’t be read.', 404);
+	}
 	if (url.searchParams.has('full') && url.searchParams.has('size')) {
 		const signedIn = !!(await viewerOf(request, platform?.env).catch(() => null));
 		const kept = await cachedFullScreenshot(env, normalizedUrl);
@@ -44,6 +53,9 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 				if (!(await viewerOf(request, platform?.env))) return failure('No screenshot of that page has been taken.', 404);
 				try { publicUrl(normalizedUrl); } catch { return failure('Only public https pages can be captured.', 400); }
 				kept = await fullScreenshot(env, normalizedUrl);
+				// Its words are read while it is looked at, so they are ready to select by the time anyone tries.
+				const reading = screenshotText(env, normalizedUrl).catch(() => null);
+				(platform as { ctx?: ExecutionContext } | undefined)?.ctx?.waitUntil(reading);
 			}
 			// Drawn small (`&w=`), a lighter copy: the capture itself is more than a phone will hold.
 			const width = copyWidth(url.searchParams.get('w'));

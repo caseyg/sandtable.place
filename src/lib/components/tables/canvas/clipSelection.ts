@@ -8,7 +8,8 @@
  */
 import { atom, getArrowBindings, react, renderPlaintextFromRichText, type Editor, type TLArrowShape, type TLRichText, type TLShape, type TLShapeId } from 'tldraw';
 import { BLOCK_SHAPE, type Block } from '$lib/tables';
-import { canClip, clipContext, selectedPassage } from '$lib/table-clipping';
+import { anyPassage, canClip, clipContext, selectedPassage } from '$lib/table-clipping';
+import { isFullScreenshot } from '$lib/table-render';
 import { blockOf, type SiteBlockShape } from './SiteBlockShapeUtil';
 
 /** Words ready to clip, with where their block is in the window: the middle of its bottom edge, and its top and left. */
@@ -24,11 +25,15 @@ export interface ClipChoice {
 	words?: { paragraphs: string[]; selected: string };
 }
 
-/** The page a shape's words are from, and the words themselves; null when it has no page to be clipped from. */
+/**
+ * The page a shape's words are from, and the words themselves; null when it has no page to be
+ * clipped from. A whole-page screenshot's words are any of its page's (`words` empty).
+ */
 export function clipSource(editor: Editor, shape: TLShape | undefined): { block: Pick<Block, 'url' | 'title' | 'meta'>; words: string } | null {
 	if (!shape) return null;
 	if (editor.isShapeOfType(shape, BLOCK_SHAPE)) {
 		const block = blockOf((shape as SiteBlockShape).props);
+		if (isFullScreenshot(block.image) && block.url) return { block: { url: block.url, title: block.title.replace(/^Screenshot of /, '') }, words: '' };
 		return canClip(block) ? { block, words: block.excerpt! } : null;
 	}
 	const rich = (shape.props as { richText?: TLRichText }).richText;
@@ -46,8 +51,21 @@ export function clipSource(editor: Editor, shape: TLShape | undefined): { block:
 	return null;
 }
 
+/** A whole-page screenshot whose words can be selected (`./screenshotText`): the one selected alone, drawn large enough to read. */
+export function readableScreenshot(editor: Editor): TLShape | undefined {
+	const shape = editor.getOnlySelectedShape();
+	if (!shape || !editor.isShapeOfType(shape, BLOCK_SHAPE) || !isFullScreenshot((shape as SiteBlockShape).props.image)) return undefined;
+	// A line of a page's text (about 20 of its 1280 pixels) at least 7 pixels tall on the screen.
+	return editor.getZoomLevel() * ((shape as SiteBlockShape).props.w / 1280) * 20 >= 7 ? shape : undefined;
+}
+
+/** The shape whose words are being chosen: the one being edited, or a screenshot whose words can be selected. */
+export function choosingIn(editor: Editor): TLShape | undefined {
+	return editor.getEditingShape() ?? readableScreenshot(editor);
+}
+
 /** Follows the words being chosen in the shape being edited. Returns the choice to read (reactive), how the chooser reports it, and how to stop. */
-export function installClipSelection(editor: Editor): { choice: () => ClipChoice | undefined; choose: (text: string) => void; stop: () => void } {
+export function installClipSelection(editor: Editor, onRelease?: () => void): { choice: () => ClipChoice | undefined; choose: (text: string) => void; stop: () => void } {
 	const chosen = atom<ClipChoice | undefined>('clip choice', undefined);
 	/** The block opened for choosing: the paragraphs read for it so far, and the words picked in the chooser. */
 	const opened = atom<{ id: TLShapeId; paragraphs: string[]; selected: string; picked: string; shown: boolean } | undefined>('clip words', undefined);
@@ -63,7 +81,7 @@ export function installClipSelection(editor: Editor): { choice: () => ClipChoice
 		return { x: box.left + box.width / 2, y: box.bottom, top: box.top, left: box.left };
 	};
 	const selected = (): ClipChoice | undefined => {
-		const id = editor.getEditingShapeId();
+		const id = choosingIn(editor)?.id;
 		const root = id && rootOf(id);
 		if (!id || !root) return undefined;
 		const open = opened.get();
@@ -73,7 +91,7 @@ export function installClipSelection(editor: Editor): { choice: () => ClipChoice
 		if (!selection || selection.isCollapsed || !selection.rangeCount) return undefined;
 		if (!root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return undefined;
 		const source = clipSource(editor, editor.getShape(id));
-		const text = source && selectedPassage(selection.toString(), source.words);
+		const text = source && (source.words ? selectedPassage(selection.toString(), source.words) : anyPassage(selection.toString()));
 		// Offered under the block, not under the words: clear of the lines still to be read, and still while the handles are dragged.
 		return text ? { text, ...placed(root) } : undefined;
 	};
@@ -85,7 +103,12 @@ export function installClipSelection(editor: Editor): { choice: () => ClipChoice
 		if (open && !open.shown && (!id || open.id === id)) opened.set({ ...open, shown: true });
 	};
 	// The double-click that opens a block is acted on at its second press; the chooser waits for that press to end, and for the click a phone makes of it.
-	const released = () => { if (opened.get() && !opened.get()!.shown) later(() => show(), 250); };
+	const released = () => {
+		if (opened.get() && !opened.get()!.shown) later(() => show(), 250);
+		// Words selected over a screenshot are clipped the moment the press ends.
+		if (onRelease && readableScreenshot(editor))
+			later(() => { read(); if (chosen.get()?.text) onRelease(); }, 0);
+	};
 	for (const kind of ['pointerup', 'pointercancel', 'touchend', 'touchcancel'] as const) document.addEventListener(kind, released, true);
 	// A quote or clipping opened: its own words at once, the paragraphs around them when its page has been read.
 	const unopen = react('clip words follow the block opened', () => {
@@ -109,6 +132,7 @@ export function installClipSelection(editor: Editor): { choice: () => ClipChoice
 	const unwatch = react('clip choice follows the view', () => {
 		editor.getCamera();
 		editor.getEditingShapeId();
+		editor.getSelectedShapeIds();
 		opened.get();
 		read();
 	});

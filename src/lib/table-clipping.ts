@@ -70,6 +70,12 @@ export function selectedPassage(selected: string, excerpt: string): string | nul
 	return words.slice(0, CLIP_MAX_TEXT);
 }
 
+/** Any words selected on a page, as they can be clipped: squashed, cut to what a clipping holds; null for less than two characters. */
+export function anyPassage(selected: string): string | null {
+	const words = squash(selected);
+	return words.length < 2 ? null : words.slice(0, CLIP_MAX_TEXT);
+}
+
 /**
  * Which of some words (a page's, in order) a passage is: its first and last, counted from 0. A
  * passage that starts or ends inside a word takes the whole word; one that isn't there is all of them.
