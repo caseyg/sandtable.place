@@ -177,7 +177,8 @@
 	let sift = $state('');
 	const allParts = $derived(rows(parts ?? []));
 	const partRows = $derived(siftPieces(allParts, sift));
-	const alikeRows = $derived(rows(alike ?? alikeSoFar));
+	// A passage found inside a page is listed under that page, set in.
+	const alikeRows = $derived(rows(alike ?? alikeSoFar).map((row, at, all) => (row.block.kind === 'quote' && at > 0 && all.slice(0, at).findLast((one) => one.block.kind !== 'quote')?.block.title === row.block.title ? { ...row, inner: true } : row)));
 	const partsLeft = $derived(left(partRows));
 	const alikeLeft = $derived(left(alikeRows));
 	// What a voice counts along: the lines of the list showing that can still be added.

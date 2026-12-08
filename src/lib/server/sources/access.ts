@@ -14,6 +14,7 @@
  *   sharing a table shares exactly what is on it.
  */
 import type { Block } from '../../tables';
+import { passageUrl } from '../../table-pieces';
 import { alike, readPending, similar, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type ReadUsage, type SimilarOptions } from './embed';
 import type { SearchOptions, SearchResult, SourceHit, SourceIndex, StoredBrief, StoredDocument, StoredRecord } from './index';
 import type { KeptPicture } from './pictures';
@@ -146,6 +147,8 @@ export function sourcesFor(backend: SourceBackend | null, reader: { owner: boole
 	};
 }
 
+/** As long as a quote taken from a page's pieces may be (`table-pieces.ts`). */
+const PASSAGE_EXCERPT = 600;
 const clip = (value: string, max: number) => (value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`);
 
 /**
@@ -161,6 +164,11 @@ export function sourceBlock(hit: SourceHit): Block {
 		return { kind: 'image', url: hit.url, title: hit.title, meta, ...(excerpt ? { excerpt } : {}), image: hit.image ?? hit.url, icon: '🖼️' };
 	}
 	const plugin = sourcePlugin(hit.source);
+	// A passage found on its own: set out as a quote from its page, which opens at those words, and is clipped from it when it can be.
+	if (hit.passage) {
+		const page = hit.source === 'arena' ? hit.openUrl ?? hit.url : hit.url;
+		return { kind: 'quote', url: passageUrl(page, hit.passage.text), title: hit.title, meta: [plugin?.name ?? hit.source, hit.site].filter(Boolean).join(' · '), excerpt: clip(hit.passage.text, PASSAGE_EXCERPT) };
+	}
 	const excerpt = hit.excerpt ? clip(hit.excerpt, 300) : undefined;
 	const meta = [plugin?.name ?? hit.source, hit.site, hit.date].filter(Boolean).join(' · ');
 	return {

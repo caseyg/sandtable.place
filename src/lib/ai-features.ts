@@ -106,11 +106,11 @@ export const AI_FEATURES: readonly AiFeatureInfo[] = [
 	},
 	{
 		id: 'similar', name: 'Finding similar things', icon: '🧲',
-		enables: 'Find things you saved that are like a block, even when they share no words with it: “similar” in the add menu, and search that finds things by meaning.',
-		sends: 'The title and text of each thing copied from your sources, once, to turn it into a list of numbers that says what it is about. The numbers for public items are shared, so the same public post isn’t sent twice.',
+		enables: 'Find things you saved that are like a block, even when they share no words with it: “similar” in the add menu, down to the paragraphs inside long pages, and search that finds things by meaning.',
+		sends: 'The title and text of each thing copied from your sources, once, to turn it into a list of numbers that says what it is about; a long page’s text and your highlights in it are also sent a paragraph or so at a time, up to 40 parts a page, so each part can be found on its own. The numbers for public items are shared, so the same public post isn’t sent twice.',
 		without: 'Search finds things by their words. Nothing you saved is sent to a model.',
-		models: [{ role: 'Turns text into numbers that can be compared', name: 'EmbeddingGemma', maker: 'Google', provider: WORKERS_AI, id: '@cf/google/embeddinggemma-2', price: 'About a quarter of a cent for every thousand things copied',
-				cooperative: { name: 'Qwen3 Embedding 8B', maker: 'Alibaba', provider: COOP, id: COOP_EMBED_MODEL, price: '$0.25 per million tokens, about 40 cents for every thousand things copied, on renewable power' } }]
+		models: [{ role: 'Turns text into numbers that can be compared', name: 'EmbeddingGemma', maker: 'Google', provider: WORKERS_AI, id: '@cf/google/embeddinggemma-2', price: 'About a quarter of a cent for every thousand things copied, and about a cent more for every thousand long pages taken a paragraph at a time',
+				cooperative: { name: 'Qwen3 Embedding 8B', maker: 'Alibaba', provider: COOP, id: COOP_EMBED_MODEL, price: '$0.25 per million tokens, about 40 cents for every thousand things copied and about $1 more for every thousand long pages taken a paragraph at a time, on renewable power' } }]
 	},
 	{
 		id: 'pictures', name: 'Reading pictures', icon: '🖼️',

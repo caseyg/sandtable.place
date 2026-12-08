@@ -615,7 +615,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		let first: number | undefined;
 		const told: AlikePart | undefined = onpart && ((hits) => { first ??= Date.now() - began; return onpart(hits); });
 		const found = await alike(this.index, this.work(), { ...options, seeds }, told);
-		console.log(JSON.stringify({ event: 'alike', ms: Date.now() - began, first, seeds: seeds.length, words: seeds.filter((seed) => !seed.url && !seed.picture).length, pictures: seeds.filter((seed) => seed.picture).length, vectors: this.index.heldVectors(), found: found.length }));
+		console.log(JSON.stringify({ event: 'alike', ms: Date.now() - began, first, seeds: seeds.length, words: options.seeds.filter((seed) => !seed.url && !seed.picture).length, pictures: seeds.length - seeds.filter((seed) => !('picture' in seed) || !seed.picture).length, vectors: this.index.heldVectors(), passages: this.index.heldPassages(), shown: found.filter((hit) => hit.passage).length, found: found.length }));
 		return found;
 	}
 
@@ -788,8 +788,8 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const filled = fetching ? { read: 0, filled: 0 } : await fillThin(this.index, (url, isPublic) => this.pageText(url, isPublic)).catch(() => ({ read: 0, filled: 0 }));
 		this.index.setState(DOING, 'likeness');
 		const ai = this.ai();
-		const embedded = fetching ? { text: 0, images: 0, left: true } : await embedPending(this.index, this.work(), { text: !!ai.similar, images: !!ai.pictures }).catch(() => ({ text: 0, images: 0, left: false }));
-		if (filled.read || embedded.text || embedded.images) console.log(JSON.stringify({ event: 'source_enrich', pages: filled.read, filled: filled.filled, embedded: embedded.text, images: embedded.images }));
+		const embedded = fetching ? { text: 0, images: 0, passages: 0, left: true } : await embedPending(this.index, this.work(), { text: !!ai.similar, images: !!ai.pictures }).catch(() => ({ text: 0, images: 0, passages: 0, left: false }));
+		if (filled.read || embedded.text || embedded.images || embedded.passages) console.log(JSON.stringify({ event: 'source_enrich', pages: filled.read, filled: filled.filled, embedded: embedded.text, images: embedded.images, passages: embedded.passages }));
 		const reading = fetching || !ai.pictures ? false : await this.readRound();
 		const keeping = fetching ? false : await this.keepRound(reading);
 		// Looking again for pictures that couldn't be fetched waits until nothing else is being read or kept.

@@ -91,6 +91,15 @@
 	const stickyBefore = async (): Promise<Block[]> => { await wait(1200); return [blocks.arenaImage, blocks.arenaLink, blocks.raindrop, blocks.arenaText]; };
 	/** And now: what shares its words straight away, then the likes in meaning. */
 	const stickyNow = async (_things: unknown, onpart?: (blocks: Block[]) => void): Promise<Block[]> => { onpart?.([blocks.arenaText, blocks.raindrop]); await wait(1200); return [blocks.arenaImage, blocks.arenaLink, blocks.raindrop, blocks.arenaText]; };
+	/** Passages found inside a saved page, as likeness sets them out: quotes of it that open at their words. */
+	const passageOf = (text: string): Block => ({ kind: 'quote', url: blocks.raindrop.url + '#:~:text=' + encodeURIComponent(text.split(' ').slice(0, 8).join(' ')), title: blocks.raindrop.title, meta: 'Raindrop · robinsloan.com', excerpt: text });
+	const pagesOnly = async (): Promise<Block[]> => [blocks.raindrop, blocks.arenaLink, blocks.arenaText, blocks.arenaImage];
+	const withPassages = async (): Promise<Block[]> => [
+		blocks.raindrop,
+		passageOf('A program written for four people at a kitchen table can skip everything a product needs: accounts, onboarding, growth. What is left is the part that does the thing, and that part is small.'),
+		passageOf('The house metaphor holds: you can add a room when the family needs one, and nobody asks whether it scales.'),
+		blocks.arenaLink, blocks.arenaText, blocks.arenaImage
+	];
 	/** Stands in for the week's posts and saves. */
 	const recent = async (since: Date) => feedItems().filter((item) => Date.parse(item.at) >= since.getTime());
 	/** Stands in for likeness by the stored vectors. */
@@ -251,6 +260,16 @@
 <!-- Now: what shares the sticky's words at once, then what is like it in meaning in its place. -->
 <Story asChild name="Similar, a sticky, words first">
 	<div class="dock"><BlockPicker {search} similar={stickyNow} like={[{ words: 'Why do kettles whistle? Something about steam and a narrow gap.' }]} onadd={add} onclose={() => {}} /></div>
+</Story>
+
+<!-- Before passages: what is like a sticky about homemade software is whole pages only. -->
+<Story asChild name="Similar, pages only">
+	<div class="dock"><BlockPicker {search} similar={pagesOnly} like={[{ words: 'software you make for your friends, like cooking a meal' }]} onadd={add} onclose={() => {}} /></div>
+</Story>
+
+<!-- Now: the paragraphs inside a page that are most like it, set in under that page; added, each is a clipping of its page. -->
+<Story asChild name="Similar, with passages">
+	<div class="dock"><BlockPicker {search} similar={withPassages} like={[{ words: 'software you make for your friends, like cooking a meal' }]} onadd={add} onclose={() => {}} /></div>
 </Story>
 
 <!-- The owner's search: the site's results first, then each of the saved sources under them as it answers. -->

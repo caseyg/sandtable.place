@@ -50,3 +50,4 @@ static/pagefind/
 dist-storybook/
 .sources/
 .map-cache/
+debug-storybook.log
