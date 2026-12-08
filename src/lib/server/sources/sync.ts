@@ -152,19 +152,28 @@ export async function syncSource(plugin: SourcePlugin, deps: SyncDeps): Promise<
 
 export interface PageText { text: string; links?: string[]; image?: string }
 
+/** How many thin links' pages are fetched at once: their parsing still goes one at a time (`./page`). */
+export const PAGES_AT_ONCE = 6;
+/** How many thin links a round reads, when not told. */
+export const PAGES_A_ROUND = 12;
+
 /**
  * Reads the pages of links that came with few words of their own (a Raindrop bookmark, an Are.na
  * link block) and keeps their text. Each is tried once; a page that can't be read stays thin.
  */
-export async function fillThin(index: SourceIndex, read: (url: string, isPublic: boolean) => Promise<PageText | null>, limit = 2, keys?: string[]): Promise<{ read: number; filled: number }> {
+export async function fillThin(index: SourceIndex, read: (url: string, isPublic: boolean) => Promise<PageText | null>, limit = PAGES_A_ROUND, keys?: string[], atOnce = PAGES_AT_ONCE): Promise<{ read: number; filled: number }> {
 	const thin = index.thin(limit, keys);
-	let filled = 0;
-	// One at a time, and marked as tried before it is read: a page big enough to take the Worker down is then never asked for twice.
-	for (const { key, url, private: hidden } of thin) {
-		index.fill(key, null);
-		const page = await read(url, !hidden).catch(() => null);
-		if (page?.text) { index.fill(key, page); filled++; }
-	}
+	// Every one is marked as tried before any is read: a page big enough to take the Worker down is then never asked for twice.
+	for (const { key } of thin) index.fill(key, null);
+	let filled = 0, next = 0;
+	const worker = async () => {
+		while (next < thin.length) {
+			const { key, url, private: hidden } = thin[next++];
+			const page = await read(url, !hidden).catch(() => null);
+			if (page?.text) { index.fill(key, page); filled++; }
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(Math.max(atOnce, 1), thin.length) }, worker));
 	return { read: thin.length, filled };
 }
 

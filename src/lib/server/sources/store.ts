@@ -14,7 +14,7 @@ import { readableMarkdown } from '../net/fetch-page';
 import { alike, embedPending, EMBED_MODEL, imageWords, readPending, similar, EMBED_USAGE, READ_BATCH, READ_BATCH_MOST, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type EmbedUsage, type ReadUsage, type SimilarOptions } from './embed';
 import { keepPending, type KeptPicture } from './pictures';
 import { SourceIndex, type SearchOptions, type SearchResult, type SourceHit, type StoredDocument, type StoredRecord } from './index';
-import { readPageText } from './page';
+import { readPageText, renderedPage } from './page';
 import { isTweetUrl, tweetWords } from '../../post-words';
 import { recoverPending } from './recover';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
@@ -40,6 +40,9 @@ export interface SourceStoreEnv extends EmbedEnv {
 	STATE?: R2Bucket;
 	/** `true` where the cache keeps itself in sync (production). */
 	SOURCES_SYNC?: string;
+	/** Cloudflare's browser, for pages our own fetch can't read (`renderedPage`). */
+	CLOUDFLARE_ACCOUNT_ID?: string;
+	CLOUDFLARE_API_TOKEN?: string;
 	[key: string]: unknown;
 }
 
@@ -723,7 +726,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		const had = await shared?.page(url);
 		// A post on X read before its words were looked for kept only the page's frame: read it again.
 		if (had && !(isTweetUrl(url) && !tweetWords(had.text))) return had;
-		const page = await readPageText(url);
+		const page = await readPageText(url, undefined, renderedPage(this.env));
 		if (page?.text && shared) await shared.keepPage(url, page);
 		return page;
 	}
