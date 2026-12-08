@@ -14,7 +14,7 @@
 import { viewImage } from '../net/view-image';
 import type { Commons } from '../commons';
 import { LIKE_SEEDS_MAX, type LikeSeed } from '../../table-feed';
-import { READ_MARK, pictureKey, type SourceHit, type SourceIndex } from './index';
+import { READ_MARK, ftsTerms, pictureKey, type SourceHit, type SourceIndex } from './index';
 import { FETCH_AT_ONCE, PictureGone, fetchPictureBytes, inTurn, keepPicture, type PictureBucket, type PictureEnv } from './pictures';
 import type { Coop } from '../coop';
 import { ownAddress } from './uploads';
@@ -453,9 +453,11 @@ export async function similar(index: SourceIndex, env: EmbedEnv, options: Simila
 		not = document.key;
 		vector = (options.what === 'image' ? index.vectorOf(document.key, 'image') : undefined) ?? index.vectorOf(document.key, 'text') ?? index.vectorOf(document.key, 'image');
 	} else if (env.AI && !env.COOP && options.image) {
-		[vector] = await run(env, { messages: [[{ role: 'user', content: [{ type: 'image_url', image_url: { url: await picture(env, options.image, index) } }] }]] });
+		const url = options.image;
+		vector = await asked(index, env, `image ${url}`, async () => (await run(env, { messages: [[{ role: 'user', content: [{ type: 'image_url', image_url: { url: await picture(env, url, index) } }] }]] }))[0]);
 	} else if (env.AI && options.query?.trim()) {
-		[vector] = await run(env, { input: [asQuery(options.query.trim().slice(0, QUERY_CHARS))] });
+		const words = asQuery(options.query.trim().slice(0, QUERY_CHARS));
+		vector = await asked(index, env, `words ${words}`, async () => (await run(env, { input: [words] }))[0]);
 	}
 	if (!vector) return [];
 	// More than asked for, since some may be private to this reader or from another source.
@@ -466,6 +468,24 @@ export async function similar(index: SourceIndex, env: EmbedEnv, options: Simila
 		.slice(0, limit)
 		.map((hit) => ({ ...hit, score: Math.round((scores.get(hit.key) ?? 0) * 1000) / 1000 }));
 }
+
+/**
+ * A question's vector, made once: kept in the person's own copy by a hash of the model and what was
+ * asked, so selecting the same sticky or picture again finds its likes without waiting on a model.
+ */
+async function asked(index: SourceIndex, env: EmbedEnv, what: string, make: () => Promise<ArrayLike<number> | undefined>): Promise<ArrayLike<number> | undefined> {
+	const hash = await askedHash(`${embedding(env).join(' ')}\n${what}`);
+	const had = index.askedVector(hash);
+	if (had) return had;
+	const made = await make();
+	if (made?.length) index.keepAsked(hash, made);
+	return made;
+}
+/** Whether a question's vector is kept already. */
+export async function askedBefore(index: SourceIndex, env: EmbedEnv, words: string): Promise<boolean> {
+	return !!index.askedVector(await askedHash(`${embedding(env).join(' ')}\nwords ${asQuery(words.trim().slice(0, QUERY_CHARS))}`));
+}
+const askedHash = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 export interface AlikeOptions { owner: boolean; seeds: LikeSeed[]; limit?: number }
 
@@ -506,6 +526,17 @@ export async function alike(index: SourceIndex, env: EmbedEnv, options: AlikeOpt
 		if (onpart && open > 0) void Promise.resolve().then(() => onpart(fuse(sofar))).catch(() => {});
 		return list;
 	};
+	// While the model is asked about words it hasn't seen before, what shares those words (`search`, which needs no model)
+	// is passed on at once, to look at until what is like them in meaning takes its place.
+	const plain = seeds.filter((seed) => !seed.picture && ftsTerms(seed.words ?? '').length && !(seed.url && index.get(seed.url, { owner, limit: 1 })));
+	const sharing = plain.map((seed) => index.search({ owner, query: seed.words, limit: 12 }).hits).filter((hits) => hits.length);
+	if (onpart && sharing.length) {
+		const waiting = (await Promise.all(plain.map((seed) => askedBefore(index, env, seed.words!)))).some((had) => !had);
+		if (waiting) {
+			const said = fuse(sharing);
+			if (said.length) void Promise.resolve().then(() => onpart(said)).catch(() => {});
+		}
+	}
 	let reads = 0;
 	const lists = (await Promise.all(seeds.map(async (seed) => {
 		if (seed.picture) {

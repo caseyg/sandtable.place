@@ -189,6 +189,66 @@ describe('likeness between saved things', () => {
 		expect(one).toEqual([]);
 	});
 
+	test('words asked about once need no model the next time, and are answered by the words they share at once the first time', async () => {
+		const index = memoryIndex();
+		index.upsert([
+			document({ id: 'tea', title: 'On kettles', text: 'How a kettle makes tea.' }),
+			document({ id: 'boat', title: 'Sailing', text: 'A boat with a sail.' })
+		], '2026-11-27T12:00:00.000Z');
+		const calls: { model: string; texts: number; dimensions: number }[] = [];
+		const env = { AI: fakeAI(calls) };
+		await embedPending(index, env);
+		calls.length = 0;
+		const parts: string[][] = [];
+		const first = await alike(index, env, { owner: true, seeds: [{ words: 'a sail at sea' }], limit: 2 }, (hits) => void parts.push(hits.map((hit) => hit.key)));
+		expect(first[0].key).toBe('readwise:boat');
+		// Before the model answered, what shares the words.
+		expect(parts[0]).toEqual(['readwise:boat']);
+		expect(calls).toHaveLength(1);
+		parts.length = 0;
+		const again = await alike(index, env, { owner: true, seeds: [{ words: 'a sail at sea' }], limit: 2 }, (hits) => void parts.push(hits.map((hit) => hit.key)));
+		expect(again).toEqual(first);
+		expect(calls).toHaveLength(1);
+		expect(parts).toEqual([]);
+		// The model changing forgets what was asked.
+		index.forgetLikeness();
+		expect(await similar(index, env, { owner: true, query: 'a sail at sea' })).toEqual([]);
+	});
+
+	test('vectors held in memory find the same as reading every one, as they are saved, replaced and removed', async () => {
+		const index = memoryIndex();
+		const random = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+		const next = random(7);
+		const vector = (size = 64) => Array.from({ length: size }, next);
+		const query = vector();
+		// Read from the database, as before memory held them: the whole table compared, the best of each document's vectors.
+		const read = (what?: 'text' | 'image') => {
+			const held = index as unknown as { memory: { tooMany: boolean }; remembered: boolean };
+			held.memory.tooMany = true;
+			held.remembered = true;
+			const found = index.nearest(query, { what, limit: 10 });
+			index.forgetMemory();
+			return found;
+		};
+		for (let at = 0; at < 300; at++) index.saveVector(`readwise:${at}`, at % 3 ? 'text' : 'image', vector());
+		expect(index.nearest(query, { limit: 10 })).toEqual(read());
+		expect(index.nearest(query, { what: 'image', limit: 10 })).toEqual(read('image'));
+		// Held from the first question on: saving more, replacing and removing keep it in step.
+		index.nearest(query);
+		index.saveVector('readwise:new', 'text', query);
+		index.saveVector('readwise:5', 'text', query.map((value) => value * 0.9 + 0.01));
+		index.upsert([document({ id: '7' })]);
+		index.saveVector('readwise:7', 'text', query);
+		const held = index.nearest(query, { limit: 10 });
+		expect(held.slice(0, 2).map((hit) => hit.key).sort()).toEqual(['readwise:7', 'readwise:new']);
+		expect(held[2].key).toBe('readwise:5');
+		index.remove('readwise', ['7']);
+		const after = index.nearest(query, { limit: 10 });
+		expect(after.map((hit) => hit.key)).not.toContain('readwise:7');
+		// The same order and scores as reading the database.
+		expect(read()).toEqual(after);
+	});
+
 	test('a picture finds what reads like the words in it, as well as what looks like it', async () => {
 		const index = memoryIndex(), reads: string[] = [];
 		index.upsert([document({ id: 'moss', title: 'Moss', text: 'A garden of moss.' }), document({ id: 'boat', title: 'Sailing', text: 'A boat with a sail.' })], '2026-11-27T12:00:00.000Z');
