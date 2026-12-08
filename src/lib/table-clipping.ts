@@ -367,12 +367,40 @@ export const CLIP_LAYOUT_IN_PAGE = String.raw`async function clipLayout(mark, fr
 		if (typeof element.checkVisibility === 'function' && !element.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
 		const words = needle(element.textContent || '');
 		if (words.length < 2) continue;
-		const range = document.createRange();
-		range.selectNodeContents(element);
-		const box = range.getBoundingClientRect();
-		if (box.width < 1 || box.height < 1) continue;
+		// Its lines: the boxes of its text, gathered by height, as CLIP_IN_PAGE gathers them.
+		const boxes = [];
+		const inside = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+		for (let node = inside.nextNode(); node; node = inside.nextNode()) {
+			const part = document.createRange();
+			part.selectNodeContents(node);
+			for (const rect of Array.from(part.getClientRects()))
+				if (rect.width > 0.5 && rect.height > 0.5) boxes.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+		}
+		if (!boxes.length) continue;
+		boxes.sort((a, b) => a.top - b.top || a.left - b.left);
+		const lines = [];
+		for (const box of boxes) {
+			const line = lines[lines.length - 1];
+			const middle = (box.top + box.bottom) / 2;
+			if (line && middle > line.top && middle < line.bottom) {
+				line.left = Math.min(line.left, box.left);
+				line.right = Math.max(line.right, box.right);
+				line.top = Math.min(line.top, box.top);
+				line.bottom = Math.max(line.bottom, box.bottom);
+			} else lines.push({ ...box });
+		}
+		const left = Math.min(...lines.map((line) => line.left)), right = Math.max(...lines.map((line) => line.right));
+		const first = lines[0], last = lines[lines.length - 1];
 		const em = parseFloat(getComputedStyle(element).fontSize) || 16;
-		blocks.push({ t: words, x: Math.round(box.left - origin.left), y: Math.round(box.top - origin.top), w: Math.round(box.width), h: Math.round(box.height), em: Math.round(em) });
+		const block = { t: words, x: Math.round(left - origin.left), y: Math.round(first.top - origin.top), w: Math.round(right - left), h: Math.round(last.bottom - first.top), em: Math.round(em) };
+		// Where the first line starts and the last ends, and where they meet the lines beside them, so a cut can take the shape of a selection.
+		if (lines.length > 1) {
+			block.fl = Math.round(first.left - origin.left);
+			block.fb = Math.round((first.bottom + lines[1].top) / 2 - origin.top);
+			block.lr = Math.round(last.right - origin.left);
+			block.lt = Math.round((lines[lines.length - 2].bottom + last.top) / 2 - origin.top);
+		}
+		blocks.push(block);
 	}
 	const out = document.createElement('script');
 	out.type = 'application/json';

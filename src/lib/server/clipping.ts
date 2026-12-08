@@ -5,6 +5,7 @@
  * leaves is what the screenshot is of.
  */
 import { CLIP_LAYOUT_MARK, CLIP_MARK, CLIP_MAX_TEXT, CLIP_SCALE, CLIP_VERSION, CLIP_VIEWPORT, clipLayoutScript, clipPage, clipScript, clipWords, pngSize } from '../table-clipping';
+import { shapePng, type SelectionShape } from './png-shape';
 import { addressHash, FULL_MAX_HEIGHT, ScreenshotError, screenshotTarget, type ScreenshotEnvironment } from './screenshot';
 
 /**
@@ -135,7 +136,11 @@ async function keep(env: ScreenshotEnvironment, page: string, text: string, imag
 export const PAGE_PART = FULL_MAX_HEIGHT / CLIP_SCALE;
 
 /** A paragraph-like block of a page as `CLIP_LAYOUT_IN_PAGE` measured it: its folded words and its box, in CSS pixels. */
-export interface LaidBlock { t: string; x: number; y: number; w: number; h: number; em: number }
+export interface LaidBlock {
+	t: string; x: number; y: number; w: number; h: number; em: number;
+	/** For a block of more than one line: where its first line starts and meets the next, and where its last line ends and meets the one before. */
+	fl?: number; fb?: number; lr?: number; lt?: number;
+}
 export interface PageLayout { width: number; height: number; blocks: LaidBlock[] }
 
 /** The measurements `CLIP_LAYOUT_IN_PAGE` left in a page's markup, or null. */
@@ -167,14 +172,24 @@ export function blockOf(layout: PageLayout, text: string): LaidBlock | null {
  * margin of the page's own ground around it, as a selection would show it. Null when the block
  * isn't wholly in that part.
  */
-export function cutOf(block: LaidBlock, layout: Pick<PageLayout, 'width'>, part: number): { left: number; top: number; width: number; height: number } | null {
+export function cutOf(block: LaidBlock, layout: Pick<PageLayout, 'width'>, part: number): ({ left: number; top: number; width: number; height: number } & { shape?: SelectionShape }) | null {
 	const padX = Math.round(block.em * 0.6), padY = Math.round(block.em * 0.5);
 	const top = Math.max(0, block.y - padY), bottom = block.y + block.h + padY;
 	const from = part * PAGE_PART;
 	if (top < from || bottom > from + PAGE_PART) return null;
 	const left = Math.max(0, block.x - padX), right = Math.min(Math.max(layout.width, CLIP_VIEWPORT), block.x + block.w + padX);
 	if (right - left < 4 || bottom - top < 4) return null;
-	return { left: left * CLIP_SCALE, top: (top - from) * CLIP_SCALE, width: (right - left) * CLIP_SCALE, height: (bottom - top) * CLIP_SCALE };
+	const cut = { left: left * CLIP_SCALE, top: (top - from) * CLIP_SCALE, width: (right - left) * CLIP_SCALE, height: (bottom - top) * CLIP_SCALE };
+	// Lines that start and end where their words do: the first from its first word, the last to its last.
+	const lined = block.fl !== undefined && block.fb !== undefined && block.lr !== undefined && block.lt !== undefined;
+	if (!lined) return cut;
+	const shape = {
+		firstLeft: Math.max(0, block.fl! - padX - left) * CLIP_SCALE,
+		firstBottom: (block.fb! - top) * CLIP_SCALE,
+		lastRight: Math.min(right - left, block.lr! + padX - left) * CLIP_SCALE,
+		lastTop: (block.lt! - top) * CLIP_SCALE
+	};
+	return { ...cut, shape };
 }
 
 /** What Browser Rendering is asked for to photograph one part of a page and measure it. */
@@ -259,7 +274,9 @@ async function cutFromPage(env: ScreenshotEnvironment, page: string, text: strin
 	if (!there || !cut) return null;
 	const stored = await env.SCREENSHOTS.get(`${there.key}.png`);
 	if (!stored) return null;
-	const image = await (await env.IMAGES.input(stored.body).transform({ trim: cut }).output({ format: 'image/png' })).response().arrayBuffer();
+	const { shape, ...trim } = cut;
+	const rectangle = await (await env.IMAGES.input(stored.body).transform({ trim }).output({ format: 'image/png' })).response().arrayBuffer();
+	const image = shape ? await shapePng(rectangle, shape) : rectangle;
 	const size = pngSize(image);
 	return size ? keep(env, page, text, image, size) : null;
 }

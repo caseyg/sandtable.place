@@ -308,3 +308,25 @@ describe('cutting clippings from one photograph of their page', () => {
 		expect(await clipping(env, 'https://example.com/b', paragraph, { fetcher })).toMatchObject({ width: 300, height: 60 });
 	});
 });
+
+describe('a cut in the shape of a selection', () => {
+	test('a block of several lines takes its first line’s start and last line’s end', () => {
+		const block = { t: 'x', x: 24, y: 600, w: 420, h: 120, em: 16, fl: 80, fb: 640, lr: 200, lt: 680 };
+		const cut = cutOf(block, { width: 480 }, 0)!;
+		expect(cut.shape).toEqual({ firstLeft: (80 - 10 - 14) * 2, firstBottom: (640 - 592) * 2, lastRight: (200 + 10 - 14) * 2, lastTop: (680 - 592) * 2 });
+		expect(cutOf({ ...block, fl: undefined }, { width: 480 }, 0)!.shape).toBeUndefined();
+	});
+
+	test('clears the corners outside the shape and keeps the rest', async () => {
+		const { readPng, writePng, shapePng } = await import('../src/lib/server/png-shape');
+		const width = 10, height = 6;
+		const rgba = new Uint8Array(width * height * 4).map((_, at) => (at % 4 === 3 ? 255 : (at * 7) % 251));
+		const png = await writePng({ width, height, rgba });
+		expect(await readPng(png)).toEqual({ width, height, rgba });
+		const shaped = (await readPng(await shapePng(png.buffer as ArrayBuffer, { firstLeft: 3, firstBottom: 2, lastRight: 7, lastTop: 4 })))!;
+		const alpha = (x: number, y: number) => shaped.rgba[(y * width + x) * 4 + 3];
+		expect([alpha(0, 0), alpha(2, 1), alpha(3, 0), alpha(0, 2)]).toEqual([0, 0, 255, 255]);
+		expect([alpha(9, 5), alpha(7, 4), alpha(6, 5), alpha(9, 3)]).toEqual([0, 0, 255, 255]);
+		expect(shaped.rgba[(3 * width + 5) * 4]).toBe(rgba[(3 * width + 5) * 4]);
+	});
+});
