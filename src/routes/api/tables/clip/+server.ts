@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 		if (!kept) {
 			if (!signedIn) return failure('No clipping of those words has been taken.', 404);
 			try { publicUrl(target.page.replace(/^http:/, 'https:')); } catch { return failure('Only public pages can be clipped.', 400); }
-			kept = await clipping(env, target.page, target.text, { refresh });
+			kept = await clipping(env, target.page, target.text, { refresh, waitUntil: (work) => (platform as { ctx?: ExecutionContext } | undefined)?.ctx?.waitUntil(work) });
 		}
 		const stored = await env.SCREENSHOTS?.get(kept.key);
 		if (!stored) return failure('No clipping of those words has been taken.', 404);

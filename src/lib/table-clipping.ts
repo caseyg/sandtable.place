@@ -25,6 +25,11 @@ const squash = (text: string) => text.replace(/­/g, '').replace(/\s+/g, ' ').tr
 export const canClip = (block: Pick<Block, 'kind' | 'excerpt' | 'image'> & { url?: string }) => block.kind === 'quote' && !!block.excerpt?.trim() && !block.image && !block.url?.startsWith('/tables/');
 export const isClipping = (block: Pick<Block, 'kind' | 'excerpt' | 'image' | 'form'>) => block.form === 'clip' && canClip(block);
 
+/** A quote as it is set down from a page: as a clipping, wherever it can be one. Its words stay with it, and show instead if the clipping can't be taken. */
+export function clippedByDefault(block: Block): Block {
+	return block.form || !canClip(block) ? block : { ...block, form: 'clip' };
+}
+
 /** The page a quote's words are on, without the passage its address points at: a site path or a whole address. */
 export function clipPage(url: string): string {
 	return url.replace(/#.*$/s, '');
@@ -326,6 +331,101 @@ export const CLIP_IN_PAGE = String.raw`async function clipInPage(passage, mark, 
 	root.appendChild(marker);
 	return box;
 }`;
+
+/**
+ * How the words lie on a page, for clipping many passages from one photograph of it
+ * (`src/lib/server/clipping.ts`). Run in the page (`clipLayoutScript`): it fetches the pictures that
+ * wait to be scrolled to in the part to be photographed (`from` to `to`, in CSS pixels), lets type
+ * and pictures arrive, takes away the bars that stay put as the page scrolls, and then measures
+ * every paragraph-like block: its words folded as `CLIP_IN_PAGE` folds them (`clipWords`), and the
+ * box its text takes up on the page. The measurements are left in the page as JSON (`#mark`), so
+ * they come back with its markup.
+ */
+export const CLIP_LAYOUT_IN_PAGE = String.raw`async function clipLayout(mark, from, to) {
+	const fold = (char) => (char === '‘' || char === '’' ? "'" : char === '“' || char === '”' ? '"' : char === '–' || char === '—' ? '-' : char.toLowerCase());
+	const skipped = (char) => /\s/.test(char) || char === '­' || char === '​' || char === '﻿';
+	const needle = (text) => { let found = ''; for (const char of text) if (!skipped(char)) found += fold(char); return found; };
+	const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+	const root = document.documentElement;
+	if (!document.body) return;
+	root.style.setProperty('scroll-behavior', 'auto', 'important');
+	// Pictures that wait to be scrolled to are fetched now, and the part photographed is walked through once, so the words have stopped moving before they are measured.
+	for (const img of Array.from(document.images)) if (img.loading === 'lazy') img.loading = 'eager';
+	for (let y = from; y < Math.min(to, root.scrollHeight); y += innerHeight) { scrollTo(0, y); await wait(50); }
+	scrollTo(0, from);
+	const pending = Array.from(document.images).filter((img) => !img.complete).map((img) => new Promise((done) => { img.addEventListener('load', done); img.addEventListener('error', done); }));
+	await Promise.race([Promise.all([document.fonts ? document.fonts.ready : null, ...pending]), wait(1500)]);
+	// Bars that stay put as the page scrolls would sit over the words: they are left out.
+	for (const element of Array.from(document.querySelectorAll('body *'))) {
+		const position = getComputedStyle(element).position;
+		if (position === 'fixed' || position === 'sticky') element.style.setProperty('display', 'none', 'important');
+	}
+	await wait(250);
+	const origin = root.getBoundingClientRect();
+	const blocks = [];
+	for (const element of Array.from(document.querySelectorAll('p, li, blockquote, h1, h2, h3, h4, h5, h6, figcaption, dd, dt, pre, td'))) {
+		if (typeof element.checkVisibility === 'function' && !element.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
+		const words = needle(element.textContent || '');
+		if (words.length < 2) continue;
+		// Its lines: the boxes of its text, gathered by height, as CLIP_IN_PAGE gathers them.
+		const boxes = [];
+		const inside = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+		for (let node = inside.nextNode(); node; node = inside.nextNode()) {
+			const part = document.createRange();
+			part.selectNodeContents(node);
+			for (const rect of Array.from(part.getClientRects()))
+				if (rect.width > 0.5 && rect.height > 0.5) boxes.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+		}
+		if (!boxes.length) continue;
+		boxes.sort((a, b) => a.top - b.top || a.left - b.left);
+		const lines = [];
+		for (const box of boxes) {
+			const line = lines[lines.length - 1];
+			const middle = (box.top + box.bottom) / 2;
+			if (line && middle > line.top && middle < line.bottom) {
+				line.left = Math.min(line.left, box.left);
+				line.right = Math.max(line.right, box.right);
+				line.top = Math.min(line.top, box.top);
+				line.bottom = Math.max(line.bottom, box.bottom);
+			} else lines.push({ ...box });
+		}
+		const left = Math.min(...lines.map((line) => line.left)), right = Math.max(...lines.map((line) => line.right));
+		const first = lines[0], last = lines[lines.length - 1];
+		const em = parseFloat(getComputedStyle(element).fontSize) || 16;
+		const block = { t: words, x: Math.round(left - origin.left), y: Math.round(first.top - origin.top), w: Math.round(right - left), h: Math.round(last.bottom - first.top), em: Math.round(em) };
+		// Where the first line starts and the last ends, and where they meet the lines beside them, so a cut can take the shape of a selection.
+		if (lines.length > 1) {
+			block.fl = Math.round(first.left - origin.left);
+			block.fb = Math.round((first.bottom + lines[1].top) / 2 - origin.top);
+			block.lr = Math.round(last.right - origin.left);
+			block.lt = Math.round((lines[lines.length - 2].bottom + last.top) / 2 - origin.top);
+		}
+		blocks.push(block);
+	}
+	const out = document.createElement('script');
+	out.type = 'application/json';
+	out.id = mark;
+	out.textContent = JSON.stringify({ width: Math.max(root.scrollWidth, origin.width), height: Math.max(root.scrollHeight, origin.height), blocks }).replace(/</g, '\\u003c');
+	document.body.appendChild(out);
+}`;
+
+/** The id of the JSON `CLIP_LAYOUT_IN_PAGE` leaves. */
+export const CLIP_LAYOUT_MARK = 'table-clip-layout';
+
+/** `CLIP_LAYOUT_IN_PAGE` as a script for a page, measuring it and readying the part from `from` to `to` to be photographed. */
+export function clipLayoutScript(from: number, to: number): string {
+	return `void (${CLIP_LAYOUT_IN_PAGE})(${JSON.stringify(CLIP_LAYOUT_MARK)}, ${Math.round(from)}, ${Math.round(to)});`;
+}
+
+/** Words as `CLIP_IN_PAGE` and `CLIP_LAYOUT_IN_PAGE` match them: without spacing, lower case, curly quotes and dashes made plain. */
+export function clipWords(text: string): string {
+	let found = '';
+	for (const char of text) {
+		if (/\s/.test(char) || char === '\u00ad' || char === '\u200b' || char === '\ufeff') continue;
+		found += char === '\u2018' || char === '\u2019' ? "'" : char === '\u201c' || char === '\u201d' ? '"' : char === '\u2013' || char === '\u2014' ? '-' : char.toLowerCase();
+	}
+	return found;
+}
 
 /** `CLIP_IN_PAGE` as a script for a page: it finds the passage and leaves `#CLIP_MARK` around it. */
 export function clipScript(passage: string): string {

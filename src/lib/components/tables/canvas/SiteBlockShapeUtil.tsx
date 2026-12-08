@@ -217,7 +217,7 @@ function useFitToClipping(shape: SiteBlockShape, target: React.RefObject<HTMLDiv
 	useEffect(() => {
 		const root = target.current;
 		if (!fit || !root || editor.getIsReadonly()) return;
-		const settle = (size?: { w: number; h: number }) => {
+		const settle = (size?: { w: number; h: number; form?: '' }) => {
 			const current = editor.getShape<SiteBlockShape>(shape.id);
 			if (!current) return;
 			editor.run(() => editor.updateShape<SiteBlockShape>({ id: shape.id, type: BLOCK_SHAPE, meta: { ...current.meta, fitClip: false }, ...(size ? { props: size } : {}) }), { history: 'ignore' });
@@ -229,8 +229,8 @@ function useFitToClipping(shape: SiteBlockShape, target: React.RefObject<HTMLDiv
 		};
 		const picture = (event: Event) => (event.target instanceof HTMLImageElement && event.target.classList.contains('clipping-picture') ? event.target : null);
 		const onLoad = (event: Event) => { const img = picture(event); if (img) measure(img); };
-		// A clipping that can't be taken stays the quote it was, at the size a quote has.
-		const onError = (event: Event) => { if (picture(event)) settle(quoteSize(shape.props.excerpt)); };
+		// A clipping that can't be taken goes back to being the quote it was, at the size a quote has, so it isn't asked for again.
+		const onError = (event: Event) => { if (picture(event)) settle({ form: '', ...quoteSize(shape.props.excerpt) }); };
 		root.addEventListener('load', onLoad, true);
 		root.addEventListener('error', onError, true);
 		const held = root.querySelector<HTMLImageElement>('img.clipping-picture');

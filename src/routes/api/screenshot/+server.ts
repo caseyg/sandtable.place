@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
-import { cachedFullScreenshot, cachedScreenshot, captureScreenshot, copyWidth, fullScreenshot, fullScreenshotCopy, ScreenshotError, screenshotTarget, type ScreenshotEnvironment } from '$lib/server/screenshot';
-import { publicUrl } from '$lib/server/net/public-fetch';
+import { cachedFullScreenshot, cachedScreenshot, captureScreenshot, screenshotSize, copyWidth, fullScreenshot, fullScreenshotCopy, ScreenshotError, screenshotTarget, type ScreenshotEnvironment } from '$lib/server/screenshot';
+import { publicUrl, safePublicFetch } from '$lib/server/net/public-fetch';
 import { viewerOf } from '$lib/server/accounts/session';
 import { rateLimited } from '$lib/server/rate-limit';
 
@@ -15,7 +15,9 @@ const failure = (error: string, status = 500) => Response.json({ error }, { stat
  * A page's screenshot: `?url=` its first screen, `&full=1` the whole page top to bottom (what the
  * table's render puts on a table). Anyone is served a whole-page capture already kept; only
  * someone signed in has a new one taken, of public addresses only. `&w=` asks for a whole page's
- * lighter copy at about that width (`SCREENSHOT_COPIES`).
+ * lighter copy at about that width (`SCREENSHOT_COPIES`). `&full=1&size=1` answers only how big the
+ * whole-page capture is, or will probably be (`screenshotSize`), so its place can be drawn near
+ * that size while it is taken.
  */
 export const GET: RequestHandler = async ({ url, platform, request }) => {
 	const targetUrl = url.searchParams.get('url');
@@ -26,6 +28,15 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 	if (!normalizedUrl) return failure('Invalid URL', 400);
 
 	const env: ScreenshotEnvironment = platform?.env ?? {};
+	if (url.searchParams.has('full') && url.searchParams.has('size')) {
+		const signedIn = !!(await viewerOf(request, platform?.env).catch(() => null));
+		const kept = await cachedFullScreenshot(env, normalizedUrl);
+		if (kept) return Response.json({ w: kept.width, h: kept.height, guessed: false });
+		if (!signedIn) return failure('No screenshot of that page has been taken.', 404);
+		try { publicUrl(normalizedUrl); } catch { return failure('Only public https pages can be captured.', 400); }
+		const size = await screenshotSize(env, normalizedUrl, (address, init) => safePublicFetch(address, init));
+		return size ? Response.json(size, { headers: { 'cache-control': 'no-store' } }) : failure('That page’s size couldn’t be guessed.', 404);
+	}
 	if (url.searchParams.has('full')) {
 		try {
 			let kept = await cachedFullScreenshot(env, normalizedUrl);

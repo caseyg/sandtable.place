@@ -82,6 +82,13 @@
 	</div>
 </Story>
 
+<!-- A whole-page screenshot being taken: a browser window at the page's address, a camera at work in it, a bar along its top. -->
+<Story asChild name="Screenshot being taken">
+	<div class="tiles" style="background: #808080; padding: 24px">
+		<div class="tile" style="width: 240px; height: 338px"><BlockCard block={{ kind: 'image', url: 'https://www.robinsloan.com/lab/new-avenues/', title: 'Screenshot of New avenues', meta: 'Whole page · robinsloan.com' }} details={false} arriving /></div>
+	</div>
+</Story>
+
 <!-- With details hidden, as the owner can choose per block: no source line and no kind tile. -->
 <Story asChild name="Details hidden">
 	<div class="tiles">

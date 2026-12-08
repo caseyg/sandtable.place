@@ -269,7 +269,9 @@ export interface TableApi {
 	 * Gives a picture block its picture once made. With the picture's `size`, the block keeps its
 	 * width and takes the picture's proportions, moving what is under it down if it grows.
 	 */
-	setPicture(id: string, image: string, size?: { w: number; h: number }): void;
+	setPicture(id: string, image: string, size?: { w: number; h: number }, ease?: boolean): void;
+	/** Draws a place at a picture's proportions before the picture is here, easing to them. */
+	resizePlace(id: string, size: { w: number; h: number }): void;
 	/** Takes away places whose pictures never came (the drawing was stopped, or failed); an area left larger than what it still holds is fitted to it. */
 	dropPlaces(ids: string[]): void;
 	/**
@@ -725,17 +727,26 @@ function apiFor(editor: Editor): TableApi {
 				return next;
 			});
 		},
-		setPicture(id, image, size) {
+		setPicture(id, image, size, ease = false) {
 			const shape = shapeOf(editor, id);
 			if (shape && editor.isShapeOfType<SiteBlockShape>(shape, BLOCK_SHAPE)) {
 				// No stopping point: the picture belongs to the step that set its block down, so one undo takes both.
 				const h = size && size.w > 0 ? Math.max(40, Math.round((shape.props.w * size.h) / size.w)) : shape.props.h;
-				editor.run(() => {
-					editor.updateShape<SiteBlockShape>({ id: shape.id, type: BLOCK_SHAPE, props: { image, ...(h < shape.props.h ? { h } : {}) } });
-					if (h > shape.props.h + 1) growShape(editor, shape.id, h - shape.props.h);
-				});
+				if (ease) {
+					editor.updateShape<SiteBlockShape>({ id: shape.id, type: BLOCK_SHAPE, props: { image } });
+					easeHeight(editor, shape.id, h);
+				} else
+					editor.run(() => {
+						editor.updateShape<SiteBlockShape>({ id: shape.id, type: BLOCK_SHAPE, props: { image, ...(h < shape.props.h ? { h } : {}) } });
+						if (h > shape.props.h + 1) growShape(editor, shape.id, h - shape.props.h);
+					});
 			}
 			api.arriving([id], false);
+		},
+		resizePlace(id, size) {
+			const shape = shapeOf(editor, id);
+			if (!shape || !editor.isShapeOfType<SiteBlockShape>(shape, BLOCK_SHAPE) || shape.props.image || size.w <= 0) return;
+			easeHeight(editor, shape.id, Math.max(40, Math.round((shape.props.w * size.h) / size.w)));
 		},
 		setLiveStatus: (id, status) => setLiveStatus(id, status),
 		fillBlock(id, block, was) {
@@ -2293,4 +2304,31 @@ export function TableEditor({ document, editable, embedded = false, licenseKey, 
 
 	const snapshot = document ? ({ document } as unknown as TLEditorSnapshot) : undefined;
 	return <Tldraw hideUi options={OPTIONS} getShapeVisibility={mindDragVisibility} assets={assets} shapeUtils={shapeUtils} overlayUtils={overlayUtils} components={components} overrides={canvasCommandOverrides} snapshot={snapshot} licenseKey={licenseKey} onMount={onMount} />;
+}
+
+/** The easing running on each block's height: a newer one takes over from an older. */
+const easing = new Map<TLShapeId, number>();
+
+/**
+ * Eases a block's height to `to`, quickly at first and settling, moving what is under it down as it
+ * grows (`growShape`): a screenshot's place zooms to its picture's size rather than jumping.
+ */
+function easeHeight(editor: Editor, id: TLShapeId, to: number, ms = 700) {
+	const from = editor.getShape<SiteBlockShape>(id)?.props.h;
+	if (from === undefined || Math.abs(from - to) < 1) return;
+	const run = (easing.get(id) ?? 0) + 1;
+	easing.set(id, run);
+	const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const start = performance.now();
+	const step = (now: number) => {
+		const shape = editor.getShape<SiteBlockShape>(id);
+		if (!shape || easing.get(id) !== run) return;
+		const t = still ? 1 : Math.min(1, (now - start) / ms);
+		const h = Math.round(from + (to - from) * (1 - Math.pow(1 - t, 3)));
+		if (h > shape.props.h) growShape(editor, id, h - shape.props.h);
+		else if (h < shape.props.h) editor.updateShape<SiteBlockShape>({ id, type: BLOCK_SHAPE, props: { h } });
+		if (t < 1) requestAnimationFrame(step);
+		else easing.delete(id);
+	};
+	requestAnimationFrame(step);
 }

@@ -224,6 +224,31 @@ export async function fullScreenshot(env: ScreenshotEnvironment, normalizedUrl: 
 	return { key, ...size, bytes: image.byteLength, cached: false };
 }
 
+/**
+ * How tall a page probably is at `FULL_WIDTH`, from its markup alone, before a browser has drawn it:
+ * its words as lines of a reading column, its pictures, and a header and footer around them. Only a
+ * guess, so the screenshot's place on a table starts near the size its picture will be; never more
+ * than a capture is kept at (`FULL_MAX_HEIGHT`).
+ */
+export function guessPageHeight(html: string): number {
+	const body = html.replace(/<head[\s\S]*?<\/head>/i, '').replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' ');
+	const words = body.replace(/<[^>]+>/g, ' ').replace(/&[#\w]+;/g, ' ').replace(/\s+/g, ' ').trim().length;
+	const pictures = Math.min(40, (body.match(/<(img|picture|video|iframe)\b/gi) ?? []).length);
+	// About 80 characters to a 30-pixel line in a page's reading column; a picture takes about 400.
+	const guess = 900 + (words / 80) * 30 + pictures * 400;
+	return Math.round(Math.max(800, Math.min(FULL_MAX_HEIGHT, guess)));
+}
+
+/** A page's whole-page screenshot size: the kept capture's, or a guess from its markup (`guessPageHeight`); null when neither can be had. */
+export async function screenshotSize(env: ScreenshotEnvironment, normalizedUrl: string, fetcher: (url: string, init?: RequestInit) => Promise<Response>): Promise<{ w: number; h: number; guessed: boolean } | null> {
+	const kept = await cachedFullScreenshot(env, normalizedUrl);
+	if (kept) return { w: kept.width, h: kept.height, guessed: false };
+	const response = await fetcher(normalizedUrl, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(3000) }).catch(() => null);
+	if (!response?.ok || !/html/i.test(response.headers.get('content-type') ?? '')) return null;
+	const html = await response.text().catch(() => '');
+	return html ? { w: FULL_WIDTH, h: guessPageHeight(html), guessed: true } : null;
+}
+
 const copyKey = (key: string, width: number) => `${key.replace(/\.jpg$/, '')}.w${width}.jpg`;
 
 /** The copy width asked for by `&w=`: the narrowest kept copy at least that wide, or null for the capture itself. */

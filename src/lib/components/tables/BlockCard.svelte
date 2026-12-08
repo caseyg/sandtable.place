@@ -9,6 +9,8 @@
 	import SocialBlock from './SocialBlock.svelte';
 	import SourceCard from './SourceCard.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
+	import Spinner from '../ui/Spinner.svelte';
+	import Icon from '../ui/Icon.svelte';
 	import { isBareTweetTitle, isTweetUrl } from '$lib/post-words';
 
 	interface Props {
@@ -83,6 +85,11 @@
 	const image = $derived(failed ? undefined : sizedPicture(block.image, pictureWidth));
 	/** Waiting for its picture: only a tile, and only while it has none. */
 	const waiting = $derived(arriving && !image && layout === 'tile');
+	/** A whole-page screenshot on its way (`screenshotBlock`): drawn as a browser window, with a camera at work in it. */
+	const shooting = $derived(waiting && block.kind === 'image' && !!block.meta?.startsWith('Whole page'));
+	const shotHost = $derived.by(() => {
+		try { return new URL(block.url).host.replace(/^www\./, ''); } catch { return block.url; }
+	});
 	const tone = $derived(image || waiting ? 'picture' : 'text');
 	// The whole picture, set behind the window its crop leaves.
 	const placed = $derived(crop && image && layout === 'tile' ? cropPlacement(crop) : null);
@@ -113,7 +120,16 @@
 		</div>
 	{:else if waiting}
 		<!-- Its picture is still being made: a bar runs along its top, slowing as it goes, so the wait is seen to move. -->
-		<div class="media"><Skeleton label="{block.title}, on its way" /><span class="progress" aria-hidden="true"></span></div>
+		{#if shooting}
+			<!-- A screenshot being taken: a browser window at the page's address, a camera at work in it, and the bar along its top. -->
+			<div class="media shooting">
+				<div class="window" aria-hidden="true"><span class="dots"><i></i><i></i><i></i></span><span class="address">{shotHost}</span></div>
+				<div class="page"><Skeleton label="{block.title}, being taken" /><span class="progress" aria-hidden="true"></span></div>
+				<div class="camera" aria-hidden="true"><Icon name="camera" size={30} /><Spinner label="Taking the screenshot" size={64} /></div>
+			</div>
+		{:else}
+			<div class="media"><Skeleton label="{block.title}, on its way" /><span class="progress" aria-hidden="true"></span></div>
+		{/if}
 	{/if}
 	<!-- With details hidden a picture is only itself; text blocks keep their words. -->
 	{#if !bare && !waiting && !(image && !details && layout === 'tile')}
@@ -202,12 +218,96 @@
 		animation: progress 12s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
 	}
 
+	/* The browser window a screenshot is taken in: a bar of three dots and the page's address above a pale page. */
+	.media.shooting {
+		display: flex;
+		flex-direction: column;
+		border-radius: 10px;
+		overflow: hidden;
+		background: color-mix(in srgb, white 82%, transparent);
+		box-shadow: 0 1px 0 color-mix(in srgb, black 8%, transparent), 0 8px 24px -12px color-mix(in srgb, black 30%, transparent);
+		animation: window-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+	}
+
+	.window {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex: none;
+		block-size: 30px;
+		padding-inline: 10px;
+		background: color-mix(in srgb, white 94%, black);
+		border-block-end: 1px solid color-mix(in srgb, black 8%, transparent);
+	}
+
+	.dots {
+		display: flex;
+		gap: 5px;
+	}
+
+	.dots i {
+		inline-size: 9px;
+		block-size: 9px;
+		border-radius: 50%;
+		background: color-mix(in srgb, black 18%, transparent);
+	}
+
+	.address {
+		flex: 1;
+		min-inline-size: 0;
+		overflow: hidden;
+		padding: 3px 10px;
+		border-radius: 999px;
+		background: color-mix(in srgb, white 70%, transparent);
+		color: rgb(0 0 0 / 0.55);
+		font: 500 11px/1.2 var(--font-sans, system-ui);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.shooting .page {
+		position: relative;
+		flex: 1;
+	}
+
+	.shooting .page :global(.skeleton) {
+		position: absolute;
+		inset: 0;
+		background: transparent;
+	}
+
+	/* The camera sits where the eye goes first, a ring turning around it. */
+	.camera {
+		position: absolute;
+		inset-block-start: max(30px, 22%);
+		inset-inline: 0;
+		display: grid;
+		place-items: center;
+		/* Dark ink on the pale page; the ring turns in the colour of actions. */
+		color: rgb(0 0 0 / 0.45);
+		--border: rgb(0 0 0 / 0.1);
+		--text-secondary: var(--accent);
+		pointer-events: none;
+	}
+
+	.camera > :global(*) {
+		grid-area: 1 / 1;
+	}
+
+	@keyframes window-in {
+		from { opacity: 0; transform: scale(0.92); }
+	}
+
 	@keyframes progress {
 		from { transform: scaleX(0.04); }
 		to { transform: scaleX(0.94); }
 	}
 
 	@media (prefers-reduced-motion: reduce) {
+		.media.shooting {
+			animation: none;
+		}
+
 		.progress {
 			animation-duration: 0s;
 			transform: scaleX(0.5);
