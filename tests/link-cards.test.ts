@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { pageCard, unfurl } from '../src/lib/server/net/unfurl';
-import { cardBlock, pastedLinks, pictureLink } from '../src/lib/link-cards';
+import { cardBlock, pastedLinks, pictureLink, plainLink } from '../src/lib/link-cards';
 import { linkBlock } from '../src/lib/tables';
 
 describe('pageCard', () => {
@@ -36,6 +36,20 @@ describe('link cards', () => {
 		expect(block.title).toBe('example.com/post/1');
 		expect(cardBlock(block, { url: block.url, title: 'A post', site: 'Example', description: 'Words' })).toMatchObject({ title: 'A post', meta: 'Example', excerpt: 'Words', url: block.url, image: block.image });
 		expect(cardBlock(block, { url: block.url })).toBeNull();
+	});
+
+	test('a link from a page’s pieces shows the picture its page shares, as a saved page’s card does', () => {
+		const block = { ...linkBlock('https://agentskills.io/')!, title: 'Agent Skills' };
+		expect(plainLink(block)).toBe(true);
+		const card = cardBlock(block, { url: block.url, title: 'Agent Skills: a format for agents', site: 'Agent Skills', image: 'https://agentskills.io/og.png' });
+		expect(card).toMatchObject({ title: 'Agent Skills: a format for agents', meta: 'Agent Skills', image: 'https://agentskills.io/og.png' });
+		// A page with a picture but no title still gives its picture.
+		expect(cardBlock(block, { url: block.url, image: 'https://agentskills.io/og.png' })).toMatchObject({ title: 'Agent Skills', image: 'https://agentskills.io/og.png' });
+		// A picture chosen already (a card, a saved thing, a picture of its own) is left alone.
+		expect(cardBlock({ ...block, image: 'https://cdn.example.com/mine.jpg' }, { url: block.url, title: 'T', image: 'https://agentskills.io/og.png' })?.image).toBe('https://cdn.example.com/mine.jpg');
+		expect(plainLink({ ...block, form: 'card' })).toBe(false);
+		expect(plainLink({ ...block, ref: 'raindrop:1' })).toBe(false);
+		expect(plainLink({ ...block, kind: 'raindrop' })).toBe(false);
 	});
 
 	test('picture links, by their address', () => {

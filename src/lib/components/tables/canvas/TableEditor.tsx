@@ -82,7 +82,7 @@ import { AreaDropOverlayUtil, installAreaStacks, selectedAreaLayout, setAreaLayo
 import type { AreaLayout } from '$lib/table-stack';
 import { TableSelectionOverlayUtil, TableTextShapeUtil } from './TableTextShapeUtil';
 import { isMarkdownFile, looksLikeMarkdown, plainOutline } from '$lib/markdown-tree';
-import { cardBlock, linkCard, pastedLinks, pictureLink } from '$lib/link-cards';
+import { cardBlock, linkCard, pastedLinks, pictureLink, plainLink } from '$lib/link-cards';
 import { allBookmarks, bookmarkLines, firstBookmarks, bookmarkNodes, hasFolders, isBookmarkFile, mayBeBookmarkFile, readBookmarks, type Bookmark, type BookmarkFolder } from '$lib/bookmarks';
 import { copyOutline, writeCopy } from './copyOutline';
 import { markdownRich, richMarkdown, type RichDoc } from '$lib/voice-notes';
@@ -152,7 +152,8 @@ export interface TableApi {
 	 * from the one thing, or from an area put around several. `linkAs` says how they are joined: a
 	 * `piece` by a solid line (🔗 on it when the piece is a page linked to), something `alike` by a dashed one.
 	 */
-	addBlocks(blocks: Block[], at?: { x: number; y: number }, options?: { columns?: number; select?: boolean; near?: Block; page?: boolean; sizes?: ({ w: number; h: number } | null | undefined)[]; plain?: boolean; linkFrom?: string[]; linkAs?: LinkAs }): string[];
+	/** `cards`: plain links among them then take their page's title, line and picture (`fillLinkCards`). */
+	addBlocks(blocks: Block[], at?: { x: number; y: number }, options?: { columns?: number; select?: boolean; near?: Block; page?: boolean; sizes?: ({ w: number; h: number } | null | undefined)[]; plain?: boolean; linkFrom?: string[]; linkAs?: LinkAs; cards?: boolean }): string[];
 	/** The pages on the table, by id and address: every block that is a whole page, not a piece taken from one. */
 	pagesOnTable(): { id: string; url: string }[];
 	/**
@@ -478,7 +479,7 @@ function apiFor(editor: Editor): TableApi {
 	/** Who else is on the table, as last told, for after sync has cleared them (`sync`). */
 	let people: Record<string, Cursor> = {};
 	const api: TableApi = {
-		addBlocks(blocks, at, { columns = blocks.length, select = true, near, page = false, sizes, plain = false, linkFrom, linkAs } = {}) {
+		addBlocks(blocks, at, { columns = blocks.length, select = true, near, page = false, sizes, plain = false, linkFrom, linkAs, cards = false } = {}) {
 			if (!blocks.length) return [];
 			const dropped = at && (page ? at : editor.screenToPage(at));
 			const sized = (block: Block, index: number) => ({ ...blockProps(block), ...(sizes?.[index] ? { w: Math.max(40, Math.round(sizes[index]!.w)), h: Math.max(40, Math.round(sizes[index]!.h)) } : {}), ...(plain ? { hideMeta: true } : {}) });
@@ -514,6 +515,7 @@ function apiFor(editor: Editor): TableApi {
 			// A block set down out of sight is brought into view.
 			const added = editor.getShapePageBounds(ids[0]);
 			if (!attending(editor) && (!at || page) && added && !editor.getViewportPageBounds().contains(added)) editor.centerOnPoint(added.center, { animation: { duration: 220 } });
+			if (cards) void fillLinkCards(editor, ids);
 			return ids;
 		},
 		pagesOnTable() {
@@ -1879,14 +1881,24 @@ async function pasteLinks(editor: Editor, urls: string[], point?: { x: number; y
 		const block = linkBlockOf(url);
 		if (block) ids.push(...(api.addBlocks([block], undefined, { near: blocks[0] }) as TLShapeId[]));
 	}
+	await fillLinkCards(editor, ids);
+}
+
+/**
+ * Plain link blocks just set down take what their page says of itself (`/api/unfurl`): its title, the
+ * line about it, its site, and the picture it shares in place of a screenshot, so a link added from a
+ * page's pieces or pasted reads as a saved page's card does. Kept out of undo: undoing the adding
+ * takes the block away whole.
+ */
+async function fillLinkCards(editor: Editor, ids: TLShapeId[]): Promise<void> {
 	await Promise.all(ids.map(async (id) => {
 		const shape = editor.getShape<SiteBlockShape>(id);
-		if (!shape || shape.props.kind !== 'link' || !/^https?:/.test(shape.props.url)) return;
+		if (!shape || !plainLink(blockOf(shape.props))) return;
 		const block = cardBlock(blockOf(shape.props), (await linkCard(shape.props.url)) ?? { url: shape.props.url });
 		const now = editor.getShape<SiteBlockShape>(id);
 		// Changed meanwhile, by hand or by someone else: theirs stands.
-		if (!block || !now || now.props.url !== shape.props.url || now.props.title !== shape.props.title || now.props.excerpt !== shape.props.excerpt) return;
-		editor.run(() => editor.updateShape<SiteBlockShape>({ id, type: BLOCK_SHAPE, props: { title: block.title, meta: block.meta ?? '', excerpt: block.excerpt ?? '' }, meta: { ...now.meta, fit: true } }), { history: 'ignore' });
+		if (!block || !now || now.props.url !== shape.props.url || now.props.title !== shape.props.title || now.props.excerpt !== shape.props.excerpt || now.props.image !== shape.props.image) return;
+		editor.run(() => editor.updateShape<SiteBlockShape>({ id, type: BLOCK_SHAPE, props: { title: block.title, meta: block.meta ?? '', excerpt: block.excerpt ?? '', image: block.image ?? '' }, meta: { ...now.meta, fit: true } }), { history: 'ignore' });
 	}));
 }
 

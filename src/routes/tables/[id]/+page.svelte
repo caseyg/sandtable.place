@@ -301,7 +301,7 @@
 		// Opened from the quick-add ring: the first thing added goes where the table was tapped.
 		const at = addAt;
 		addAt = undefined;
-		api?.addBlocks(blocks, at, { near: source, select, ...(at ? { page: true } : {}), ...(from?.length ? { linkFrom: from, linkAs: as } : {}), ...(blocks.length > 1 ? { columns: Math.min(blocks.length, 4) } : {}) });
+		api?.addBlocks(blocks, at, { near: source, select, cards: true, ...(at ? { page: true } : {}), ...(from?.length ? { linkFrom: from, linkAs: as } : {}), ...(blocks.length > 1 ? { columns: Math.min(blocks.length, 4) } : {}) });
 		hold();
 	}
 

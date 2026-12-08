@@ -44,14 +44,26 @@ export function pastedLinks(text: string): string[] | null {
 	return links;
 }
 
-/** A plain link block with what its page says of itself. Null when the page said nothing new. */
+/** A screenshot the site takes of a page, as a plain link block starts out showing (`linkBlock`). */
+export const isScreenshotSrc = (image: string | undefined) => !image || image.startsWith('/api/screenshot?');
+
+/** A link block that is only an address yet: a plain link, not a card, a clipping or a saved thing, showing at most a screenshot. */
+export const plainLink = (block: Pick<Block, 'kind' | 'url' | 'image' | 'form' | 'ref'>) => block.kind === 'link' && !block.form && !block.ref && /^https?:\/\//i.test(block.url) && isScreenshotSrc(block.image);
+
+/**
+ * A plain link block with what its page says of itself: its title, the line about it, its site, and
+ * the picture it shares in place of a screenshot, as a saved page's card shows. Null when the page
+ * said nothing new.
+ */
 export function cardBlock(block: Block, card: LinkCard): Block | null {
-	if (block.kind !== 'link' || !card.title) return null;
+	if (block.kind !== 'link' || (!card.title && !card.image)) return null;
+	const picture = card.image && isScreenshotSrc(block.image) ? card.image : undefined;
 	return {
 		...block,
-		title: card.title,
+		...(card.title ? { title: card.title } : {}),
 		...(card.site ? { meta: card.site } : {}),
-		...(card.description ? { excerpt: card.description } : {})
+		...(card.description ? { excerpt: card.description } : {}),
+		...(picture ? { image: picture } : {})
 	};
 }
 
