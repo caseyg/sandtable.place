@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isTweetUrl, tweetPageText, tweetWords } from '../src/lib/post-words';
+import { isJunkTitle, isTweetUrl, tweetPageText, tweetWords } from '../src/lib/post-words';
 import { document, memoryIndex } from './helpers/sources';
 
 describe('the words of a post on X', () => {
@@ -53,5 +53,23 @@ describe('posts on X in search results', () => {
 		index.fill('raindrop:1', null);
 		index.migrate();
 		expect(index.thin(10)).toEqual([]);
+	});
+});
+
+describe('posts on X with a title that says nothing', () => {
+	test('a failed fetch’s "(400) address" title gives way to who wrote it', () => {
+		const index = memoryIndex();
+		const url = 'https://twitter.com/dvsch/status/1415781600839800';
+		index.upsert([document({ id: '1', source: 'raindrop', kind: 'link', title: `(400) ${url}`, url })]);
+		index.fill('raindrop:1', { text: tweetPageText({ title: 'Dan Sinker (@dvsch) on X', description: 'lol just unreal trolling at this point' })! });
+		const [hit] = index.search({ owner: true, query: 'trolling' }).hits;
+		expect(hit.title).toBe('Dan Sinker (@dvsch)');
+		expect(hit.excerpt).toBe('lol just unreal trolling at this point');
+	});
+
+	test('knows a title that is only an address or an error', () => {
+		expect(isJunkTitle('(400) https://twitter.com/a/status/1')).toBe(true);
+		expect(isJunkTitle('https://twitter.com/a/status/1')).toBe(true);
+		expect(isJunkTitle('Gary Chou (garychou)')).toBe(false);
 	});
 });

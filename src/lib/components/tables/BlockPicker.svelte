@@ -210,14 +210,14 @@
 	const sharedLeft = $derived(sharedGroups.flatMap((group) => left(group.rows)));
 	const tabs = $derived.by(() => {
 		const all = [
-			...(sourceKey && ((pieces && parts?.length !== 0) || shot || unread) ? [{ label: 'This page', value: 'page', icon: '✂️' }] : []),
+			...(sourceKey && ((pieces && parts?.length !== 0) || shot || unread) ? [{ label: 'Pieces', value: 'page', icon: '✂️' }] : []),
 			...(thingsKey && alike?.length !== 0 ? [{ label: 'Similar', value: 'similar', icon: '🧲' }] : []),
 			...(recent ? [{ label: 'Recent', value: 'recent', icon: '🗓️' }] : []),
 			...(mutual ? [{ label: 'Mutual', value: 'mutual', icon: '🤝' }] : []),
 			{ label: 'Search', value: 'site', icon: '🔎' }
 		];
-		// Four don't fit with their emoji, and words say more than emoji alone.
-		return all.length > 3 ? all.map(({ icon: _icon, ...tab }) => ({ ...tab, label: tab.value === 'page' ? 'Pieces' : tab.label })) : all;
+		// Every list reads the same way, emoji and word, however many there are: a row too long for the menu scrolls sideways.
+		return all;
 	});
 	/** A list longer than this gets a box to filter it. */
 	const SIFT_FROM = 5;
@@ -295,7 +295,7 @@
 </script>
 
 {#snippet tabList()}
-	<SegmentedPill segments={tabs} size="sm" label="Add from" value={showing} onValueChange={(value) => choose(value as Tab)} />
+	<div class="tab-row"><SegmentedPill segments={tabs} size="sm" label="Add from" value={showing} onValueChange={(value) => choose(value as Tab)} /></div>
 {/snippet}
 
 {#snippet lists()}
@@ -393,6 +393,17 @@
 		font-weight: var(--fw-semibold);
 	}
 
+	/* The lists to add from, on one line: when they don't all fit beside the menu's buttons, they scroll sideways. */
+	.tab-row {
+		min-width: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.tab-row::-webkit-scrollbar {
+		display: none;
+	}
+
 	.head-actions {
 		display: flex;
 		align-items: center;
@@ -461,5 +472,7 @@
 
 	.filters {
 		margin: var(--space-2) 0 var(--space-1);
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
 </style>
