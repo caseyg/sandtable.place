@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mount, unmount } from 'svelte';
 import { atom, BaseBoxShapeUtil, HTMLContainer, ImageShapeUtil, Vec, getCropBox, useEditor, useIsEditing, useValue, type Editor, type TLCropInfo, type TLImageShape, type TLShapeId, type RecordProps, type TLShape } from 'tldraw';
 import TableBlock from '../TableBlock.svelte';
+import { layScreenshotText, screenshotText } from './screenshotText';
+import { readableScreenshot } from './clipSelection';
 import TranscriptCard from '../TranscriptCard.svelte';
 import { blockState, liveProps } from './blockState.svelte';
 import { parseTranscript, readTranscriptState } from '$lib/transcript';
@@ -12,7 +14,7 @@ import { arrivalMeta, blockProps, blockSize, fitsToPost, type SiteBlockProps } f
 
 export { arrivalMeta, blockProps, blockSize, fitsToPost, type SiteBlockProps };
 import { quoteSize } from '$lib/table-pieces';
-import { copyWidthFor, hasCopies, SCREENSHOT_COPIES, sizedPicture } from '$lib/table-render';
+import { copyWidthFor, hasCopies, isFullScreenshot, SCREENSHOT_COPIES, sizedPicture } from '$lib/table-render';
 import { canClip, CLIP_SCALE, isClipping } from '$lib/table-clipping';
 import { cardSize, isCard } from '$lib/table-card';
 import { isSocialPiece, isSourcePost, socialSize } from '$lib/table-post-source';
@@ -332,6 +334,26 @@ function usePictureWidth(shape: SiteBlockShape): number | undefined {
 	return sized ? shown : undefined;
 }
 
+/** While a whole-page screenshot is opened, its words lie over it to be selected (`./screenshotText`). */
+function useScreenshotText(src: string | undefined, target: React.RefObject<HTMLDivElement | null>) {
+	useEffect(() => {
+		const media = target.current?.querySelector<HTMLElement>('.media');
+		const img = media?.querySelector<HTMLImageElement>('img');
+		if (!src || !media || !img) return;
+		let gone = false;
+		let take = layScreenshotText(media, img, null);
+		void screenshotText(src).then((text) => {
+			if (gone) return;
+			take();
+			take = text ? layScreenshotText(media, img, text) : () => {};
+		});
+		return () => {
+			gone = true;
+			take();
+		};
+	}, [src, target]);
+}
+
 /** Renders the design system's `BlockCard` (Svelte, inside `TableBlock`, which adds its tags) in the canvas, so a block looks the same everywhere. */
 function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 	const props = shape.props;
@@ -359,6 +381,8 @@ function BlockCardView({ shape }: { shape: SiteBlockShape }) {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [kind, url, title, meta, excerpt, image, icon, hideMeta, ref, form, quote, marked]);
 	useFitToClipping(shape, target);
+	const readable = useValue('screenshot words readable', () => readableScreenshot(editor)?.id === shape.id, [editor, shape.id]);
+	useScreenshotText(readable && isFullScreenshot(image) ? image : undefined, target);
 	// A crop changes with every move of its handles, so the card is told rather than drawn again.
 	useEffect(() => {
 		if (live.current) live.current.crop = crop;

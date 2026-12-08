@@ -11,10 +11,12 @@
 		fallback?: Snippet;
 		/** Shown as still being taken whatever the picture says: stories pass it. */
 		taking?: boolean;
+		/** No spinner while it is taken: in a list, the words simply give way to the picture when it is here. */
+		quiet?: boolean;
 		class?: string;
 	}
 
-	let { src, alt, fallback, taking = false, class: className = '' }: Props = $props();
+	let { src, alt, fallback, taking = false, quiet = false, class: className = '' }: Props = $props();
 
 	let loaded = $state<'waiting' | 'ready' | 'failed'>('waiting');
 	$effect(() => {
@@ -32,10 +34,10 @@
 <!-- A quote as its page prints it: a picture of the words, cut to their shape, and nothing around it. -->
 <figure class="clipping clipping--{arrived} {className}">
 	{#if arrived !== 'failed'}
-		<img class="clipping-picture" {src} {alt} decoding="async" draggable="false" use:held onload={() => (loaded = 'ready')} onerror={() => (loaded = 'failed')} />
+		<img class="clipping-picture" {src} {alt} loading="lazy" decoding="async" draggable="false" use:held onload={() => (loaded = 'ready')} onerror={() => (loaded = 'failed')} />
 	{/if}
 	{#if arrived !== 'ready' && fallback}<div class="clipping-words">{@render fallback()}</div>{/if}
-	{#if arrived === 'waiting'}<Spinner over label="Taking the clipping" class="clipping-taking" />{/if}
+	{#if arrived === 'waiting' && !quiet}<Spinner over label="Taking the clipping" class="clipping-taking" />{/if}
 </figure>
 
 <style>

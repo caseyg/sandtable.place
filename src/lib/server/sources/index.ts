@@ -8,7 +8,7 @@
  * owner (`ownerSources` in `access.ts`).
  */
 import type { ProgressFacts } from '../../live-progress';
-import { isTweetUrl, tweetWords } from '../../post-words';
+import { isBareTweetTitle, isTweetUrl, tweetAuthor, tweetWords } from '../../post-words';
 import { documentKey, type LooseHighlight, type SourceDocument, type SourceHighlight, type SyncState } from './types';
 import { VectorMemory } from './vector-memory';
 import { PASSAGE_CHARS, PASSAGES_FROM } from './passages';
@@ -914,9 +914,10 @@ export class SourceIndex {
 
 	/** A row as a result. Where things are kept and how they are tagged can name private places, so only the owner is told. */
 	private hit(row: Row, owner = true): SourceHit {
-		const excerpt = this.postWords(row) ?? (row.snip && !sameWords(row.title, row.snip) ? row.snip : row.summary ?? '').replace(/\s+/g, ' ').trim();
+		const post = this.post(row);
+		const excerpt = post?.words ?? (row.snip && !sameWords(row.title, row.snip) ? row.snip : row.summary ?? '').replace(/\s+/g, ' ').trim();
 		return {
-			key: row.key, source: row.source, id: row.id, kind: row.kind, title: row.title, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}),
+			key: row.key, source: row.source, id: row.id, kind: row.kind, title: post?.title ?? row.title, url: row.url, ...(row.open_url ? { openUrl: row.open_url } : {}),
 			...(row.created ? { date: row.created.slice(0, 10), saved: row.created } : {}), ...(row.site ? { site: row.site } : {}), ...(row.author ? { author: row.author } : {}),
 			...(excerpt ? { excerpt } : {}), ...(row.image ? { image: row.image } : {}), tags: owner ? json<string[]>(row.tags, []) : [], places: owner ? json<string[]>(row.places, []) : [],
 			private: !!row.private, ...(row.ref ? { ref: row.ref } : {}), highlights: row.highlight_count, length: row.length
@@ -927,10 +928,13 @@ export class SourceIndex {
 	 * What a post on X says, from the text kept for it or the words read from its picture: its
 	 * title only names who wrote it, so a list of them would say the same thing on every line.
 	 */
-	private postWords(row: Row): string | null {
+	private post(row: Row): { words?: string; title?: string } | null {
 		if (!isTweetUrl(row.url)) return null;
 		const body = this.sql.all<{ body: string | null }>('SELECT body FROM docs_fts WHERE rowid = ?', row.rowid)[0]?.body;
-		return tweetWords(row.summary, body, row.image ? this.imageText(row.image) : undefined);
+		const words = tweetWords(row.summary, body, row.image ? this.imageText(row.image) : undefined);
+		// A title that says nothing ("Twitter", or a failed fetch's "(400) https://…") gives way to who wrote it.
+		const who = isBareTweetTitle(row.title) ? tweetAuthor(row.summary, body) : null;
+		return { ...(words ? { words } : {}), ...(who ? { title: who } : {}) };
 	}
 
 	/**
