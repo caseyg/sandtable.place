@@ -14,7 +14,23 @@ const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 const quoted = (text: string) => tidy(text).replace(/^["“]+|["”]+$/g, '').trim();
 
 /** Titles that say nothing of a post but where it is. */
-export const isBareTweetTitle = (title: string | null | undefined): boolean => !title?.trim() || /^(?:twitter|x|x \(formerly twitter\)|post|tweet)$/i.test(title.trim());
+export const isBareTweetTitle = (title: string | null | undefined): boolean => !title?.trim() || /^(?:twitter|x|x \(formerly twitter\)|post|tweet)$/i.test(title.trim()) || isJunkTitle(title);
+
+/**
+ * A title that is only a failed fetch or an address: what a bookmarking service keeps when it couldn't
+ * read the page, such as Raindrop's "(400) https://twitter.com/…".
+ */
+export const isJunkTitle = (title: string | null | undefined): boolean => !!title && /^(?:\(\d{3}\)\s*)?(?:https?:\/\/\S+|\(\d{3}\))$/i.test(title.trim());
+
+/** Who wrote a post, as its page names them ("Gary Chou (@garychou)"), from the text kept for it. */
+export function tweetAuthor(...texts: (string | null | undefined)[]): string | null {
+	for (const text of texts) {
+		const match = text && /(?:^|[\s.])([^\s"“][^"“\n]{0,80}?) on (?:Twitter|X): ["“]/.exec(text);
+		const who = match?.[1].trim();
+		if (who && !/^someone$/i.test(who)) return who;
+	}
+	return null;
+}
 
 /**
  * A post's words as its page names them: `Name on X: "words" / X` (or `on Twitter:`), as the page's
