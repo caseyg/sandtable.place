@@ -36,6 +36,14 @@ export function provideSprout(editor: Editor, given: SproutActions): () => void 
 	};
 }
 
+/** A child of the node made as a tap on its "+" makes one, when mind map mode is on and it is a node: the next-node buttons' 📝. False when it isn't. */
+export function sproutGrow(editor: Editor, from: TLShapeId): boolean {
+	const given = actions.get(editor);
+	if (!given?.on() || !given.isNode(editor.getShape(from))) return false;
+	given.grow(from);
+	return true;
+}
+
 /** A drag of the handle under way: from which node, where the finger is (on the page), and the node it has snapped to. */
 interface Drag {
 	from: TLShapeId;

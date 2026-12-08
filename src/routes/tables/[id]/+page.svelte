@@ -35,7 +35,8 @@
 	import SimpleBar from '$lib/components/tables/SimpleBar.svelte';
 	import SimpleHalo from '$lib/components/tables/SimpleHalo.svelte';
 	import QuickAdd, { type QuickAddKind } from '$lib/components/tables/QuickAdd.svelte';
-	import { blockKey, isBlockKind, placedTest, type Block, type LinkAs, type Table, type TableSummary } from '$lib/tables';
+	import NextNodes, { type NextKind } from '$lib/components/tables/NextNodes.svelte';
+	import { blockKey, isBlockKind, linksOut, placedTest, type Block, type LinkAs, type Table, type TableSummary } from '$lib/tables';
 	import { VoiceNotes, type VoiceDrawer } from '$lib/voice-session.svelte';
 	import { canShareSound, SharedSound } from '$lib/shared-sound.svelte';
 	import { Call } from '$lib/call.svelte';
@@ -271,7 +272,7 @@
 
 	function showAdding(next: boolean) {
 		adding = next;
-		if (!next) addAt = undefined;
+		if (!next) addAt = nextFrom = undefined;
 		remember();
 	}
 
@@ -293,7 +294,9 @@
 	let sourceIds = $state<string[]>([]);
 	// The list the picker shows, the one it was asked aloud to open on, and the lines that can be added from it.
 	let pickerTab = $state<'page' | 'similar' | 'recent' | 'mutual' | 'site'>();
-	let prefer = $state<'page' | 'similar'>();
+	let prefer = $state<'page' | 'similar' | 'recent' | 'site'>();
+	/** Opened from a selected link's next-node buttons: what is added from Recent or Search is joined to that link too. */
+	let nextFrom: string[] | undefined;
 	let listed: { blocks: Block[]; busy: boolean } = { blocks: [], busy: false };
 
 	/** Adds from the picker, beside the block it was opened for. A voice note's additions leave the selection where it is. */
@@ -303,6 +306,7 @@
 		addAt = undefined;
 		// Quotes are set down as clippings of their page, their words kept as the backup.
 		blocks = blocks.map(clippedByDefault);
+		if (!from?.length && nextFrom?.length) from = nextFrom;
 		api?.addBlocks(blocks, at, { near: source, select, cards: true, ...(at ? { page: true } : {}), ...(from?.length ? { linkFrom: from, linkAs: as } : {}), ...(blocks.length > 1 ? { columns: Math.min(blocks.length, 4) } : {}) });
 		hold();
 	}
@@ -316,6 +320,7 @@
 	function quickPick(kind: QuickAddKind, typed?: string) {
 		const at = quickAt;
 		quickAt = null;
+		nextFrom = undefined;
 		if (!at || !api) return;
 		if (kind === 'text' || kind === 'note') return api.write(kind, at);
 		if (!canAdd) return;
@@ -326,6 +331,32 @@
 		if (typed !== undefined) pickerQuery = typed;
 		if (adding) picker?.focusSearch();
 		else add();
+	}
+
+	/** One of the next-node buttons: what it makes is joined to the link by a line. */
+	function nextPick(kind: NextKind) {
+		const id = api?.selectedIds()[0];
+		if (!api || !id) return;
+		if (kind === 'text' || kind === 'note') return api.writeNext(kind, id);
+		if (kind === 'screenshot') return void screenshot();
+		const tab = kind === 'pieces' ? 'page' : kind === 'search' ? 'site' : kind;
+		source = view.selected;
+		like = api.selectedThings();
+		likeIds = api.selectedIds();
+		sourceIds = likeIds.slice(0, 1);
+		nextFrom = sourceIds;
+		prefer = pickerTab = tab;
+		addAt = undefined;
+		held = selectedKey();
+		if (!adding) showAdding(true);
+		if (tab === 'site') {
+			try {
+				flushSync();
+				picker?.focusSearch();
+			} catch {
+				void tick().then(() => picker?.focusSearch());
+			}
+		}
 	}
 
 	/**
@@ -352,6 +383,7 @@
 		likeIds = ids;
 		sourceIds = source ? ids.slice(0, 1) : [];
 		prefer = undefined;
+		nextFrom = undefined;
 	}
 	// A selection being drawn out or walked through changes many times a second: the lists turn once it rests.
 	const selectionKey = $derived(view.selection.map((item) => item.id).join(' '));
@@ -1307,6 +1339,7 @@
 		likeIds = api?.selectedIds() ?? [];
 		sourceIds = source ? likeIds.slice(0, 1) : [];
 		prefer = undefined;
+		nextFrom = undefined;
 		if (turned) return;
 		showAdding(!adding);
 		// Opened to search (nothing selected to show pieces or the like of): the cursor goes to the search box.
@@ -1327,6 +1360,18 @@
 	const canLink = $derived(editable && !!session?.user && view.selection.some((item) => item.type === BLOCK_SHAPE));
 	const canShoot = $derived(editable && !!session?.user && canRender(view.selected));
 	let shooting = $state(false);
+	/** A link selected on its own (any block whose page can be opened) has the next-node buttons beside it. */
+	const nextLink = $derived(working && !history && !(simple && suggesting) && view.selection.length === 1 && !!view.selected && linksOut(view.selected) && !!view.selected.url && !view.crop ? view.selected : undefined);
+	const nextKinds = $derived.by<NextKind[]>(() => {
+		if (!nextLink) return [];
+		const kinds: NextKind[] = ['text', 'note'];
+		if (canAdd && nextLink.kind !== 'book') kinds.push('pieces');
+		if (canAdd && session?.mode === 'owner' && data.ai?.similar) kinds.push('similar');
+		if (canAdd) kinds.push('recent');
+		if (canAdd) kinds.push('search');
+		if (canShoot) kinds.push('screenshot');
+		return kinds;
+	});
 	// Which addresses are PDFs: one named `.pdf` is known at once, the rest are asked of the site once each.
 	let kinds = $state<Record<string, 'pdf' | 'page'>>({});
 	const isPdf = (block: Block | undefined) => !!block && (namesPdf(block.url) || kinds[block.url] === 'pdf');
@@ -1917,6 +1962,9 @@
 		{/if}
 		{#if working && bars !== 'none' && !simple}
 			<div class="dock dock--keys"><MindMapHelp active={view.mindMap} bind:open={mindKeys} /></div>
+		{/if}
+		{#if nextLink && !quickAt}
+			<NextNodes box={selectionBox} kinds={nextKinds} {shooting} onpick={nextPick} />
 		{/if}
 		{#if working && quickAt}
 			<QuickAdd at={quickAt} search={canAdd} recent={canAdd && !!recent} onpick={quickPick} onclose={() => (quickAt = null)} />
