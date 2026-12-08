@@ -141,6 +141,20 @@ export async function placePdfPages(run: RenderRun, block: RenderFrom | undefine
 /** What the site answers when asked to render an address for the table's Screenshot button. */
 export type RenderAnswer = { kind: 'page'; address: string; title: string; src: string; w: number; h: number } | { kind: 'pdf'; address: string; title: string };
 
+/**
+ * What the table page does for a screenshot still being taken: marks a block as waiting for its
+ * picture, gives it the picture once taken (fitting its height to it), or takes it away when none
+ * comes.
+ */
+export interface RenderWaiting {
+	arriving(ids: string[], on: boolean): void;
+	setPicture(id: string, src: string, size: { w: number; h: number }): void;
+	drop(ids: string[]): void;
+}
+
+/** The size a screenshot's place is given before its picture is here: a desktop page a little over two screens long. */
+export const SCREENSHOT_GUESS = { w: 1280, h: 1800 };
+
 /** Which of a PDF's pages the button puts on the table. */
 export type PdfPages = 'first' | 'all';
 /** The most pages "all pages" puts on a table: a longer PDF's rest is asked of the chat, by range. */
@@ -180,13 +194,35 @@ export type DrawPdf = (op: Extract<TableOp, { op: 'add_pdf_pages' }>, placed?: (
  * the block as soon as their places are known, and their pictures arrive after. Answers the ids
  * added, and how many of a PDF's pages were left off; throws with what to tell the person.
  */
-export async function renderBlock(run: RenderRun, block: RenderFrom & { url: string; title?: string }, ask: (address: string, title: string) => Promise<RenderAnswer>, pdf: DrawPdf, pages: PdfPages = 'first'): Promise<{ ids: string[]; left: number }> {
+export async function renderBlock(run: RenderRun, block: RenderFrom & { url: string; title?: string }, ask: (address: string, title: string) => Promise<RenderAnswer>, pdf: DrawPdf, pages: PdfPages = 'first', waiting?: RenderWaiting): Promise<{ ids: string[]; left: number }> {
 	const title = block.title && block.title !== block.url ? block.title : '';
-	const answer = await ask(block.url, title);
 	const join = async (to: string | undefined) => {
 		await run({ op: 'tidy' });
 		if (to) await run({ op: 'connect', links: [{ from: block.id, to }] });
 	};
+	// The screenshot's place is set down and joined at once, breathing until its picture is here
+	// (`RenderWaiting`), so the button answers the moment it is pressed. Not for what is plainly a PDF.
+	let spot: string | undefined;
+	if (waiting && !namesPdf(block.url)) {
+		const shown = screenshotBlock(block.url, title);
+		spot = idsOf((await run({ op: 'add_blocks', blocks: [{ ...shown, image: undefined }], sizes: [renderSize(SCREENSHOT_GUESS, SCREENSHOT_WIDE)], plain: true, columns: 1, at: beside(block, false) })).added)[0];
+		if (spot) {
+			waiting.arriving([spot], true);
+			await join(spot);
+		}
+	}
+	let answer: RenderAnswer;
+	try {
+		answer = await ask(block.url, title);
+	} catch (error) {
+		if (spot) waiting!.drop([spot]);
+		throw error;
+	}
+	if (spot && answer.kind === 'page') {
+		waiting!.setPicture(spot, answer.src, answer);
+		return { ids: [spot], left: 0 };
+	}
+	if (spot) waiting!.drop([spot]);
 	if (answer.kind === 'pdf') {
 		const name = answer.title || pdfName(answer.address);
 		const most = pages === 'all' ? PDF_PAGES_ALL : 1;

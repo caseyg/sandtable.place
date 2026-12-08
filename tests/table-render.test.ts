@@ -118,6 +118,29 @@ describe('rendering onto a table', () => {
 		expect(ran[2]).toEqual({ op: 'connect', links: [{ from: 'b1', to: 's1' }] });
 	});
 
+	test('pressed on a table, the screenshot’s place is set down and joined before the site is asked, and takes its picture after', async () => {
+		const ran: string[] = [], said: string[] = [];
+		const run = async (op: TableOp) => { ran.push(op.op); if (op.op === 'add_blocks') said.push(`place ${JSON.stringify(op.blocks[0].image ?? null)} ${op.sizes?.[0]?.h}`); return op.op === 'add_blocks' ? { added: ['s1'] } : {}; };
+		const waiting = { arriving: (ids: string[], on: boolean) => said.push(`${on ? 'waiting' : 'done'} ${ids}`), setPicture: (id: string, src: string, size: { w: number; h: number }) => said.push(`picture ${id} ${src} ${size.h}`), drop: (ids: string[]) => said.push(`drop ${ids}`) };
+		const ask = async (address: string, title: string): Promise<RenderAnswer> => { ran.push('ask'); return { kind: 'page', address, title, src: '/api/screenshot?url=x&full=1', w: 1280, h: 5400 }; };
+		expect(await renderBlock(run, link, ask, async () => ({}), 'first', waiting)).toEqual({ ids: ['s1'], left: 0 });
+		expect(ran).toEqual(['add_blocks', 'tidy', 'connect', 'ask']);
+		expect(said).toEqual(['place null 675', 'waiting s1', 'picture s1 /api/screenshot?url=x&full=1 5400']);
+		// A capture that fails, or an address that turns out to be a PDF, takes the waiting place away again.
+		said.length = 0;
+		const refused = async (): Promise<RenderAnswer> => { throw new Error('That page couldn’t be captured.'); };
+		expect(renderBlock(run, link, refused, async () => ({}), 'first', waiting)).rejects.toThrow('That page couldn’t be captured.');
+		await new Promise((done) => setTimeout(done, 0));
+		expect(said).toEqual(['place null 675', 'waiting s1', 'drop s1']);
+		said.length = 0;
+		await renderBlock(run, link, async (address) => ({ kind: 'pdf', address, title: '' }), async () => ({ added: [{ id: 'p1', page: 1 }], pages: 1 }), 'first', waiting);
+		expect(said).toEqual(['place null 675', 'waiting s1', 'drop s1']);
+		// What is plainly a PDF gets no screenshot's place at all.
+		said.length = 0;
+		await renderBlock(run, { ...link, url: 'https://example.com/a.pdf' }, async (address) => ({ kind: 'pdf', address, title: '' }), async () => ({ added: [{ id: 'p1', page: 1 }], pages: 1 }), 'first', waiting);
+		expect(said).toEqual([]);
+	});
+
 	test('the Screenshot button on a PDF sets its pages in a frame, and passes on what the site says', async () => {
 		const ran: TableOp[] = [], drew: Extract<TableOp, { op: 'add_pdf_pages' }>[] = [];
 		const ask = async (address: string): Promise<RenderAnswer> => ({ kind: 'pdf', address, title: '' });

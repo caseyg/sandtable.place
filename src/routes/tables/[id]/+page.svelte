@@ -29,7 +29,7 @@
 	import type { TableTool } from '$lib/components/tables/canvas/TableEditor';
 	import { blockPieces, pagePieces, pickPieces } from '$lib/table-pieces';
 	import { useClipContext } from '$lib/table-clipping';
-	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage } from '$lib/table-render';
+	import { PDF_PAGE_COPY, PDF_PAGES_ALL, PDF_PAGES_AT_ONCE, askKind, askRender, canRender, namesPdf, type DrawPdf, type PdfPages, pdfName, pdfPageBlock, pdfPageSrc, pdfPages, pdfSource, renderBlock, renderSize, type PdfStore, type RenderedPage, type RenderWaiting } from '$lib/table-render';
 	/** Sandtable has no wiki: no block's page is read through one. */
 	const wikiHref = () => null;
 	import SimpleBar from '$lib/components/tables/SimpleBar.svelte';
@@ -1360,7 +1360,8 @@
 				if (!result.ok) throw new Error(result.error);
 				return (result.result ?? {}) as Record<string, unknown>;
 			};
-			const { left } = await renderBlock(done, { ...item, url: item.url }, askRender, draw, pages);
+			const waiting: RenderWaiting = { arriving: (ids, on) => canvas.arriving(ids, on), setPicture: (id, src, size) => canvas.setPicture(id, src, size), drop: (ids) => canvas.dropPlaces(ids) };
+			const { left } = await renderBlock(done, { ...item, url: item.url }, askRender, draw, pages, waiting);
 			if (left) postError = `Its first ${PDF_PAGES_ALL} pages are on the table; ${left} more aren’t.`;
 		} catch (error) {
 			postError = String((error as Error)?.message ?? error).slice(0, 160);

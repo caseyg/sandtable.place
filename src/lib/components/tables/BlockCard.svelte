@@ -107,10 +107,13 @@
 <article class="block-card block-card--{layout} block-card--{tone} block-card--{block.kind} {className}" class:bare class:plain={!details} class:wordy class:said data-kind={block.kind}>
 	{#if image}
 		<div class="media" class:cropped={!!placed}>
+			<!-- Until the picture has come in, the place it fills breathes, rather than standing empty. -->
+			{#if !loaded && layout === 'tile'}<div class="under"><Skeleton label="{block.title}, loading" /></div>{/if}
 			<img src={image} alt="" loading="lazy" decoding="async" draggable="false" class:loaded style:width={placed?.width} style:height={placed?.height} style:left={placed?.left} style:top={placed?.top} use:arrive onload={() => (loaded = true)} onerror={() => (failed = true)} />
 		</div>
 	{:else if waiting}
-		<div class="media"><Skeleton label="{block.title}, on its way" /></div>
+		<!-- Its picture is still being made: a bar runs along its top, slowing as it goes, so the wait is seen to move. -->
+		<div class="media"><Skeleton label="{block.title}, on its way" /><span class="progress" aria-hidden="true"></span></div>
 	{/if}
 	<!-- With details hidden a picture is only itself; text blocks keep their words. -->
 	{#if !bare && !waiting && !(image && !details && layout === 'tile')}
@@ -171,6 +174,45 @@
 	.block-card--tile .media {
 		flex: 1;
 		min-height: 0;
+		position: relative;
+	}
+
+	.media .under {
+		position: absolute;
+		inset: 0;
+	}
+
+	.media .under + img {
+		position: relative;
+	}
+
+	/* A page's place on the gray table is a pale page, breathing, so it reads as something arriving. */
+	.block-card--tile .media :global(.skeleton) {
+		background: color-mix(in srgb, white 70%, transparent);
+	}
+
+	/* Most of the way in the few seconds a capture takes, then creeping: never full until it is done. */
+	.progress {
+		position: absolute;
+		inset: 0 0 auto 0;
+		block-size: 5px;
+		background: var(--accent);
+		transform-origin: left;
+		transform: scaleX(0);
+		animation: progress 12s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+	}
+
+	@keyframes progress {
+		from { transform: scaleX(0.04); }
+		to { transform: scaleX(0.94); }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.progress {
+			animation-duration: 0s;
+			transform: scaleX(0.5);
+			opacity: 0.6;
+		}
 	}
 
 	.media img {
