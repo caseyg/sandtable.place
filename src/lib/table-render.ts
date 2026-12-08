@@ -150,6 +150,17 @@ export interface RenderWaiting {
 	arriving(ids: string[], on: boolean): void;
 	setPicture(id: string, src: string, size: { w: number; h: number }): void;
 	drop(ids: string[]): void;
+	/** How big the page's picture will probably be (`askScreenshotSize`), asked while it is taken; null when that can't be told. */
+	guess?(address: string): Promise<{ w: number; h: number } | null>;
+	/** Draws a place at a picture's proportions before the picture is here. */
+	resize?(id: string, size: { w: number; h: number }): void;
+}
+
+/** How big a page's whole-page screenshot is, or will probably be, from the site: null when it can't say. */
+export async function askScreenshotSize(address: string): Promise<{ w: number; h: number } | null> {
+	const response = await fetch(`/api/screenshot?url=${encodeURIComponent(address)}&full=1&size=1`, { credentials: 'same-origin' }).catch(() => null);
+	const size = response?.ok ? ((await response.json().catch(() => null)) as { w?: number; h?: number } | null) : null;
+	return size && Number(size.w) > 0 && Number(size.h) > 0 ? { w: Number(size.w), h: Number(size.h) } : null;
 }
 
 /** The size a screenshot's place is given before its picture is here: a desktop page a little over two screens long. */
@@ -203,11 +214,15 @@ export async function renderBlock(run: RenderRun, block: RenderFrom & { url: str
 	// The screenshot's place is set down and joined at once, breathing until its picture is here
 	// (`RenderWaiting`), so the button answers the moment it is pressed. Not for what is plainly a PDF.
 	let spot: string | undefined;
+	let landed = false;
 	if (waiting && !namesPdf(block.url)) {
 		const shown = screenshotBlock(block.url, title);
 		spot = idsOf((await run({ op: 'add_blocks', blocks: [{ ...shown, image: undefined }], sizes: [renderSize(SCREENSHOT_GUESS, SCREENSHOT_WIDE)], plain: true, columns: 1, at: beside(block, false) })).added)[0];
 		if (spot) {
 			waiting.arriving([spot], true);
+			// While the picture is taken, its place takes the size the page will probably be.
+			const place = spot;
+			if (waiting.guess && waiting.resize) void waiting.guess(block.url).then((size) => { if (size && !landed) waiting.resize!(place, size); }).catch(() => {});
 			await join(spot);
 		}
 	}
@@ -215,9 +230,11 @@ export async function renderBlock(run: RenderRun, block: RenderFrom & { url: str
 	try {
 		answer = await ask(block.url, title);
 	} catch (error) {
+		landed = true;
 		if (spot) waiting!.drop([spot]);
 		throw error;
 	}
+	landed = true;
 	if (spot && answer.kind === 'page') {
 		waiting!.setPicture(spot, answer.src, answer);
 		return { ids: [spot], left: 0 };

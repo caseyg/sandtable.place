@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { canRender, namesPdf, PDF_PAGES_ALL, pageRange, pdfName, pdfPageBlock, pdfPages, renderAsk, renderBlock, renderSize, screenshotBlock, screenshotWidth, sizedPicture, isFullScreenshot, isPdfPage, copyWidthFor, PDF_PAGE_COPY, SCREENSHOT_FULL, TOUCH_PIXELS, type RenderAnswer, type DrawPdf, type PdfReader, type PdfStore, type RenderedPage } from '../src/lib/table-render';
 import { keepPdfPage, keepPdfPageCopy, keptPdfPage, keptPdfPages, pageNumber, renderAddress, renderKind, renderTarget } from '../src/lib/server/table-render';
-import { copyWidth, fullScreenshotCopy, jpegSize, type ScreenshotEnvironment } from '../src/lib/server/screenshot';
+import { copyWidth, fullScreenshotCopy, guessPageHeight, jpegSize, screenshotSize, FULL_MAX_HEIGHT, type ScreenshotEnvironment } from '../src/lib/server/screenshot';
 import type { TableOp } from '../src/lib/table-agent';
 
 const jpeg = (width: number, height: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc2, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
@@ -139,6 +139,44 @@ describe('rendering onto a table', () => {
 		said.length = 0;
 		await renderBlock(run, { ...link, url: 'https://example.com/a.pdf' }, async (address) => ({ kind: 'pdf', address, title: '' }), async () => ({ added: [{ id: 'p1', page: 1 }], pages: 1 }), 'first', waiting);
 		expect(said).toEqual([]);
+	});
+
+	test('while the picture is taken, its place takes the size the page will probably be; a late guess changes nothing', async () => {
+		const said: string[] = [];
+		const run = async (op: TableOp) => (op.op === 'add_blocks' ? { added: ['s1'] } : {});
+		let answer: (value: RenderAnswer) => void = () => {};
+		const ask = () => new Promise<RenderAnswer>((done) => (answer = done));
+		const base = { arriving: () => {}, setPicture: (id: string, _src: string, size: { w: number; h: number }) => said.push(`picture ${size.h}`), drop: () => {}, resize: (id: string, size: { w: number; h: number }) => said.push(`resize ${id} ${size.h}`) };
+		const shot = renderBlock(run, link, ask, async () => ({}), 'first', { ...base, guess: async () => ({ w: 1280, h: 4000 }) });
+		await new Promise((done) => setTimeout(done, 0));
+		answer({ kind: 'page', address: link.url, title: '', src: 'x', w: 1280, h: 5400 });
+		await shot;
+		expect(said).toEqual(['resize s1 4000', 'picture 5400']);
+		said.length = 0;
+		let guessed: (size: { w: number; h: number }) => void = () => {};
+		const late = renderBlock(run, link, async (address) => ({ kind: 'page', address, title: '', src: 'x', w: 1280, h: 5400 }), async () => ({}), 'first', { ...base, guess: () => new Promise((done) => (guessed = done)) });
+		await late;
+		guessed({ w: 1280, h: 4000 });
+		await new Promise((done) => setTimeout(done, 0));
+		expect(said).toEqual(['picture 5400']);
+	});
+
+	test('a page’s height is guessed from its words and pictures, within what a capture keeps', () => {
+		const short = guessPageHeight('<html><head><title>x</title><script>var a = "' + 'z'.repeat(9000) + '"</script></head><body><p>Hello there.</p></body></html>');
+		expect(short).toBeLessThan(920);
+		const article = guessPageHeight(`<body>${'<p>' + 'word '.repeat(40) + '</p>'.repeat(1)}`.repeat(60) + '<img src=a><img src=b></body>');
+		expect(article).toBeGreaterThan(3000);
+		expect(article).toBeLessThan(7000);
+		expect(guessPageHeight('<body>' + 'word '.repeat(100000) + '</body>')).toBe(FULL_MAX_HEIGHT);
+	});
+
+	test('a kept capture’s size is known exactly; otherwise its markup is read for a guess', async () => {
+		const kept = { SCREENSHOTS: { head: async () => ({ customMetadata: { width: '1280', height: '7000' }, size: 1 }) } as unknown as R2Bucket };
+		expect(await screenshotSize(kept, 'https://example.com/a', async () => { throw new Error('not asked'); })).toEqual({ w: 1280, h: 7000, guessed: false });
+		const none = { SCREENSHOTS: { head: async () => null } as unknown as R2Bucket };
+		const html = async () => new Response('<body>' + 'word '.repeat(2000) + '</body>', { headers: { 'content-type': 'text/html' } });
+		expect(await screenshotSize(none, 'https://example.com/a', html)).toMatchObject({ w: 1280, guessed: true });
+		expect(await screenshotSize(none, 'https://example.com/a', async () => new Response('{}', { headers: { 'content-type': 'application/json' } }))).toBeNull();
 	});
 
 	test('the Screenshot button on a PDF sets its pages in a frame, and passes on what the site says', async () => {
