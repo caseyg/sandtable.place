@@ -9,7 +9,7 @@
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 async function through(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-	const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+	const out = new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(stream));
 	return new Uint8Array(await out.arrayBuffer());
 }
 
