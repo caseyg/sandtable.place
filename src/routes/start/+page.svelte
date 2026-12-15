@@ -114,6 +114,7 @@
 		<p class="brand">⏳ Sandpile</p>
 		<h1>Try it on something you’ve saved</h1>
 		<p class="lede">Pick a site and type your username, then choose one of your recent public saves. Sandpile turns it into clean text, a screenshot, tags and a vector. No account needed.</p>
+		<p class="small">No saves handy? <a href="/sandbox">Explore the sandbox</a>: sample saves from eight sites, to search and poke at.</p>
 	</header>
 
 	<section class="step" aria-labelledby="step-site">
@@ -228,6 +229,7 @@
 	h3 { margin: 0; font-size: var(--fs-lg); line-height: 1.3; }
 	p { margin: 0; }
 	.lede { font-size: var(--fs-md); }
+	header a { color: inherit; }
 
 	.n {
 		display: inline-grid;

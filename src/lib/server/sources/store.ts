@@ -24,7 +24,7 @@ import { cleanScope, inScope, isSourceId, NO_FILE, settleScope, widens, linkView
 import { estimateFor, surveyCount, type SourceEstimate } from '../../source-estimate';
 import { cleanAiChoice, COOP_EMBED_MODEL, type AiChoice } from '../../ai-features';
 import { coop } from '../coop';
-import type { SourceSurvey } from './types';
+import type { SourceDocument, SourceSurvey } from './types';
 import { stageOf, type LiveProgress, type ProgressWork } from '../../live-progress';
 import { sourceBlock } from './access';
 import type { PictureFailures, PictureReading } from '../../source-status';
@@ -369,6 +369,18 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		// Counts only: never a file's name, a table's or what was read.
 		console.log(JSON.stringify({ event: 'source_upload', read, embedded: embedded.text, images: embedded.images, ms: Date.now() - began }));
 		return key;
+	}
+
+	/**
+	 * Sandpile's sample saves, for the shared sandbox key only (`$lib/server/pile/sandbox`): put in
+	 * once per version, with their likeness worked out so search by meaning and "similar" work.
+	 */
+	async seedSandbox(version: string, documents: SourceDocument[]): Promise<number> {
+		if (this.index.state<string>('sandbox:version') === version) return 0;
+		this.index.upsert(documents);
+		this.index.setState('sandbox:version', version);
+		await embedPending(this.index, this.work(), { text: true }).catch(() => null);
+		return documents.length;
 	}
 
 	/** Takes out of the copy what no longer fits a link's choice, and has what it now reaches further for fetched. */

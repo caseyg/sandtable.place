@@ -2,6 +2,7 @@
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
 	import { Button } from '$lib/components/ui';
+	import { SANDBOX_KEY } from '$lib/pile-sandbox';
 
 	let { data }: { data: PageData } = $props();
 
@@ -189,6 +190,7 @@
 					<input type="password" placeholder={data.signedIn ? 'Or paste a token to try it as that token' : 'pile_…'} autocomplete="off" spellcheck="false" bind:value={token} />
 					<small>A pasted token is kept in this tab only.</small>
 				</label>
+				<p class="small">No saves of your own yet? <button type="button" class="linklike" onclick={() => (token = SANDBOX_KEY)}>Use the sandbox key</button> to run every example on sample saves from eight sites. It’s public: <code>{SANDBOX_KEY}</code></p>
 				{/if}
 				<pre><code>curl {spec.servers[0].url}/v1/items \
   -H "Authorization: Bearer pile_…"</code></pre>
@@ -455,6 +457,7 @@ pile export --format markdown</code></pre></div>
 		margin-bottom: var(--space-3);
 	}
 
+	.linklike { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 	.token input {
 		max-width: none;
 	}

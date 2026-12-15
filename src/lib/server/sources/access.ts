@@ -16,6 +16,7 @@
 import type { Block } from '../../tables';
 import { passageUrl } from '../../table-pieces';
 import { alike, readPending, similar, READ_USAGE, type AlikeOptions, type AlikePart, type EmbedEnv, type ReadUsage, type SimilarOptions } from './embed';
+import type { SourceDocument } from './types';
 import type { SearchOptions, SearchResult, SourceHit, SourceIndex, StoredBrief, StoredDocument, StoredRecord } from './index';
 import type { KeptPicture } from './pictures';
 import { SOURCE_PLUGINS, sourcePlugin } from './registry';
@@ -63,6 +64,8 @@ export interface SourceBackend {
 	stored?(key: string): Promise<StoredRecord | null> | StoredRecord | null;
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
+	/** Puts Sandpile's sample saves in this store, once per version (`$lib/server/pile/sandbox`). */
+	seedSandbox?(version: string, documents: SourceDocument[]): Promise<number>;
 	/** Where the person can send things from a table (`send.ts`). */
 	destinations?(options?: { fresh?: boolean }): Promise<SendDestination[]>;
 	/** Makes an Are.na channel to send to. */
