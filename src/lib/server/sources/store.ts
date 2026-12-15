@@ -371,6 +371,22 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 		return key;
 	}
 
+	/** A save an app made for the person (`$lib/server/pile/app-saves`): kept, and its likeness worked out at once. */
+	async keepAppSave(owner: string, document: SourceDocument): Promise<string> {
+		this.claim(owner);
+		if (document.source !== 'apps' || !document.private) throw new Error('Only private app saves.');
+		this.index.upsert([document]);
+		const key = `${document.source}:${document.id}`;
+		await embedPending(this.index, this.work(), { text: true, keys: [key] }).catch(() => null);
+		return key;
+	}
+
+	/** Takes one app save away. */
+	async forgetAppSave(owner: string, id: string): Promise<boolean> {
+		this.claim(owner);
+		return this.index.remove('apps', [id]).length > 0;
+	}
+
 	/**
 	 * Sandpile's sample saves, for the shared sandbox key only (`$lib/server/pile/sandbox`): put in
 	 * once per version, with their likeness worked out so search by meaning and "similar" work.

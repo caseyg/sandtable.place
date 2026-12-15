@@ -64,6 +64,10 @@ export interface SourceBackend {
 	stored?(key: string): Promise<StoredRecord | null> | StoredRecord | null;
 	keptHashes?(): Promise<string[]> | string[];
 	deleteEverything?(owner: string): Promise<{ objects: number }>;
+	/** Keeps a save an app made for the person (`$lib/server/pile/app-saves`), its words made searchable by meaning at once; answers its key. */
+	keepAppSave?(owner: string, document: SourceDocument): Promise<string>;
+	/** Takes one app save away, by its id at source `apps`. Answers whether there was one. */
+	forgetAppSave?(owner: string, id: string): Promise<boolean>;
 	/** Puts Sandpile's sample saves in this store, once per version (`$lib/server/pile/sandbox`). */
 	seedSandbox?(version: string, documents: SourceDocument[]): Promise<number>;
 	/** Where the person can send things from a table (`send.ts`). */
@@ -132,7 +136,9 @@ export function localBackend(index: SourceIndex, env: EmbedEnv & Record<string, 
 		similar: (options) => similar(index, env, options), alike: (options, onpart) => alike(index, env, options, onpart), status: () => syncStatus(index, SOURCE_PLUGINS, {}), tick: async () => [],
 		pictures: () => picturesOf(index), keptPicture: (url) => index.keptPicture(url) ?? null, pictureFailures: () => index.pictureFailures(),
 		addressBook: (limit = 1500) => index.addressBook(limit), publiclyKept: (addresses) => index.publiclyAt(addresses), hitsFor: (keys) => index.byKeys(keys, true),
-		readPictures: async (count) => { await readPending(index, env, count); return picturesOf(index); }
+		readPictures: async (count) => { await readPending(index, env, count); return picturesOf(index); },
+		keepAppSave: async (_owner, document) => { index.upsert([document]); return `${document.source}:${document.id}`; },
+		forgetAppSave: async (_owner, id) => index.remove('apps', [id]).length > 0
 	};
 }
 

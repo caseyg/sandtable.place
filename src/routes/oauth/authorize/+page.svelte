@@ -2,6 +2,8 @@
 	import type { ActionData, PageData } from './$types';
 	import { Button, Notice } from '$lib/components/ui';
 	import Checkbox from '$lib/components/ui/Checkbox.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const sites = $derived(data.app ? data.sources ?? [] : []);
@@ -21,7 +23,9 @@
 	const privOn = $derived(withPrivate.filter((site) => priv[site.source]));
 	const pubCount = $derived(pubOn.reduce((sum, site) => sum + site.publicCount, 0));
 	const privCount = $derived(privOn.reduce((sum, site) => sum + site.privateCount, 0));
-	const nothing = $derived(sites.length > 0 && !pubOn.length && !privOn.length);
+	const asksSave = $derived(!!data.app && !!data.save);
+	let allowSave = $state(true);
+	const nothing = $derived(sites.length > 0 && !pubOn.length && !privOn.length && !(asksSave && allowSave));
 
 	function setAll(which: 'public' | 'private', on: boolean) {
 		const target = which === 'public' ? pub : priv;
@@ -62,7 +66,7 @@
 						<span>Private</span>
 					</div>
 					<div class="row all">
-						<span>All sites</span>
+						<span>Select all</span>
 						<Checkbox checked={pubOn.length === withPublic.length && withPublic.length > 0} indeterminate={pubOn.length > 0 && pubOn.length < withPublic.length}
 							disabled={!withPublic.length} onCheckedChange={(on) => setAll('public', on)} aria-label="All public saves">{n(withPublic.reduce((sum, site) => sum + site.publicCount, 0))}</Checkbox>
 						{#if withPrivate.length}
@@ -74,7 +78,7 @@
 					</div>
 					{#each sites as site (site.source)}
 						<div class="row">
-							<span class="name">{site.name}</span>
+							<span class="name"><SourceLogo source={site.source} /> {site.name}</span>
 							{#if site.publicCount > 0}
 								<Checkbox bind:checked={pub[site.source]} name="public" value={site.source} aria-label="{site.name}: {plural(site.publicCount, 'public save')}">{n(site.publicCount)}</Checkbox>
 							{:else}
@@ -90,8 +94,16 @@
 				</div>
 			{/if}
 
+			{#if asksSave}
+				<div class="save">
+					<Checkbox bind:checked={allowSave} name="save" value="yes">
+						Let it save links, text and files into its own private collection, <strong>“{data.app.name}”</strong>, and read them back
+					</Checkbox>
+				</div>
+			{/if}
+
 			<div class="can">
-				<h2>It will be able to</h2>
+				<h2 class="yes"><span class="mark"><Icon name="check" size={14} /></span> It will be able to</h2>
 				<ul>
 					{#if !sites.length}
 						<li>Read and search your <strong>public</strong> saves, with their text, tags and collections</li>
@@ -101,12 +113,13 @@
 						{#if pubOn.length}<li>Read and search <strong>{plural(pubCount, 'public save')}</strong> from {list(pubOn.map((site) => site.name))}, with their text, tags and collections</li>{/if}
 						{#if privOn.length}<li>Read <strong>{plural(privCount, 'private save')}</strong> from {list(privOn.map((site) => site.name))}</li>{/if}
 					{/if}
+					{#if asksSave && allowSave}<li>Save into “{data.app.name}”, and read what it saved there</li>{/if}
 					<li>Find saves like one another, among those</li>
 					<li>See which of those sites you’ve linked</li>
 				</ul>
-				<h2>It won’t be able to</h2>
+				<h2 class="no"><span class="mark"><Icon name="close" size={14} /></span> It won’t be able to</h2>
 				<ul>
-					<li>Change, add or delete anything</li>
+					<li>{asksSave && allowSave ? 'Change or delete anything outside its own collection' : 'Change, add or delete anything'}</li>
 					<li>See your tables, calls or account details</li>
 					{#if !privOn.length}<li>Read your private saves</li>{/if}
 					{#if sites.length}<li>Read sites you didn’t tick, or sites you link later</li>{/if}
@@ -190,6 +203,35 @@
 		padding: var(--space-4);
 		border: 1px solid var(--border-subtle);
 		border-radius: var(--radius-lg, 12px);
+	}
+
+	.can h2 {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.mark {
+		display: inline-grid;
+		place-items: center;
+		width: 1.4em;
+		height: 1.4em;
+		border-radius: 50%;
+		color: #fff;
+	}
+
+	.yes .mark {
+		background: #1f8a4c;
+	}
+
+	.no .mark {
+		background: #b3261e;
+	}
+
+	.name {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45em;
 	}
 
 	.can ul {

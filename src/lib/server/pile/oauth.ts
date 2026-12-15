@@ -25,7 +25,7 @@ const REFRESH_PREFIX = 'pilr_';
 const CODE_PREFIX = 'pilc_';
 /** Path of the docs playground's own client metadata: the docs sign in like any other app. */
 export const DOCS_CLIENT_PATH = '/docs/client.json';
-export const OAUTH_SCOPES = ['read'] as const;
+export const OAUTH_SCOPES = ['read', 'save'] as const;
 
 export class OAuthError extends Error {
 	constructor(public code: string, message: string, public status = 400) { super(message); }
@@ -185,11 +185,11 @@ export async function checkAuthorize(db: D1Database, params: URLSearchParams, or
 	const challenge = params.get('code_challenge') ?? '';
 	if (params.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return back('invalid_request', 'PKCE is required: code_challenge with code_challenge_method=S256.');
 	const asked = (params.get('scope') ?? '').split(/\s+/).filter(Boolean);
-	if (asked.some((scope) => !(OAUTH_SCOPES as readonly string[]).includes(scope))) return back('invalid_scope', 'Sandpile’s only scope for now is read.');
+	if (asked.some((scope) => !(OAUTH_SCOPES as readonly string[]).includes(scope))) return back('invalid_scope', 'Sandpile’s scopes are read and save.');
 	if (state !== null && state.length > 1000) return back('invalid_request', 'state is too long.');
 	const resource = params.get('resource');
 	if (resource && ![origin, `${origin}/`, `${origin}/mcp`, `${origin}/v1`].includes(resource)) return back('invalid_target', 'resource must be this Sandpile’s /mcp or /v1.');
-	return { ok: { client, redirectUri, state, codeChallenge: challenge, scope: 'read' } };
+	return { ok: { client, redirectUri, state, codeChallenge: challenge, scope: asked.includes('save') ? 'read save' : 'read' } };
 }
 
 /** After the person said yes: the address to send them back to, with a one-use code. */
@@ -226,10 +226,11 @@ async function issue(db: D1Database, given: { userId: string; clientId: string; 
 	const access = `${TOKEN_PREFIX}${randomToken(32)}`;
 	const refresh = `${REFRESH_PREFIX}${randomToken(32)}`;
 	const now = Date.now();
+	const scopes = decodeSources(given.privateSources).save ? ['read', 'save'] : ['read'];
 	await db.prepare('INSERT INTO api_tokens (id, user_id, token_hash, name, hint, scopes, private_sources, created, client_id, expires, refresh_hash, refresh_expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-		.bind(`tok_${randomToken(9)}`, given.userId, await sha256(access), given.name, access.slice(-4), JSON.stringify(['read']), given.privateSources,
+		.bind(`tok_${randomToken(9)}`, given.userId, await sha256(access), given.name, access.slice(-4), JSON.stringify(scopes), given.privateSources,
 			new Date(now).toISOString(), given.clientId, new Date(now + ACCESS_SECONDS * 1000).toISOString(), await sha256(refresh), new Date(now + REFRESH_DAYS * 86_400_000).toISOString()).run();
-	return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_SECONDS, refresh_token: refresh, scope: 'read' };
+	return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_SECONDS, refresh_token: refresh, scope: scopes.join(' ') };
 }
 
 async function verifierMatches(verifier: string, challenge: string): Promise<boolean> {
@@ -272,6 +273,8 @@ export interface AppView {
 	privateSources: string[];
 	/** Null when every source's public saves are open. */
 	publicSources: string[] | null;
+	/** It may save into its own collection. */
+	canSave: boolean;
 	allowed: string;
 	lastUsed: string | null;
 }
@@ -283,7 +286,7 @@ export async function listApps(db: D1Database, userId: string): Promise<AppView[
 		.bind(userId, new Date().toISOString()).all<{ client_id: string; name: string; private_sources: string | null; allowed: string; last_used: string | null }>();
 	return results.map((row) => {
 		const sources = decodeSources(row.private_sources);
-		return { clientId: row.client_id, name: row.name, privateSources: sources.private, publicSources: sources.public, allowed: row.allowed, lastUsed: row.last_used };
+		return { clientId: row.client_id, name: row.name, privateSources: sources.private, publicSources: sources.public, canSave: !!sources.save, allowed: row.allowed, lastUsed: row.last_used };
 	});
 }
 

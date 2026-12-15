@@ -21,7 +21,7 @@
 	let revoking = $state<TokenView | null>(null);
 	let revokeOpen = $state(false);
 
-	interface AppView { clientId: string; name: string; privateSources: string[]; publicSources?: string[] | null; allowed: string; lastUsed: string | null }
+	interface AppView { clientId: string; name: string; privateSources: string[]; publicSources?: string[] | null; canSave?: boolean; allowed: string; lastUsed: string | null }
 	let apps = $state<AppView[]>([]);
 	$effect(() => { apps = data.apps; });
 	let removing = $state<AppView | null>(null);
@@ -170,7 +170,7 @@
 						<div>
 							<strong>{app.name}</strong>
 							<div class="muted small">
-								{reach(app)}
+								{reach(app)}{app.canSave ? ' · saves into its own collection' : ''}
 								· allowed {day(app.allowed)} · last used {day(app.lastUsed)}
 							</div>
 						</div>

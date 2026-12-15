@@ -48,7 +48,7 @@ export async function* visibleItems(backend: SourceBackend, grant: TokenGrant | 
 	let after = 0;
 	for (;;) {
 		const page = await backend.exportPage(after, { source });
-		for (const record of page.documents) if (grant === 'owner' || visible(grant, { private: !!record.private, source: record.source })) yield exportItem(record);
+		for (const record of page.documents) if (grant === 'owner' || visible(grant, { private: !!record.private, source: record.source, id: record.id })) yield exportItem(record);
 		if (page.next === null) return;
 		after = page.next;
 	}

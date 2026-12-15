@@ -35,7 +35,7 @@ export const API_HEADERS = {
 	'sandpile-version': API_VERSION,
 	'access-control-allow-origin': '*',
 	'access-control-allow-headers': 'Authorization, Content-Type',
-	'access-control-allow-methods': 'GET, OPTIONS',
+	'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
 	'access-control-expose-headers': 'WWW-Authenticate, Sandpile-Version, Content-Disposition'
 };
 
@@ -95,7 +95,7 @@ export function item(hit: SourceHit): ApiItem {
 	};
 }
 
-function itemFull(document: StoredDocument): ApiItemFull {
+export function itemFull(document: StoredDocument): ApiItemFull {
 	const next = document.from + document.text.length;
 	return {
 		...item(document), summary: document.summary ?? null, published: document.published ?? null, updated: document.updated ?? null, links: document.links,
@@ -109,8 +109,10 @@ function itemFull(document: StoredDocument): ApiItemFull {
 // ——— Privacy
 
 /** Whether a token may see this save. */
-export const visible = (grant: TokenGrant, hit: Pick<SourceHit, 'private' | 'source'>) =>
-	hit.private ? grant.privateSources.includes(hit.source) : !grant.publicSources || grant.publicSources.includes(hit.source);
+export const visible = (grant: TokenGrant, hit: Pick<SourceHit, 'private' | 'source'> & { id?: string }) =>
+	hit.private
+		? grant.privateSources.includes(hit.source) || (hit.source === 'apps' && !!grant.appTag && !!hit.id?.startsWith(`${grant.appTag}~`))
+		: !grant.publicSources || grant.publicSources.includes(hit.source);
 /** Whether a token may see anything at all from this source. */
 const opens = (grant: TokenGrant, source: string) => grant.privateSources.includes(source) || !grant.publicSources || grant.publicSources.includes(source);
 const publicOpen = (grant: TokenGrant, source: string) => !grant.publicSources || grant.publicSources.includes(source);
@@ -165,7 +167,7 @@ export async function listItems(backend: SourceBackend, grant: TokenGrant, param
 	const limit = limitOf(params), offset = offsetOf(params);
 	const highlighted = params.get('has_highlights');
 	const result = await backend.search({
-		owner: AS_OWNER, privateFrom: grant.privateSources, publicFrom: grant.publicSources ?? undefined, query: text(params, 'q'), source: sourceOf(params), kind: text(params, 'kind', 40), place: text(params, 'collection'), tag: text(params, 'tag', 100),
+		owner: AS_OWNER, privateFrom: grant.privateSources, publicFrom: grant.publicSources ?? undefined, ownApp: grant.appTag ?? undefined, query: text(params, 'q'), source: sourceOf(params), kind: text(params, 'kind', 40), place: text(params, 'collection'), tag: text(params, 'tag', 100),
 		since: dateOf(params, 'saved_after'), until: dateOf(params, 'saved_before'), highlighted: highlighted === 'true' ? true : undefined, limit, offset
 	});
 	const data = result.hits.filter((hit) => visible(grant, hit)).map(item);
