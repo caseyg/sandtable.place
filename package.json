@@ -8,7 +8,7 @@
 		"build": "vite build",
 		"preview": "bun run build && wrangler dev",
 		"preview:remote": "bun run build && wrangler dev --remote",
-		"deploy": "bun run build && wrangler deploy",
+		"deploy": "node scripts/self-host.mjs --button",
 		"cf-typegen": "wrangler types ./src/worker-configuration.d.ts",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
@@ -17,7 +17,8 @@
 		"build-storybook": "storybook build --disable-telemetry -o dist-storybook/storybook",
 		"test": "bun test tests",
 		"db:migrate": "wrangler d1 migrations apply sandtable --remote",
-		"db:migrate:local": "wrangler d1 migrations apply sandtable --local"
+		"db:migrate:local": "wrangler d1 migrations apply sandtable --local",
+		"deploy:sandtable": "bun run build && wrangler deploy"
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^4.20251011.0",
@@ -65,5 +66,12 @@
 		"react-dom": "19.2.1",
 		"tldraw": "5.7.0",
 		"yaml": "^2.9.1"
+	},
+	"cloudflare": {
+		"bindings": {
+			"ADMIN_EMAIL": {
+				"description": "The email address of the first account, which becomes the admin. Only it can sign up without an invite."
+			}
+		}
 	}
 }
