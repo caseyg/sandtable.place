@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	import Nav from '$lib/components/Nav.svelte';
 	import { Page, PageHeader, Prose } from '$lib/components/ui';
 	import { SOURCES } from '$lib/source-links';
@@ -40,7 +41,7 @@
 
 		<h2>Each source</h2>
 		{#each SOURCES as source (source.id)}
-			<h3>{source.icon} {source.name}{source.private ? ' (private source)' : ''}</h3>
+			<h3><SourceLogo source={source.id} size={18} /> {source.name}{source.private ? ' (private source)' : ''}</h3>
 			<p><strong>Read:</strong> {source.reads}</p>
 			<p><strong>Kept:</strong> {source.keeps}</p>
 			<p><strong>Never:</strong> {source.never}</p>

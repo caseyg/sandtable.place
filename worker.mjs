@@ -20,7 +20,15 @@ const PER_PASS = 50;
 
 export default {
   fetch(request, env, context) {
-    const { pathname } = new URL(request.url);
+    const { pathname, hostname } = new URL(request.url);
+    // pile.sandtable.place is Sandpile, and its front page is Sandpile's own. Sandtable's front page is a
+    // prerendered file that would be served first, so this host's "/" is answered by /pile instead
+    // (wrangler.jsonc sends "/" here first; `reroute` in src/hooks.ts does the same in the browser).
+    if (hostname.startsWith('pile.') && pathname === '/') {
+      const url = new URL(request.url);
+      url.pathname = '/pile';
+      return application.fetch(new Request(url, request), env, context);
+    }
     // A table changed by several people at once (tldraw sync): one Durable Object per table, while its owner is on a call there.
     if (pathname.startsWith(SYNC_PREFIX)) return tableSyncRequest(request, env, (table) => ownsTableId(request, env, table));
     // Live cursors and cursor chat: one Durable Object per page, at /parties/cursors/<page>.
@@ -33,6 +41,14 @@ export default {
       const table = new URL(request.url).searchParams.get('table');
       return !!viewer && !!table && (await aiAllowed(env.DB, viewer.id, 'voice', table));
     });
+    // Apps send files to /v1 as multipart forms, often with no Origin (servers, scripts). SvelteKit
+    // turns such forms away as cross-site; these carry a bearer token and no cookie counts for them
+    // (`pile/auth.ts`), so they are let through as the same site.
+    if (pathname.startsWith('/v1/') && request.method === 'POST' && !request.headers.get('origin') && /^Bearer\s/i.test(request.headers.get('authorization') ?? '')) {
+      const headers = new Headers(request.headers);
+      headers.set('origin', new URL(request.url).origin);
+      return application.fetch(new Request(request, { headers }), env, context);
+    }
     return application.fetch(request, env, context);
   },
   async scheduled(event, env, _context) {

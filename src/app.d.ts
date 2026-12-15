@@ -63,6 +63,8 @@ declare global {
 				ARENA_CLIENT_SECRET?: string;
 				RAINDROP_CLIENT_ID?: string;
 				RAINDROP_CLIENT_SECRET?: string;
+				/** A copy without its own Are.na/Raindrop apps signs people in through this one (sources/broker.ts). */
+				CONNECT_BROKER?: string;
 				TURN_KEY_ID?: string;
 				TURN_KEY_API_TOKEN?: string;
 				/** Optional: a keyed provider for tidying voice notes and naming tables, used only when VOICE_TEXT_MODEL names it. Workers AI answers otherwise. */
@@ -72,6 +74,9 @@ declare global {
 				VOICE_MODEL?: string;
 				VOICE_TEXT_MODEL?: string;
 				ASSETS?: Pick<Fetcher, 'fetch'>;
+				/** Secrets: Stripe, for buying Sandpile credits at cost (`server/pile/billing.ts`). Without both, buying is off. */
+				STRIPE_SECRET_KEY?: string;
+				STRIPE_WEBHOOK_SECRET?: string;
 			};
 		}
 	}
