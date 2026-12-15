@@ -1,5 +1,8 @@
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	import { Button, Notice, TextField } from '$lib/components/ui';
+	import type { PileSource } from '$lib/components/pile/Hourglass.svelte';
+	import PileLive, { type LiveSave } from '$lib/components/pile/PileLive.svelte';
 
 	type Site = 'bluesky' | 'mastodon' | 'arena' | 'raindrop';
 	interface RecentItem { url: string; title: string; when: string | null; kind: string; image: string | null }
@@ -21,6 +24,18 @@
 	let site = $state<Site | 'link'>('bluesky');
 	let typed = $state('');
 	let recent = $state<Recent | null>(null);
+	/** Every account looked up here, and how many of its saves were processed: the pile grows with each. */
+	let pile = $state<PileSource[]>([]);
+	function addToPile(found: Recent) {
+		const id = found.site;
+		const name = `${SITES.find((one) => one.id === id)?.name ?? id} · ${found.user}`;
+		const total = Math.max(found.total ?? 0, found.items.length);
+		const had = pile.find((one) => one.id === id);
+		pile = had ? pile.map((one) => (one.id === id ? { ...one, name, total: Math.max(one.total, total) } : one)) : [...pile, { id, name, total, processed: 0 }];
+	}
+	/** The source of each save sent off to be processed, and the one going through the neck now. */
+	let runs = $state<string[]>([]);
+	let through = $state<LiveSave | null>(null);
 	let chosen = $state('');
 	let result = $state<Processed | null>(null);
 	let key = $state('');
@@ -54,6 +69,7 @@
 			const answer = (await response.json()) as { error?: { message?: string } };
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			recent = answer as unknown as Recent;
+			addToPile(recent);
 			if (!recent.items.length) problem = 'Nothing public there yet. Try another site, or a link.';
 			chosen = recent.items[0]?.url ?? '';
 		} catch (cause) {
@@ -67,6 +83,11 @@
 		if (!chosen) return;
 		problem = '';
 		busy = 'processing';
+		const mine = recent && pile.some((one) => one.id === recent!.site) ? recent : null;
+		if (mine) {
+			runs = [...runs, mine.site];
+			through = { title: mine.items.find((one) => one.url === chosen)?.title ?? chosen, url: chosen, facts: null };
+		}
 		try {
 			const response = await fetch('/v1/try', {
 				method: 'POST',
@@ -77,11 +98,15 @@
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			result = answer as unknown as Processed;
 			if (result.starter_key.key) key = result.starter_key.key;
+			if (mine) through = { title: result.title || through!.title, url: result.url, facts: { words: result.words, screenshot: result.screenshot_url, tags: result.tags, dimensions: result.embedding?.dimensions ?? null, vector: result.embedding?.vector.slice(0, 28) ?? [] } };
+			if (recent) pile = pile.map((one) => (one.id === recent!.site ? { ...one, processed: Math.min(one.total, one.processed + 1) } : one));
 			// Kept on this device (not just this tab), so signing in by an emailed link in another tab still finds it.
 			localStorage.setItem('pile-try', JSON.stringify({ key, site: recent?.site ?? null, user: recent?.user ?? null, total: recent?.total ?? null, estimate: recent?.estimate_all ?? null, title: result.title, screenshot: result.screenshot_url, expires: result.starter_key.expires_at }));
 			copied = false;
 		} catch (cause) {
 			problem = (cause as Error).message;
+			// It never went through: its grain goes back in the pile.
+			if (mine) { runs = runs.slice(0, -1); through = null; }
 		} finally {
 			busy = '';
 		}
@@ -114,13 +139,14 @@
 		<p class="brand">⏳ Sandpile</p>
 		<h1>Try it on something you’ve saved</h1>
 		<p class="lede">Pick a site and type your username, then choose one of your recent public saves. Sandpile turns it into clean text, a screenshot, tags and a vector. No account needed.</p>
+		<p class="small">No saves handy? <a href="/sandbox">Explore the sandbox</a>: sample saves from eight sites, to search and poke at.</p>
 	</header>
 
 	<section class="step" aria-labelledby="step-site">
 		<h2 id="step-site"><span class="n">1</span> Where do you save things?</h2>
 		<div class="sites" role="radiogroup" aria-label="Site">
 			{#each SITES as one (one.id)}
-				<button type="button" role="radio" aria-checked={site === one.id} class:on={site === one.id} onclick={() => pick(one.id)}>{one.name}</button>
+				<button type="button" role="radio" aria-checked={site === one.id} class:on={site === one.id} onclick={() => pick(one.id)}>{#if one.id !== 'link'}<SourceLogo source={one.id} />{' '}{/if}{one.name}</button>
 			{/each}
 		</div>
 		<form class="who" onsubmit={look}>
@@ -131,6 +157,12 @@
 
 	{#if problem}<Notice tone="error">{problem}</Notice>{/if}
 
+	{#if pile.length}
+		<section class="pile" aria-label="Your pile so far">
+			<PileLive sources={pile} {runs} busy={busy === 'processing'} save={through} label="Your pile so far" />
+			<p class="muted small">Every grain is something you’ve saved, waiting to be processed. Look up another site to add its saves, pick one below to send it through the neck, and sign in for them all to fall through.</p>
+		</section>
+	{/if}
 	{#if recent?.items.length}
 		<section class="step" aria-labelledby="step-pick">
 			<h2 id="step-pick"><span class="n">2</span> Pick one{recent.name ? `, ${recent.name}` : ''}</h2>
@@ -228,6 +260,7 @@
 	h3 { margin: 0; font-size: var(--fs-lg); line-height: 1.3; }
 	p { margin: 0; }
 	.lede { font-size: var(--fs-md); }
+	header a { color: inherit; }
 
 	.n {
 		display: inline-grid;
@@ -240,6 +273,7 @@
 	}
 
 	.step { display: grid; gap: var(--space-3); }
+	.pile { display: grid; gap: var(--space-2); }
 
 	.sites { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 	.sites button {

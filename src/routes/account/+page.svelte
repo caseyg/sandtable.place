@@ -13,6 +13,7 @@
 	import { SOURCES, type SourceId, type SourceLinkView, type SourceScope } from '$lib/source-links';
 	import { formatDollars, formatDuration, type SourceEstimate } from '$lib/source-estimate';
 	import type { SourceStatus } from '$lib/source-status';
+	import Hourglass, { type PileSource } from '$lib/components/pile/Hourglass.svelte';
 
 	let { data }: { data: PageData } = $props();
 
@@ -83,6 +84,13 @@
 	const links = $derived(new Map((overview?.links ?? []).map((link) => [link.source, link])));
 	const statuses = $derived(new Map((overview?.status ?? []).map((status) => [status.source, status])));
 	const anyLinked = $derived(!!overview?.links?.length);
+	/** The pile: for each linked source, what there is to process (its survey, or what's copied so far) and what has been read. */
+	const pile = $derived<PileSource[]>((overview?.links ?? []).map((link) => {
+		const status = statuses.get(link.source);
+		const surveyed = overview?.surveys?.[link.source]?.items ?? 0;
+		const total = Math.max(surveyed, status?.documents ?? 0);
+		return { id: link.source, name: SOURCES.find((info) => info.id === link.source)?.name ?? link.source, total, processed: Math.min(total, status?.withText ?? 0) };
+	}).filter((one) => one.total > 0));
 	const copying = $derived(overview?.status?.some((status) => status.syncing) ?? false);
 	const progress = $derived.by(() => {
 		const status = overview?.status ?? [];
@@ -249,6 +257,7 @@
 		{#if overview && !overview.available}
 			<Notice tone="error">Sources aren’t available right now. Try again in a moment.</Notice>
 		{:else}
+			{#if pile.length}<div class="pile"><Hourglass sources={pile} label="Your pile" /></div>{/if}
 			<div class="sources">
 				{#each SOURCES as info (info.id)}
 					<SourceCard
@@ -375,6 +384,7 @@
 		max-width: 46rem;
 	}
 
+	.pile { max-width: 30rem; margin-bottom: var(--space-4); }
 	.sources {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(26rem, 100%), 1fr));

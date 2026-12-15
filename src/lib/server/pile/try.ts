@@ -14,6 +14,7 @@
  */
 import { randomToken, sha256 } from '../social/dpop';
 import { isTokenShape, TOKEN_PREFIX } from './tokens';
+import { balanceOf } from './billing';
 import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
 import { readPageText, renderedPage } from '../sources/page';
 import { unfurl } from '../net/unfurl';
@@ -32,6 +33,8 @@ export const KEY_HOURS = 24;
 export const CLAIMED_ALLOWANCE = 25;
 const TEXT_MAX = 20_000;
 const USER_AGENT = 'Mozilla/5.0 (compatible; Sandpile/1.0; +https://pile.sandtable.place/docs)';
+/** For APIs: Are.na's turns away anything calling itself Mozilla. */
+const API_AGENT = 'Sandpile/1.0 (+https://pile.sandtable.place/docs)';
 
 export const SITES = ['bluesky', 'mastodon', 'arena', 'raindrop'] as const;
 export type Site = (typeof SITES)[number];
@@ -52,7 +55,7 @@ const clip = (text: string, max: number) => { const flat = text.replace(/\s+/g, 
 const stripHtml = (html: string) => html.replace(/<br\s*\/?>/gi, ' ').replace(/<\/p>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'");
 
 async function json<T>(fetcher: PublicFetcher, url: string): Promise<T> {
-	const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(10_000) });
+	const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': API_AGENT }, signal: AbortSignal.timeout(10_000) });
 	if (response.status === 404 || response.status === 400) throw new TryError('user_not_found', 'No public account by that name there.', 404);
 	if (!response.ok) throw new TryError('site_unavailable', 'That site didn’t answer just now. Try again, or paste a link instead.', 502);
 	return (await response.json()) as T;
@@ -169,7 +172,7 @@ export interface ProcessedItem {
 	embedding: { model: string; dimensions: number; vector: number[] } | null;
 }
 
-async function tagsFor(env: TryEnv, title: string, text: string): Promise<string[]> {
+export async function tagsFor(env: TryEnv, title: string, text: string): Promise<string[]> {
 	const model = textModel(env);
 	if (!model || !text.trim()) return [];
 	try {
@@ -186,7 +189,7 @@ async function tagsFor(env: TryEnv, title: string, text: string): Promise<string
 	}
 }
 
-async function vectorFor(env: TryEnv, title: string, text: string): Promise<ProcessedItem['embedding']> {
+export async function vectorFor(env: TryEnv, title: string, text: string): Promise<ProcessedItem['embedding']> {
 	if (!env.AI || !text.trim()) return null;
 	try {
 		const answer = (await env.AI.run(EMBED_MODEL, { input: [`title: ${title || 'none'} | text: ${text.slice(0, 6000)}`], dimensions: EMBED_DIMENSIONS })) as { data?: { embedding?: number[] }[] };
@@ -258,7 +261,7 @@ export interface Admitted {
 /**
  * Whether this request may run, and the key it runs under. Without a key: one per visitor a day,
  * under the cap, and a new key comes back. With an unclaimed key: its second use, within a day.
- * With a claimed key: the account's allowance (`CLAIMED_ALLOWANCE`, later its credits), and no
+ * With a claimed key: the account's allowance (`CLAIMED_ALLOWANCE`), then its credits, and no
  * daily cap. Counts the use before the work, so a failed page still spends it: retries can't be free.
  */
 export async function admit(db: D1Database, request: Request, key: string | null, now = new Date()): Promise<Admitted> {
@@ -271,8 +274,9 @@ export async function admit(db: D1Database, request: Request, key: string | null
 		if (row.claimed_by) {
 			const live = await db.prepare('SELECT id FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(hash).first();
 			if (!live) throw new TryError('key_revoked', 'This key was revoked.', 401);
-			const most = KEY_USES + CLAIMED_ALLOWANCE;
-			if (row.uses >= most) throw new TryError('credits_needed', 'This key has used its free allowance. Add credits to keep processing links with it.', 402);
+			// The free allowance, then the account's credits: the same key either way.
+			const most = KEY_USES + CLAIMED_ALLOWANCE + (await balanceOf(db, row.claimed_by));
+			if (row.uses >= most) throw new TryError('credits_needed', 'This key has used its free allowance and credits. Add credits at /account/credits to keep processing links with it.', 402);
 			await db.prepare('UPDATE try_keys SET uses = uses + 1 WHERE id = ?').bind(row.id).run();
 			return { key: null, keyId: row.id, remaining: most - row.uses - 1, claimed: true, expires_at: null };
 		}
@@ -331,5 +335,5 @@ export async function claimKey(db: D1Database, userId: string, key: string, now 
 	}
 	const { results } = await db.prepare('SELECT url, title, site, username FROM try_items WHERE key_id = ? ORDER BY created').bind(row.id).all<{ url: string; title: string; site: string | null; username: string | null }>();
 	const from = results.find((one) => one.site);
-	return { items: results.map(({ url, title }) => ({ url, title })), site: from?.site ?? null, username: from?.username ?? null, hint: key.slice(-4), remaining: Math.max(0, KEY_USES + CLAIMED_ALLOWANCE - row.uses) };
+	return { items: results.map(({ url, title }) => ({ url, title })), site: from?.site ?? null, username: from?.username ?? null, hint: key.slice(-4), remaining: Math.max(0, KEY_USES + CLAIMED_ALLOWANCE + (await balanceOf(db, userId)) - row.uses) };
 }

@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { approve, checkAuthorize, deny } from '$lib/server/pile/oauth';
-import { privateSources } from '$lib/server/pile/consent';
+import { consentSources } from '$lib/server/pile/consent';
 import { sourceBackend } from '$lib/server/sources/access';
 import { sameOrigin } from '$lib/server/form-origin';
 
@@ -28,7 +28,8 @@ export const load: PageServerLoad = async ({ url, locals, platform, setHeaders }
 		problem: null,
 		app: { name: client.name, firstParty: !!client.firstParty, home: client.clientUri ?? null, returnsTo: to.protocol === 'https:' || to.protocol === 'http:' ? to.host : `${to.protocol}//`, registered: client.id.startsWith('cli_') },
 		person: { name: viewer.name, handle: viewer.handle },
-		privateSources: await privateSources(sourceBackend(platform?.env, viewer.id)),
+		sources: await consentSources(sourceBackend(platform?.env, viewer.id)),
+		save: checked.ok.scope.split(' ').includes('save'),
 		csrf: viewer.csrf
 	};
 };
@@ -44,9 +45,17 @@ export const actions: Actions = {
 		if ('show' in checked) return fail(400, { problem: checked.show });
 		if ('back' in checked) redirect(303, checked.back);
 		if (form.get('decision') !== 'allow') redirect(303, deny(checked.ok, url.origin));
-		// Only sources shown on this screen, and only when the person ticked the box.
-		const shown = (await privateSources(sourceBackend(platform?.env, viewer.id))).map((source) => source.source);
-		const sources = form.get('private') === 'yes' ? shown : [];
-		redirect(303, await approve(db, checked.ok, viewer.id, sources, url.origin));
+		// Only sites shown on this screen, and only the boxes the person ticked.
+		const shown = await consentSources(sourceBackend(platform?.env, viewer.id));
+		const ticked = (name: string) => new Set(form.getAll(name).map(String));
+		const publicTicked = ticked('public'), privateTicked = ticked('private');
+		const granted = {
+			public: shown.filter((site) => site.publicCount > 0 && publicTicked.has(site.source)).map((site) => site.source),
+			private: shown.filter((site) => site.privateCount > 0 && privateTicked.has(site.source)).map((site) => site.source),
+			// Only when the app asked for it, and the person left the box ticked.
+			save: checked.ok.scope.split(' ').includes('save') && form.get('save') === 'yes'
+		};
+		if (shown.length && !granted.public.length && !granted.private.length && !granted.save) return fail(400, { problem: 'Tick at least one site, or choose Not now.' });
+		redirect(303, await approve(db, checked.ok, viewer.id, granted, url.origin));
 	}
 };

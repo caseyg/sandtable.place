@@ -91,7 +91,7 @@
 				<span class="mark" aria-hidden="true">{phase === 'done' ? '✓' : '2'}</span>
 				<div>
 					<p><strong>{phase === 'done' ? 'Key claimed' : phase === 'claiming' ? 'Claiming…' : 'Claim the key'}</strong></p>
-					<p class="muted small">{phase === 'done' ? `The same key, now on your account: it reads your public saves at /v1, and has ${remaining} free requests to process links before it needs credits.` : 'The key stays the same. Nothing to copy again.'}</p>
+					<p class="muted small">{phase === 'done' ? `The same key, now on your account: it reads your public saves at /v1, and has ${remaining} requests left to process links.` : 'The key stays the same. Nothing to copy again.'}{#if phase === 'done'}{' '}<a href="/account/credits">Add credits</a> to the same key any time.{/if}</p>
 				</div>
 			</li>
 			<li class:off={phase !== 'done'}>

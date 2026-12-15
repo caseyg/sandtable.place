@@ -29,6 +29,11 @@ export interface ConnectEnv {
 	ARENA_CLIENT_SECRET?: string;
 	RAINDROP_CLIENT_ID?: string;
 	RAINDROP_CLIENT_SECRET?: string;
+	/**
+	 * A copy without its own Are.na or Raindrop app signs people in through this one's
+	 * (`broker.ts`), such as `https://sandtable.place`. Unset on sandtable.place itself.
+	 */
+	CONNECT_BROKER?: string;
 }
 
 /** What a finished sign-in proves: who they are there, and what is kept to read with. */
@@ -46,9 +51,21 @@ const USER_AGENT = 'Sandtable/1.0 (+https://sandtable.place/about/data/)';
 /** Whether this source can be connected here: the app it needs is set up. */
 export function connectAvailable(env: ConnectEnv | undefined, source: ConnectSource): boolean {
 	if (!env?.DB) return false;
-	if (source === 'arena') return !!env.ARENA_CLIENT_ID && !!env.ARENA_CLIENT_SECRET;
-	if (source === 'raindrop') return !!env.RAINDROP_CLIENT_ID && !!env.RAINDROP_CLIENT_SECRET;
+	if (source === 'arena' || source === 'raindrop') return ownApp(env, source) || !!brokerOf(env);
 	return source === 'mastodon' || !!env.STATE;
+}
+
+/** Whether this copy has its own app registered with the service. */
+export function ownApp(env: ConnectEnv, source: 'arena' | 'raindrop'): boolean {
+	return source === 'arena' ? !!env.ARENA_CLIENT_ID && !!env.ARENA_CLIENT_SECRET : !!env.RAINDROP_CLIENT_ID && !!env.RAINDROP_CLIENT_SECRET;
+}
+
+/** The copy that signs people in for this one, when this one has no app of its own: its https origin. */
+export function brokerOf(env: ConnectEnv | undefined): string | null {
+	try {
+		const url = new URL(env?.CONNECT_BROKER ?? '');
+		return url.protocol === 'https:' || url.hostname === 'localhost' ? url.origin : null;
+	} catch { return null; }
 }
 
 export const redirectUri = (origin: string, source: ConnectSource) => `${origin}/api/sources/connect/${source}/callback`;
@@ -102,7 +119,16 @@ async function raindropToken(body: Record<string, unknown>, fetcher: Fetcher): P
 
 /** New Raindrop tokens from a refresh token; Raindrop's last two weeks. */
 export async function refreshRaindrop(env: ConnectEnv, auth: SourceAuth, fetcher: Fetcher = fetch): Promise<SourceAuth> {
-	if (!auth.refresh || !env.RAINDROP_CLIENT_ID || !env.RAINDROP_CLIENT_SECRET) throw new ConnectError('Raindrop needs connecting again.');
+	if (!auth.refresh) throw new ConnectError('Raindrop needs connecting again.');
+	const broker = ownApp(env, 'raindrop') ? null : brokerOf(env);
+	if (broker) {
+		// Tokens from the broker's app are renewed with its secret, which never leaves it.
+		const response = await fetcher(`${broker}/api/sources/broker/refresh`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ source: 'raindrop', refresh: auth.refresh }) });
+		const json = await readJson(response);
+		if (!response.ok || !text(json.token)) throw new ConnectError('Raindrop needs connecting again.');
+		return { ...auth, token: text(json.token), refresh: text(json.refresh) || auth.refresh, expires: Number(json.expires) || Date.now() + 1_209_599_000 };
+	}
+	if (!env.RAINDROP_CLIENT_ID || !env.RAINDROP_CLIENT_SECRET) throw new ConnectError('Raindrop needs connecting again.');
 	const response = await raindropToken({ client_id: env.RAINDROP_CLIENT_ID, client_secret: env.RAINDROP_CLIENT_SECRET, grant_type: 'refresh_token', refresh_token: auth.refresh }, fetcher);
 	const json = await readJson(response);
 	if (!response.ok || !text(json.access_token)) throw new ConnectError('Raindrop needs connecting again.');
@@ -243,19 +269,32 @@ async function serverPost(bucket: R2Bucket, clientId: string, server: ServerMeta
 
 /* Starting and finishing */
 
-const challenge = async (verifier: string) => sha256(verifier);
+export const challenge = async (verifier: string) => sha256(verifier);
+
+/** Our own app's sign-in page at Are.na or Raindrop. */
+export async function appAuthorizeUrl(env: ConnectEnv, source: 'arena' | 'raindrop', redirect: string, state: string, verifier: string): Promise<string> {
+	const app = source === 'arena' ? { url: ARENA.authorize, id: env.ARENA_CLIENT_ID! } : { url: RAINDROP.authorize, id: env.RAINDROP_CLIENT_ID! };
+	const target = new URL(app.url);
+	target.search = new URLSearchParams({ client_id: app.id, redirect_uri: redirect, response_type: 'code', state, ...(source === 'arena' ? { scope: ARENA_SCOPE, code_challenge: await challenge(verifier), code_challenge_method: 'S256' } : {}) }).toString();
+	return target.href;
+}
 
 /** Where to send the person to sign in. `input` is a Bluesky handle or a Mastodon server. */
 export async function startConnect(env: ConnectEnv, origin: string, user: string, source: ConnectSource, input = '', fetcher: Fetcher = safePublicFetch): Promise<string> {
 	if (!env.DB || !connectAvailable(env, source)) throw new ConnectError('Linking this isn’t set up yet.');
 	const state = randomToken(), verifier = randomToken(48);
 	const redirect = redirectUri(origin, source);
-	if (source === 'arena' || source === 'raindrop') {
-		const app = source === 'arena' ? { url: ARENA.authorize, id: env.ARENA_CLIENT_ID! } : { url: RAINDROP.authorize, id: env.RAINDROP_CLIENT_ID! };
-		await savePending(env.DB, state, user, source, { verifier });
-		const target = new URL(app.url);
-		target.search = new URLSearchParams({ client_id: app.id, redirect_uri: redirect, response_type: 'code', state, ...(source === 'arena' ? { scope: ARENA_SCOPE, code_challenge: await challenge(verifier), code_challenge_method: 'S256' } : {}) }).toString();
+	if ((source === 'arena' || source === 'raindrop') && !ownApp(env, source)) {
+		// No app of our own: the broker signs the person in with its app and hands the result back
+		// only to whoever holds `verifier`, which never leaves this copy.
+		await savePending(env.DB, state, user, source, { verifier, broker: true });
+		const target = new URL(`${brokerOf(env)}/api/sources/broker/${source}`);
+		target.search = new URLSearchParams({ return: redirect, state, challenge: await challenge(verifier) }).toString();
 		return target.href;
+	}
+	if (source === 'arena' || source === 'raindrop') {
+		await savePending(env.DB, state, user, source, { verifier });
+		return appAuthorizeUrl(env, source, redirect, state, verifier);
 	}
 	if (source === 'mastodon') {
 		const server = mastodonServer(input);
@@ -284,6 +323,28 @@ export async function startConnect(env: ConnectEnv, origin: string, user: string
 	return target.href;
 }
 
+/** Trades a code from our own Are.na or Raindrop app for tokens, and asks who they belong to. */
+export async function exchangeAppCode(env: ConnectEnv, source: 'arena' | 'raindrop', code: string, redirect: string, verifier: string, fetcher: Fetcher = safePublicFetch): Promise<Connected> {
+	const arena = source === 'arena';
+	const body = arena
+		? { grant_type: 'authorization_code', client_id: env.ARENA_CLIENT_ID, client_secret: env.ARENA_CLIENT_SECRET, code, redirect_uri: redirect, code_verifier: verifier }
+		: { grant_type: 'authorization_code', client_id: env.RAINDROP_CLIENT_ID, client_secret: env.RAINDROP_CLIENT_SECRET, code, redirect_uri: redirect };
+	const response = arena ? await fetcher(ARENA.token, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) }) : await raindropToken(body, fetcher);
+	const tokens = await readJson(response);
+	const token = text(tokens.access_token);
+	if (!response.ok || !token) throw new ConnectError(`${arena ? 'Are.na' : 'Raindrop'} didn’t finish the sign-in. Try again.`);
+	const me = await readJson(await fetcher(arena ? ARENA.me : RAINDROP.me, { headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'user-agent': USER_AGENT } }));
+	if (arena) {
+		const slug = text(me.slug) || text((me.user as Record<string, unknown> | undefined)?.slug);
+		if (!slug) throw new ConnectError('Are.na didn’t say who you are. Try again.');
+		return { account: slug.toLowerCase(), auth: { token, id: text(String(me.id ?? '')) || undefined } };
+	}
+	const person = (me.user ?? {}) as Record<string, unknown>;
+	const id = String(person._id ?? '');
+	if (!id) throw new ConnectError('Raindrop didn’t say who you are. Try again.');
+	return { account: text(person.name) || text(person.fullName) || `Raindrop ${id}`, auth: { token, refresh: text(tokens.refresh_token) || undefined, expires: Date.now() + (Number(tokens.expires_in) || 1_209_599) * 1000, id } };
+}
+
 /** Checks what came back from signing in, and says who it proved them to be. */
 export async function finishConnect(env: ConnectEnv, origin: string, user: string, source: ConnectSource, query: URLSearchParams, fetcher: Fetcher = safePublicFetch): Promise<Connected> {
 	if (!env.DB) throw new ConnectError('Linking this isn’t set up yet.');
@@ -293,27 +354,21 @@ export async function finishConnect(env: ConnectEnv, origin: string, user: strin
 	const code = query.get('code');
 
 	if (source === 'arena' || source === 'raindrop') {
-		const pending = await takePending<{ verifier: string }>(env.DB, query.get('state'), user, source);
+		const pending = await takePending<{ verifier: string; broker?: boolean }>(env.DB, query.get('state'), user, source);
 		if (!pending) throw new ConnectError(expired);
-		if (denied || !code) throw new ConnectError('Access wasn’t allowed, so nothing was linked.');
-		const arena = source === 'arena';
-		const body = arena
-			? { grant_type: 'authorization_code', client_id: env.ARENA_CLIENT_ID, client_secret: env.ARENA_CLIENT_SECRET, code, redirect_uri: redirect, code_verifier: pending.verifier }
-			: { grant_type: 'authorization_code', client_id: env.RAINDROP_CLIENT_ID, client_secret: env.RAINDROP_CLIENT_SECRET, code, redirect_uri: redirect };
-		const response = arena ? await fetcher(ARENA.token, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) }) : await raindropToken(body, fetcher);
-		const tokens = await readJson(response);
-		const token = text(tokens.access_token);
-		if (!response.ok || !token) throw new ConnectError(`${arena ? 'Are.na' : 'Raindrop'} didn’t finish the sign-in. Try again.`);
-		const me = await readJson(await fetcher(arena ? ARENA.me : RAINDROP.me, { headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'user-agent': USER_AGENT } }));
-		if (arena) {
-			const slug = text(me.slug) || text((me.user as Record<string, unknown> | undefined)?.slug);
-			if (!slug) throw new ConnectError('Are.na didn’t say who you are. Try again.');
-			return { account: slug.toLowerCase(), auth: { token, id: text(String(me.id ?? '')) || undefined } };
+		if (denied) throw new ConnectError('Access wasn’t allowed, so nothing was linked.');
+		if (pending.broker) {
+			const handoff = query.get('broker_code');
+			const broker = brokerOf(env);
+			if (!handoff || !broker) throw new ConnectError(query.get('connect_error')?.slice(0, 200) || 'Access wasn’t allowed, so nothing was linked.');
+			const response = await fetcher(`${broker}/api/sources/broker/redeem`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ source, code: handoff, verifier: pending.verifier }) });
+			const json = await readJson(response);
+			const auth = json.auth as SourceAuth | undefined;
+			if (!response.ok || !text(json.account) || !auth?.token) throw new ConnectError(`${source === 'arena' ? 'Are.na' : 'Raindrop'} didn’t finish the sign-in. Try again.`);
+			return { account: text(json.account), auth: { token: auth.token, refresh: auth.refresh || undefined, expires: Number(auth.expires) || undefined, id: auth.id || undefined } };
 		}
-		const person = (me.user ?? {}) as Record<string, unknown>;
-		const id = String(person._id ?? '');
-		if (!id) throw new ConnectError('Raindrop didn’t say who you are. Try again.');
-		return { account: text(person.name) || text(person.fullName) || `Raindrop ${id}`, auth: { token, refresh: text(tokens.refresh_token) || undefined, expires: Date.now() + (Number(tokens.expires_in) || 1_209_599) * 1000, id } };
+		if (!code) throw new ConnectError('Access wasn’t allowed, so nothing was linked.');
+		return exchangeAppCode(env, source, code, redirect, pending.verifier, fetcher);
 	}
 
 	if (source === 'mastodon') {

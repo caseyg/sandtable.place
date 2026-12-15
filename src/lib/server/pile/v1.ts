@@ -35,7 +35,7 @@ export const API_HEADERS = {
 	'sandpile-version': API_VERSION,
 	'access-control-allow-origin': '*',
 	'access-control-allow-headers': 'Authorization, Content-Type',
-	'access-control-allow-methods': 'GET, OPTIONS',
+	'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
 	'access-control-expose-headers': 'WWW-Authenticate, Sandpile-Version, Content-Disposition'
 };
 
@@ -95,7 +95,7 @@ export function item(hit: SourceHit): ApiItem {
 	};
 }
 
-function itemFull(document: StoredDocument): ApiItemFull {
+export function itemFull(document: StoredDocument): ApiItemFull {
 	const next = document.from + document.text.length;
 	return {
 		...item(document), summary: document.summary ?? null, published: document.published ?? null, updated: document.updated ?? null, links: document.links,
@@ -109,7 +109,13 @@ function itemFull(document: StoredDocument): ApiItemFull {
 // ——— Privacy
 
 /** Whether a token may see this save. */
-export const visible = (grant: TokenGrant, hit: Pick<SourceHit, 'private' | 'source'>) => !hit.private || grant.privateSources.includes(hit.source);
+export const visible = (grant: TokenGrant, hit: Pick<SourceHit, 'private' | 'source'> & { id?: string }) =>
+	hit.private
+		? grant.privateSources.includes(hit.source) || (hit.source === 'apps' && !!grant.appTag && !!hit.id?.startsWith(`${grant.appTag}~`))
+		: !grant.publicSources || grant.publicSources.includes(hit.source);
+/** Whether a token may see anything at all from this source. */
+const opens = (grant: TokenGrant, source: string) => grant.privateSources.includes(source) || !grant.publicSources || grant.publicSources.includes(source);
+const publicOpen = (grant: TokenGrant, source: string) => !grant.publicSources || grant.publicSources.includes(source);
 /**
  * The store is asked as the owner (the token is theirs, so tags and collections show), with private
  * saves narrowed in SQL to the consented sources (`privateFrom`). Reads that can't narrow in SQL
@@ -161,7 +167,7 @@ export async function listItems(backend: SourceBackend, grant: TokenGrant, param
 	const limit = limitOf(params), offset = offsetOf(params);
 	const highlighted = params.get('has_highlights');
 	const result = await backend.search({
-		owner: AS_OWNER, privateFrom: grant.privateSources, query: text(params, 'q'), source: sourceOf(params), kind: text(params, 'kind', 40), place: text(params, 'collection'), tag: text(params, 'tag', 100),
+		owner: AS_OWNER, privateFrom: grant.privateSources, publicFrom: grant.publicSources ?? undefined, ownApp: grant.appTag ?? undefined, query: text(params, 'q'), source: sourceOf(params), kind: text(params, 'kind', 40), place: text(params, 'collection'), tag: text(params, 'tag', 100),
 		since: dateOf(params, 'saved_after'), until: dateOf(params, 'saved_before'), highlighted: highlighted === 'true' ? true : undefined, limit, offset
 	});
 	const data = result.hits.filter((hit) => visible(grant, hit)).map(item);
@@ -204,7 +210,7 @@ export async function similarTo(backend: SourceBackend, grant: TokenGrant, id: s
 /** `GET /v1/collections`: channels, collections, shelves and folders, with how many saves this token can see in each. */
 export async function listCollections(backend: SourceBackend, grant: TokenGrant, params: URLSearchParams): Promise<ApiList<ApiCollection>> {
 	const source = sourceOf(params);
-	const places = [...(await backend.places({ owner: false, publicOnly: true, source }))];
+	const places = [...(await backend.places({ owner: false, publicOnly: true, source }))].filter((place) => publicOpen(grant, place.source));
 	for (const allowed of grant.privateSources) {
 		if (source && source !== allowed) continue;
 		// Counted again as the owner, for this source alone: its private places replace its public counts.
@@ -220,11 +226,11 @@ export async function listCollections(backend: SourceBackend, grant: TokenGrant,
 /** `GET /v1/connections`: what is linked, whether it's working, and how much each holds. */
 export async function listConnections(backend: SourceBackend, grant: TokenGrant): Promise<ApiList<ApiConnection>> {
 	const statuses: SourceStatus[] = await backend.status();
-	const data = statuses.filter((status) => status.linked || status.documents > 0).map((status): ApiConnection => ({
+	const data = statuses.filter((status) => (status.linked || status.documents > 0) && opens(grant, status.source)).map((status): ApiConnection => ({
 		id: connectionId(status.source), object: 'connection', source: status.source, name: sourceInfo(status.source)?.name ?? status.name,
 		status: !status.linked ? 'not_linked' : status.configured ? 'active' : 'needs_sign_in', syncing: status.syncing,
 		// Counts of private saves are themselves a little private: shown only with consent for that source.
-		item_count: grant.privateSources.includes(status.source) ? status.documents : status.documents - status.private,
+		item_count: (publicOpen(grant, status.source) ? status.documents - status.private : 0) + (grant.privateSources.includes(status.source) ? status.private : 0),
 		private_item_count: grant.privateSources.includes(status.source) ? status.private : 0,
 		highlight_count: status.private === 0 || grant.privateSources.includes(status.source) ? status.highlights : 0, newest_saved_at: status.newest ?? null, last_synced_at: status.synced ?? null
 	}));
