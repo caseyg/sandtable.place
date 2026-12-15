@@ -62,6 +62,15 @@ const keysJson = (keys?: string[]) => (keys ? JSON.stringify(keys) : null);
 export interface SearchOptions {
 	/** True only for the signed-in owner; otherwise private documents are left out. */
 	owner: boolean;
+	/**
+	 * With `owner`: private documents only from these sources (a Sandpile token's consent). Absent,
+	 * the owner sees every private document.
+	 */
+	privateFrom?: string[];
+	/** With `owner` and `privateFrom`: public documents only from these sources. Absent, from every source. */
+	publicFrom?: string[];
+	/** With `privateFrom`: an app's own saves too (source `apps`, ids starting with this tag). */
+	ownApp?: string;
 	query?: string;
 	/** One source, or several. */
 	source?: string | string[];
@@ -899,6 +908,13 @@ export class SourceIndex {
 		const clauses: string[] = [], params: unknown[] = [];
 		// The one place privacy is applied to reads.
 		if (options.owner !== true) clauses.push('d.private = 0');
+		else if (options.privateFrom) {
+			const among = (list: string[]) => `d.source IN (${list.map(() => '?').join(', ') || "''"})`;
+			const publicPart = options.publicFrom ? `(d.private = 0 AND ${among(options.publicFrom)})` : 'd.private = 0';
+			const own = options.ownApp ? " OR (d.private = 1 AND d.source = 'apps' AND substr(d.id, 1, ?) = ?)" : '';
+			clauses.push(`(${publicPart} OR (d.private = 1 AND ${among(options.privateFrom)})${own})`);
+			params.push(...(options.publicFrom ?? []), ...options.privateFrom, ...(options.ownApp ? [options.ownApp.length + 1, `${options.ownApp}~`] : []));
+		}
 		const sources = (Array.isArray(options.source) ? options.source : options.source ? [options.source] : []).filter(Boolean);
 		if (sources.length) { clauses.push(`d.source IN (${sources.map(() => '?').join(', ')})`); params.push(...sources); }
 		if (options.kind) { clauses.push('d.kind = ?'); params.push(options.kind.toLowerCase()); }
@@ -998,8 +1014,9 @@ export class SourceIndex {
 	}
 
 	/** The channels, collections or shelves of a source, with how many documents each holds. */
-	places(options: { owner: boolean; source?: string }): { source: string; place: string; count: number }[] {
-		if (options.owner !== true) return [];
+	places(options: { owner: boolean; source?: string; publicOnly?: boolean }): { source: string; place: string; count: number }[] {
+		// Anyone but the owner sees no places, unless asked for those of public saves alone (Sandpile's API, for a token without private consent).
+		if (options.owner !== true && options.publicOnly !== true) return [];
 		return this.sql.all<{ source: string; place: string; count: number }>(
 			`SELECT d.source, json_each.value AS place, count(*) AS count FROM docs d, json_each(d.places) WHERE ${options.owner === true ? '1' : 'd.private = 0'} AND (? IS NULL OR d.source = ?)
 			 GROUP BY d.source, json_each.value ORDER BY count DESC LIMIT 500`, options.source ?? null, options.source ?? null

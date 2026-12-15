@@ -51,3 +51,6 @@ dist-storybook/
 .sources/
 .map-cache/
 debug-storybook.log
+
+# Self-hosting: your own copy of deploy/wrangler.template.jsonc, with your ids
+.self-host

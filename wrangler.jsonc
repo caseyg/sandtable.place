@@ -84,7 +84,7 @@
 		/** The previews this site will sign people in to with their account here (src/lib/server/accounts/preview-signin.ts). */
 		"PREVIEW_HOSTS": "*-sandtable.caseygollan.workers.dev"
 	},
-	"assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare" },
+	"assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare", "run_worker_first": ["/"] },
 	"observability": { "enabled": true },
 	/**
 	 * Per-address limits on the endpoints that cost money, fetch other sites or send email
@@ -97,5 +97,9 @@
 	],
 	"workers_dev": true,
 	"preview_urls": true,
-	"routes": [{ "pattern": "sandtable.place", "custom_domain": true }]
+	/** pile.sandtable.place is Sandpile, the content API: the same Worker for now (`/v1`, `/mcp`, `/docs`, `/oauth`). */
+	"routes": [
+		{ "pattern": "sandtable.place", "custom_domain": true },
+		{ "pattern": "pile.sandtable.place", "custom_domain": true }
+	]
 }
