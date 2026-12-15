@@ -12,7 +12,7 @@
 import type { StoredRecord } from '../sources/index';
 import type { SourceBackend } from '../sources/access';
 import type { TokenGrant } from './tokens';
-import { API_HEADERS, ApiError, itemId } from './v1';
+import { API_HEADERS, ApiError, itemId, visible } from './v1';
 
 export const EXPORT_FORMATS = ['jsonl', 'markdown', 'sql'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
@@ -48,7 +48,7 @@ export async function* visibleItems(backend: SourceBackend, grant: TokenGrant | 
 	let after = 0;
 	for (;;) {
 		const page = await backend.exportPage(after, { source });
-		for (const record of page.documents) if (grant === 'owner' || !record.private || grant.privateSources.includes(record.source)) yield exportItem(record);
+		for (const record of page.documents) if (grant === 'owner' || visible(grant, { private: !!record.private, source: record.source })) yield exportItem(record);
 		if (page.next === null) return;
 		after = page.next;
 	}

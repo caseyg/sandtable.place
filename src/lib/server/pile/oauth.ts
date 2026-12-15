@@ -14,7 +14,7 @@
  */
 import { randomToken, sha256 } from '../social/dpop';
 import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
-import { TOKEN_PREFIX } from './tokens';
+import { TOKEN_PREFIX, decodeSources, encodeSources, type GrantSources } from './tokens';
 
 /** An access token's life. Apps renew it with their refresh token. */
 export const ACCESS_SECONDS = 3600;
@@ -193,11 +193,10 @@ export async function checkAuthorize(db: D1Database, params: URLSearchParams, or
 }
 
 /** After the person said yes: the address to send them back to, with a one-use code. */
-export async function approve(db: D1Database, request: AuthorizeRequest, userId: string, privateSources: string[], origin: string): Promise<string> {
+export async function approve(db: D1Database, request: AuthorizeRequest, userId: string, granted: string[] | GrantSources, origin: string): Promise<string> {
 	const code = `${CODE_PREFIX}${randomToken(32)}`;
-	const sources = [...new Set(privateSources)].filter((source) => /^[a-z]{2,20}$/.test(source)).sort();
 	await db.prepare('INSERT INTO oauth_codes (code_hash, client_id, client_name, user_id, redirect_uri, code_challenge, private_sources, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-		.bind(await sha256(code), request.client.id, request.client.name, userId, request.redirectUri, request.codeChallenge, sources.length ? JSON.stringify(sources) : null, new Date(Date.now() + CODE_MINUTES * 60_000).toISOString()).run();
+		.bind(await sha256(code), request.client.id, request.client.name, userId, request.redirectUri, request.codeChallenge, encodeSources(granted), new Date(Date.now() + CODE_MINUTES * 60_000).toISOString()).run();
 	const target = new URL(request.redirectUri);
 	target.searchParams.set('code', code);
 	if (request.state !== null) target.searchParams.set('state', request.state);
@@ -271,6 +270,8 @@ export interface AppView {
 	clientId: string;
 	name: string;
 	privateSources: string[];
+	/** Null when every source's public saves are open. */
+	publicSources: string[] | null;
 	allowed: string;
 	lastUsed: string | null;
 }
@@ -281,9 +282,8 @@ export async function listApps(db: D1Database, userId: string): Promise<AppView[
 		WHERE user_id = ? AND client_id IS NOT NULL AND revoked IS NULL AND refresh_expires > ? GROUP BY client_id ORDER BY allowed DESC`)
 		.bind(userId, new Date().toISOString()).all<{ client_id: string; name: string; private_sources: string | null; allowed: string; last_used: string | null }>();
 	return results.map((row) => {
-		let privateSources: string[] = [];
-		try { privateSources = row.private_sources ? JSON.parse(row.private_sources) : []; } catch { /* none */ }
-		return { clientId: row.client_id, name: row.name, privateSources, allowed: row.allowed, lastUsed: row.last_used };
+		const sources = decodeSources(row.private_sources);
+		return { clientId: row.client_id, name: row.name, privateSources: sources.private, publicSources: sources.public, allowed: row.allowed, lastUsed: row.last_used };
 	});
 }
 

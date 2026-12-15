@@ -4,10 +4,11 @@
 	import { Button, ConfirmDialog, Notice, Page, PageHeader, TextField } from '$lib/components/ui';
 	import Checkbox from '$lib/components/ui/Checkbox.svelte';
 	import Section from '$lib/components/ui/Section.svelte';
+	import { sourceInfo } from '$lib/source-links';
 
 	let { data }: { data: PageData } = $props();
 
-	interface TokenView { id: string; name: string; hint: string; scopes: string[]; privateSources: string[]; created: string; lastUsed: string | null; uses: number }
+	interface TokenView { id: string; name: string; hint: string; scopes: string[]; privateSources: string[]; publicSources?: string[] | null; created: string; lastUsed: string | null; uses: number }
 
 	let tokens = $state<TokenView[]>([]);
 	$effect(() => { tokens = data.tokens; });
@@ -20,7 +21,7 @@
 	let revoking = $state<TokenView | null>(null);
 	let revokeOpen = $state(false);
 
-	interface AppView { clientId: string; name: string; privateSources: string[]; allowed: string; lastUsed: string | null }
+	interface AppView { clientId: string; name: string; privateSources: string[]; publicSources?: string[] | null; allowed: string; lastUsed: string | null }
 	let apps = $state<AppView[]>([]);
 	$effect(() => { apps = data.apps; });
 	let removing = $state<AppView | null>(null);
@@ -35,7 +36,15 @@
 		else problem = 'That didn’t go through. Try again in a moment.';
 	}
 
-	const sourceName = (id: string) => data.privateSources.find((source) => source.source === id)?.name ?? id;
+	const sourceName = (id: string) => data.privateSources.find((source) => source.source === id)?.name ?? sourceInfo(id)?.name ?? id;
+	/** What a token or app can read, in a line. */
+	function reach(given: { privateSources: string[]; publicSources?: string[] | null }): string {
+		const pub = given.publicSources === undefined || given.publicSources === null ? 'Public saves' : given.publicSources.length ? `Public saves from ${given.publicSources.map(sourceName).join(', ')}` : '';
+		const priv = given.privateSources.length ? `private saves from ${given.privateSources.map(sourceName).join(', ')}` : '';
+		if (pub && priv) return `${pub}, and ${priv}`;
+		if (priv) return priv[0].toUpperCase() + priv.slice(1);
+		return pub ? `${pub} only` : 'Nothing';
+	}
 	const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'never');
 	const shown = $derived(made?.token ?? 'pile_…');
 
@@ -139,7 +148,7 @@
 						<div>
 							<strong>{token.name}</strong> <code class="muted">pile_…{token.hint}</code>
 							<div class="muted small">
-								{token.privateSources.length ? `Public saves, and private saves from ${token.privateSources.map(sourceName).join(', ')}` : 'Public saves only'}
+								{reach(token)}
 								· made {day(token.created)} · last used {day(token.lastUsed)}{token.uses ? ` · ${token.uses.toLocaleString('en-US')} requests` : ''}
 							</div>
 						</div>
@@ -160,7 +169,7 @@
 						<div>
 							<strong>{app.name}</strong>
 							<div class="muted small">
-								{app.privateSources.length ? `Public saves, and private saves from ${app.privateSources.map(sourceName).join(', ')}` : 'Public saves only'}
+								{reach(app)}
 								· allowed {day(app.allowed)} · last used {day(app.lastUsed)}
 							</div>
 						</div>
