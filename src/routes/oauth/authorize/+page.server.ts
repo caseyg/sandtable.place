@@ -29,6 +29,7 @@ export const load: PageServerLoad = async ({ url, locals, platform, setHeaders }
 		app: { name: client.name, firstParty: !!client.firstParty, home: client.clientUri ?? null, returnsTo: to.protocol === 'https:' || to.protocol === 'http:' ? to.host : `${to.protocol}//`, registered: client.id.startsWith('cli_') },
 		person: { name: viewer.name, handle: viewer.handle },
 		sources: await consentSources(sourceBackend(platform?.env, viewer.id)),
+		save: checked.ok.scope.split(' ').includes('save'),
 		csrf: viewer.csrf
 	};
 };
@@ -50,9 +51,11 @@ export const actions: Actions = {
 		const publicTicked = ticked('public'), privateTicked = ticked('private');
 		const granted = {
 			public: shown.filter((site) => site.publicCount > 0 && publicTicked.has(site.source)).map((site) => site.source),
-			private: shown.filter((site) => site.privateCount > 0 && privateTicked.has(site.source)).map((site) => site.source)
+			private: shown.filter((site) => site.privateCount > 0 && privateTicked.has(site.source)).map((site) => site.source),
+			// Only when the app asked for it, and the person left the box ticked.
+			save: checked.ok.scope.split(' ').includes('save') && form.get('save') === 'yes'
 		};
-		if (shown.length && !granted.public.length && !granted.private.length) return fail(400, { problem: 'Tick at least one site, or choose Not now.' });
+		if (shown.length && !granted.public.length && !granted.private.length && !granted.save) return fail(400, { problem: 'Tick at least one site, or choose Not now.' });
 		redirect(303, await approve(db, checked.ok, viewer.id, granted, url.origin));
 	}
 };

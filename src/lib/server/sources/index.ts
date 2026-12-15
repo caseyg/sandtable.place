@@ -69,6 +69,8 @@ export interface SearchOptions {
 	privateFrom?: string[];
 	/** With `owner` and `privateFrom`: public documents only from these sources. Absent, from every source. */
 	publicFrom?: string[];
+	/** With `privateFrom`: an app's own saves too (source `apps`, ids starting with this tag). */
+	ownApp?: string;
 	query?: string;
 	/** One source, or several. */
 	source?: string | string[];
@@ -909,8 +911,9 @@ export class SourceIndex {
 		else if (options.privateFrom) {
 			const among = (list: string[]) => `d.source IN (${list.map(() => '?').join(', ') || "''"})`;
 			const publicPart = options.publicFrom ? `(d.private = 0 AND ${among(options.publicFrom)})` : 'd.private = 0';
-			clauses.push(`(${publicPart} OR (d.private = 1 AND ${among(options.privateFrom)}))`);
-			params.push(...(options.publicFrom ?? []), ...options.privateFrom);
+			const own = options.ownApp ? " OR (d.private = 1 AND d.source = 'apps' AND substr(d.id, 1, ?) = ?)" : '';
+			clauses.push(`(${publicPart} OR (d.private = 1 AND ${among(options.privateFrom)})${own})`);
+			params.push(...(options.publicFrom ?? []), ...options.privateFrom, ...(options.ownApp ? [options.ownApp.length + 1, `${options.ownApp}~`] : []));
 		}
 		const sources = (Array.isArray(options.source) ? options.source : options.source ? [options.source] : []).filter(Boolean);
 		if (sources.length) { clauses.push(`d.source IN (${sources.map(() => '?').join(', ')})`); params.push(...sources); }

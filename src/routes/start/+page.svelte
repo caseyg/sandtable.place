@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	import { Button, Notice, TextField } from '$lib/components/ui';
 	import type { PileSource } from '$lib/components/pile/Hourglass.svelte';
 	import PileLive, { type LiveSave } from '$lib/components/pile/PileLive.svelte';
@@ -145,7 +146,7 @@
 		<h2 id="step-site"><span class="n">1</span> Where do you save things?</h2>
 		<div class="sites" role="radiogroup" aria-label="Site">
 			{#each SITES as one (one.id)}
-				<button type="button" role="radio" aria-checked={site === one.id} class:on={site === one.id} onclick={() => pick(one.id)}>{one.name}</button>
+				<button type="button" role="radio" aria-checked={site === one.id} class:on={site === one.id} onclick={() => pick(one.id)}>{#if one.id !== 'link'}<SourceLogo source={one.id} />{' '}{/if}{one.name}</button>
 			{/each}
 		</div>
 		<form class="who" onsubmit={look}>

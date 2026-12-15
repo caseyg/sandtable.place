@@ -172,7 +172,7 @@ export interface ProcessedItem {
 	embedding: { model: string; dimensions: number; vector: number[] } | null;
 }
 
-async function tagsFor(env: TryEnv, title: string, text: string): Promise<string[]> {
+export async function tagsFor(env: TryEnv, title: string, text: string): Promise<string[]> {
 	const model = textModel(env);
 	if (!model || !text.trim()) return [];
 	try {
@@ -189,7 +189,7 @@ async function tagsFor(env: TryEnv, title: string, text: string): Promise<string
 	}
 }
 
-async function vectorFor(env: TryEnv, title: string, text: string): Promise<ProcessedItem['embedding']> {
+export async function vectorFor(env: TryEnv, title: string, text: string): Promise<ProcessedItem['embedding']> {
 	if (!env.AI || !text.trim()) return null;
 	try {
 		const answer = (await env.AI.run(EMBED_MODEL, { input: [`title: ${title || 'none'} | text: ${text.slice(0, 6000)}`], dimensions: EMBED_DIMENSIONS })) as { data?: { embedding?: number[] }[] };
