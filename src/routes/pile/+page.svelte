@@ -78,7 +78,7 @@
 
 	<section class="grid three" aria-labelledby="yours">
 		<h2 id="yours" class="span">Yours, not ours</h2>
-		<article><h3>Take it with you</h3><p>Download everything at any time, as JSON, Markdown or a database file. Or delete it.</p></article>
+		<article><h3>Take it with you</h3><p>Download everything at any time, as JSON, Markdown files or a SQLite database. Or delete it.</p></article>
 		<article><h3>Pay what it costs</h3><p>Reading and embedding are billed at cost, with an estimate before anything runs. A friend can cover you, and sees totals, never your saves.</p></article>
 		<article><h3>Run your own</h3><p>Open source, and it deploys to your own Cloudflare account. Sign in through ours or register your own apps.</p></article>
 	</section>

@@ -3,6 +3,7 @@ import { userRequest } from '$lib/server/accounts/session';
 import { sourceBackend } from '$lib/server/sources/access';
 import { listTables, readTable, tablesStore } from '$lib/server/tables';
 import { isSourceId } from '$lib/source-links';
+import { exportResponse, visibleItems } from '$lib/server/pile/export';
 
 export const prerender = false;
 
@@ -14,6 +15,9 @@ export const prerender = false;
  *
  * `?source=arena` keeps to one source (its link and its documents, no tables). `?likeness` adds
  * each likeness vector's numbers, which are most of the file's size.
+ *
+ * `?format=markdown` (a .zip, a file per save) or `?format=sql` (a SQLite script) give the saves
+ * alone, private ones included, in Sandpile's export shapes (`$lib/server/pile/export`).
  */
 export const GET: RequestHandler = async ({ request, url, platform }) => {
 	const viewer = await userRequest(request, platform?.env);
@@ -24,6 +28,13 @@ export const GET: RequestHandler = async ({ request, url, platform }) => {
 	const asked = url.searchParams.get('source');
 	const source = asked && isSourceId(asked) ? asked : undefined;
 	const numbers = url.searchParams.has('likeness');
+	const format = url.searchParams.get('format');
+	if (format === 'markdown' || format === 'sql') {
+		if (!backend) return new Response('Your saves can’t be reached here.', { status: 503 });
+		const response = exportResponse(visibleItems(backend, 'owner', source), format, source ? `sandpile-${source}` : 'sandpile');
+		response.headers.delete('access-control-allow-origin');
+		return response;
+	}
 	const encoder = new TextEncoder();
 	const body = new ReadableStream<Uint8Array>({
 		async start(controller) {

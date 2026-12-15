@@ -311,10 +311,12 @@
 	{/if}
 
 	<Section title="Your data">
-		<p>Look through everything we keep for you, item by item, or download it: your account, your links (without the Readwise token), every copied item with its text, and your tables, as one JSON Lines file.</p>
+		<p>Look through everything we keep for you, item by item, or download it: your account, your links (without the Readwise token), every copied item with its text, and your tables, as one JSON Lines file. Or take just your saves as Markdown files for a notes app, or as a SQLite database.</p>
 		<div class="actions">
 			<Button href="/account/data/" variant="secondary">See what we keep</Button>
 			<Button href="/api/sources/export" variant="quiet">Download my data</Button>
+			<Button href="/api/sources/export?format=markdown" variant="quiet">Saves as Markdown</Button>
+			<Button href="/api/sources/export?format=sql" variant="quiet">Saves as SQLite</Button>
 			<Button href="/account/developers/" variant="quiet">API and MCP tokens</Button>
 		</div>
 		<p>Deleting is immediate and can’t be undone. Nothing is held back afterwards.</p>

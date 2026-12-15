@@ -100,7 +100,9 @@
 		return rest ? `${out}?${rest}` : out;
 	}
 
-	const curl = (path: string, op: Operation) => `curl "${spec.servers[0].url}${requestPath(path, op)}" \\\n  -H "Authorization: Bearer ${token ? token.slice(0, 9) + '…' : 'pile_…'}"`;
+	/** Whether an endpoint answers a file to keep rather than JSON to read. */
+	const isDownload = (op: Operation) => op.operationId === 'exportItems';
+	const curl = (path: string, op: Operation) => `curl "${spec.servers[0].url}${requestPath(path, op)}" \\\n  -H "Authorization: Bearer ${token ? token.slice(0, 9) + '…' : 'pile_…'}"${isDownload(op) ? ' \\\n  -OJ' : ''}`;
 
 	async function send(path: string, op: Operation) {
 		sending = op.operationId;
@@ -110,6 +112,17 @@
 			const response = token.trim()
 				? await fetch(requestPath(path, op), { headers: { authorization: `Bearer ${token.trim()}` }, credentials: 'omit' })
 				: await fetch(requestPath(path, op), { credentials: 'same-origin' });
+			const disposition = response.headers.get('content-disposition') ?? '';
+			if (response.ok && disposition.startsWith('attachment')) {
+				// A download: keep it as a file, and say what came.
+				const blob = await response.blob();
+				const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'sandpile-export';
+				const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+				answers[op.operationId] = { status: response.status, ms: Math.round(performance.now() - started), body: `Downloaded ${name}, ${(blob.size / 1024).toFixed(1)} KB.` };
+				return;
+			}
 			const text = await response.text();
 			let body = text;
 			try { body = JSON.stringify(JSON.parse(text), null, 2); } catch { /* not JSON */ }

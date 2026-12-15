@@ -64,6 +64,16 @@ export function openApi(origin: string) {
 				}
 			},
 			'/v1/collections': { get: { operationId: 'listCollections', summary: 'List collections', description: 'Channels, collections, shelves and folders, largest first.', parameters: [query('source', 'Only one source.')], responses: ok(list('#/components/schemas/Collection'), 'Every collection.') } },
+			'/v1/export': {
+				get: {
+					operationId: 'exportItems', summary: 'Export everything', description: 'Every save this token can see, whole, as one download: `jsonl` (one item a line, with text and highlights), `markdown` (a .zip with a Markdown file per save, in a folder per source) or `sql` (a SQLite script: `sqlite3 pile.db < sandpile.sql`). Written as it’s read, so it starts at once.',
+					parameters: [query('format', '`jsonl` (default), `markdown` or `sql`.', { type: 'string', enum: ['jsonl', 'markdown', 'sql'] }), query('source', 'Only one source.')],
+					responses: {
+						200: { description: 'The download.', content: { 'application/x-ndjson': { schema: { $ref: '#/components/schemas/ExportItem' } }, 'application/zip': { schema: { type: 'string', format: 'binary' } }, 'application/sql': { schema: { type: 'string' } } } },
+						400: { $ref: '#/components/responses/Error' }, 401: { $ref: '#/components/responses/Error' }
+					}
+				}
+			},
 			'/v1/connections': { get: { operationId: 'listConnections', summary: 'List connections', description: 'The services you’ve linked, whether each is working, and how much each holds.', responses: ok(list('#/components/schemas/Connection'), 'Every connection.') } }
 		},
 		components: {
@@ -95,6 +105,16 @@ export function openApi(origin: string) {
 							links: { type: 'array', items: { type: 'string' } }, text: str('Its text as Markdown, from `text_offset`.'), text_from: nullable('`source` or `page`: where the text came from.'),
 							text_offset: int('Where this part of the text starts.'), text_next_offset: { type: ['integer', 'null'], description: 'Where the next part starts, or null at the end.' },
 							highlights: { type: 'array', items: { $ref: '#/components/schemas/Highlight' } }
+						}
+					}]
+				},
+				ExportItem: {
+					allOf: [{ $ref: '#/components/schemas/Item' }, {
+						type: 'object', description: 'One line of a `jsonl` export: a save whole.',
+						properties: {
+							summary: nullable('Its summary.'), published: nullable('When it was published.'), updated: nullable('When it last changed at the source.'),
+							text: str('All of its text, as Markdown.'), text_from: nullable('`source` or `page`.'), picture_text: nullable('Words read in its picture.'),
+							links: { type: 'array', items: { type: 'string' } }, highlights: { type: 'array', items: { $ref: '#/components/schemas/Highlight' } }
 						}
 					}]
 				},
