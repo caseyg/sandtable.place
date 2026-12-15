@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button, Notice, TextField } from '$lib/components/ui';
-	import Hourglass, { type PileSource } from '$lib/components/pile/Hourglass.svelte';
+	import type { PileSource } from '$lib/components/pile/Hourglass.svelte';
+	import PileLive, { type LiveSave } from '$lib/components/pile/PileLive.svelte';
 
 	type Site = 'bluesky' | 'mastodon' | 'arena' | 'raindrop';
 	interface RecentItem { url: string; title: string; when: string | null; kind: string; image: string | null }
@@ -31,6 +32,9 @@
 		const had = pile.find((one) => one.id === id);
 		pile = had ? pile.map((one) => (one.id === id ? { ...one, name, total: Math.max(one.total, total) } : one)) : [...pile, { id, name, total, processed: 0 }];
 	}
+	/** The source of each save sent off to be processed, and the one going through the neck now. */
+	let runs = $state<string[]>([]);
+	let through = $state<LiveSave | null>(null);
 	let chosen = $state('');
 	let result = $state<Processed | null>(null);
 	let key = $state('');
@@ -78,6 +82,11 @@
 		if (!chosen) return;
 		problem = '';
 		busy = 'processing';
+		const mine = recent && pile.some((one) => one.id === recent!.site) ? recent : null;
+		if (mine) {
+			runs = [...runs, mine.site];
+			through = { title: mine.items.find((one) => one.url === chosen)?.title ?? chosen, url: chosen, facts: null };
+		}
 		try {
 			const response = await fetch('/v1/try', {
 				method: 'POST',
@@ -88,12 +97,15 @@
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			result = answer as unknown as Processed;
 			if (result.starter_key.key) key = result.starter_key.key;
+			if (mine) through = { title: result.title || through!.title, url: result.url, facts: { words: result.words, screenshot: result.screenshot_url, tags: result.tags, dimensions: result.embedding?.dimensions ?? null, vector: result.embedding?.vector.slice(0, 28) ?? [] } };
 			if (recent) pile = pile.map((one) => (one.id === recent!.site ? { ...one, processed: Math.min(one.total, one.processed + 1) } : one));
 			// Kept on this device (not just this tab), so signing in by an emailed link in another tab still finds it.
 			localStorage.setItem('pile-try', JSON.stringify({ key, site: recent?.site ?? null, user: recent?.user ?? null, total: recent?.total ?? null, estimate: recent?.estimate_all ?? null, title: result.title, screenshot: result.screenshot_url, expires: result.starter_key.expires_at }));
 			copied = false;
 		} catch (cause) {
 			problem = (cause as Error).message;
+			// It never went through: its grain goes back in the pile.
+			if (mine) { runs = runs.slice(0, -1); through = null; }
 		} finally {
 			busy = '';
 		}
@@ -146,8 +158,8 @@
 
 	{#if pile.length}
 		<section class="pile" aria-label="Your pile so far">
-			<Hourglass sources={pile} label="Your pile so far" />
-			<p class="muted small">Every grain is something you’ve saved, waiting to be processed. Look up another site to add its saves; sign in and they all fall through.</p>
+			<PileLive sources={pile} {runs} busy={busy === 'processing'} save={through} label="Your pile so far" />
+			<p class="muted small">Every grain is something you’ve saved, waiting to be processed. Look up another site to add its saves, pick one below to send it through the neck, and sign in for them all to fall through.</p>
 		</section>
 	{/if}
 	{#if recent?.items.length}
@@ -260,7 +272,7 @@
 	}
 
 	.step { display: grid; gap: var(--space-3); }
-	.pile { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg, 12px); }
+	.pile { display: grid; gap: var(--space-2); }
 
 	.sites { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 	.sites button {
