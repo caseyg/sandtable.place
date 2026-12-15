@@ -14,6 +14,8 @@ export function sameOrigin(request: Request): boolean {
 export function forbiddenForm(request: Request, routeId: string | null): boolean {
 	// A webhook is posted by another service, by design, and needs no cookie: its address is its key.
 	if (routeId === '/api/sources/readwise/hook/[token]') return false;
+	// OAuth's token and revocation endpoints take forms from apps anywhere, by design, and read no cookie.
+	if (routeId === '/oauth/token' || routeId === '/oauth/revoke') return false;
 	const mime = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
 	return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) &&
 		['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'].includes(mime ?? '') &&

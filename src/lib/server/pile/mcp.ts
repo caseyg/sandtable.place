@@ -6,6 +6,7 @@
  */
 import type { SourceBackend } from '../sources/access';
 import type { TokenGrant } from './tokens';
+import { saveForApp, type AppSaveEnv } from './app-saves';
 import { ApiError, listCollections, listConnections, listItems, retrieveItem, search, similarTo, API_VERSION } from './v1';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
@@ -24,7 +25,12 @@ interface Tool {
 	description: string;
 	inputSchema: Record<string, unknown>;
 	call(args: Record<string, unknown>): Promise<unknown>;
+	/** Changes something: only offered to apps allowed to save. */
+	writes?: boolean;
 }
+
+/** Where saves made through MCP are processed. */
+export interface McpContext { env: AppSaveEnv; origin: string }
 
 const params = (args: Record<string, unknown>, names: string[]) => {
 	const out = new URLSearchParams();
@@ -44,8 +50,8 @@ const FILTER_PROPS = {
 	limit: { type: 'integer', minimum: 1, maximum: 50 }
 };
 
-function tools(backend: SourceBackend, grant: TokenGrant): Tool[] {
-	return [
+function tools(backend: SourceBackend, grant: TokenGrant, context?: McpContext): Tool[] {
+	const reads: Tool[] = [
 		{
 			name: 'search', title: 'Search saves',
 			description: 'Search everything the person saved (Are.na, Bluesky, Mastodon, Raindrop, Readwise, websites, bookmarks, uploads). mode "words" matches the words; "meaning" finds saves about them. Leave q out to list the newest saves.',
@@ -80,19 +86,30 @@ function tools(backend: SourceBackend, grant: TokenGrant): Tool[] {
 			call: () => listConnections(backend, grant)
 		}
 	];
+	if (!context || !grant.scopes.includes('save') || !grant.appTag) return reads;
+	return [...reads, {
+		name: 'save', title: 'Save to this app’s collection', writes: true,
+		description: `Saves a link or some text into "${grant.appName}", this app’s own private collection among the person’s saves, and answers what processing found: page text, screenshot, tags and an embedding.`,
+		inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'A public https link.' }, text: { type: 'string', description: 'Text or Markdown to keep, instead of a link.' }, title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } } },
+		call: (args) => {
+			const extra = { title: typeof args.title === 'string' ? args.title : undefined, tags: Array.isArray(args.tags) ? (args.tags as string[]) : undefined };
+			const given = typeof args.url === 'string' ? { url: args.url, ...extra } : { text: String(args.text ?? ''), ...extra };
+			return saveForApp(context.env, backend, grant, given, context.origin);
+		}
+	}];
 }
 
 type Id = string | number | null;
 
 /** Answers one JSON-RPC message; a notification (no id) gets none. */
-export async function answerMcp(backend: SourceBackend, grant: TokenGrant, message: unknown): Promise<Record<string, unknown> | undefined> {
+export async function answerMcp(backend: SourceBackend, grant: TokenGrant, message: unknown, context?: McpContext): Promise<Record<string, unknown> | undefined> {
 	const request = message as { jsonrpc?: unknown; id?: Id; method?: unknown; params?: Record<string, unknown> } | null;
 	const id = request && typeof request === 'object' && 'id' in request ? request.id ?? null : undefined;
 	const error = (code: number, text: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message: text } });
 	if (!request || typeof request !== 'object' || request.jsonrpc !== '2.0' || typeof request.method !== 'string') return error(-32600, 'Invalid request');
 	if (id === undefined) return undefined;
 	const result = (value: unknown) => ({ jsonrpc: '2.0', id, result: value });
-	const offered = tools(backend, grant);
+	const offered = tools(backend, grant, context);
 	switch (request.method) {
 		case 'initialize': {
 			const asked = request.params?.protocolVersion;
@@ -105,7 +122,7 @@ export async function answerMcp(backend: SourceBackend, grant: TokenGrant, messa
 		}
 		case 'ping': return result({});
 		case 'tools/list':
-			return result({ tools: offered.map(({ call: _call, ...tool }) => ({ ...tool, annotations: { readOnlyHint: true } })) });
+			return result({ tools: offered.map(({ call: _call, writes, ...tool }) => ({ ...tool, annotations: { readOnlyHint: !writes } })) });
 		case 'tools/call': {
 			const tool = offered.find((one) => one.name === request.params?.name);
 			if (!tool) return error(-32602, 'Unknown tool');
@@ -125,18 +142,20 @@ export async function answerMcp(backend: SourceBackend, grant: TokenGrant, messa
 }
 
 /** The HTTP transport: POST one JSON-RPC message (or a batch of up to 20) and get JSON back. */
-export async function serveMcp(request: Request, backend: SourceBackend, grant: TokenGrant): Promise<Response> {
+export async function serveMcp(request: Request, backend: SourceBackend, grant: TokenGrant, context?: McpContext): Promise<Response> {
 	if (Number(request.headers.get('content-length')) > 1024 * 1024) return new Response('Too large', { status: 413, headers: MCP_HEADERS });
 	let message: unknown;
 	try { message = await request.json(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, { status: 400, headers: MCP_HEADERS }); }
 	const answers = Array.isArray(message)
-		? (await Promise.all(message.slice(0, 20).map((one) => answerMcp(backend, grant, one)))).filter(Boolean)
-		: await answerMcp(backend, grant, message);
+		? (await Promise.all(message.slice(0, 20).map((one) => answerMcp(backend, grant, one, context)))).filter(Boolean)
+		: await answerMcp(backend, grant, message, context);
 	if (!answers || (Array.isArray(answers) && !answers.length)) return new Response(null, { status: 202, headers: MCP_HEADERS });
 	return Response.json(answers, { headers: MCP_HEADERS });
 }
 
 /** What a client without a usable token is told. */
-export function mcpUnauthorized(message: string): Response {
-	return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message } }, { status: 401, headers: { ...MCP_HEADERS, 'www-authenticate': 'Bearer error="invalid_token"' } });
+export function mcpUnauthorized(message: string, origin: string): Response {
+	// RFC 9728: points an MCP client at "Sign in with Sandpile", so it can ask the person instead of wanting a pasted token.
+	const challenge = `Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="read"`;
+	return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message } }, { status: 401, headers: { ...MCP_HEADERS, 'www-authenticate': challenge } });
 }

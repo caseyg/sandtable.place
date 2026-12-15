@@ -41,12 +41,26 @@ export function openApi(origin: string) {
 		servers: [{ url: origin }],
 		security: [{ token: [] }],
 		paths: {
-			'/v1/items': { get: { operationId: 'listItems', summary: 'List saves', description: 'Newest first; best match first with `q`.', parameters: [query('q', 'Words to search for.'), ...FILTERS, ...PAGE], responses: ok(list('#/components/schemas/Item'), 'A page of saves.') } },
+			'/v1/items': { get: { operationId: 'listItems', summary: 'List saves', description: 'Newest first; best match first with `q`.', parameters: [query('q', 'Words to search for.'), ...FILTERS, ...PAGE], responses: ok(list('#/components/schemas/Item'), 'A page of saves.') },
+				post: {
+					operationId: 'saveItem', summary: 'Save into this app’s collection',
+					description: 'Apps signed in with `scope=read save` only. Keeps a link, some text or a file in the app’s own private collection among the person’s saves, processes it, and answers it with what processing found (`processed`: words, screenshot, tags, embedding). Send JSON `{ "url" }` or `{ "text" }` (with optional `title` and `tags`), or `multipart/form-data` with `file` (up to 10 MB; text, Markdown, HTML and JSON are read).',
+					requestBody: { required: true, content: {
+						'application/json': { schema: { type: 'object', properties: { url: { type: 'string' }, text: { type: 'string' }, title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } } } },
+						'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' }, title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } } } }
+					} },
+					responses: { 201: { description: 'The save, processed.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ItemFull' } } } }, 403: { $ref: '#/components/responses/Error' } }
+				} },
 			'/v1/items/{id}': {
 				get: {
 					operationId: 'retrieveItem', summary: 'Retrieve a save', description: 'With its text, highlights and links. Long text comes in parts: follow `text_next_offset`.',
 					parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }, query('text_offset', 'Where in the text to start.', { type: 'integer', minimum: 0 }), query('text_limit', 'Characters of text, 1 to 100000. Default 20000.', { type: 'integer', minimum: 1, maximum: 100000 })],
 					responses: { ...ok({ $ref: '#/components/schemas/ItemFull' }, 'The save.'), 404: { $ref: '#/components/responses/Error' } }
+				},
+				delete: {
+					operationId: 'deleteItem', summary: 'Delete one of this app’s saves', description: 'Apps with `save` only, and only saves they made.',
+					parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+					responses: { ...ok({ type: 'object', properties: { id: { type: 'string' }, object: { const: 'item' }, deleted: { const: true } } }, 'Gone.'), 404: { $ref: '#/components/responses/Error' } }
 				}
 			},
 			'/v1/items/{id}/similar': {
@@ -64,6 +78,16 @@ export function openApi(origin: string) {
 				}
 			},
 			'/v1/collections': { get: { operationId: 'listCollections', summary: 'List collections', description: 'Channels, collections, shelves and folders, largest first.', parameters: [query('source', 'Only one source.')], responses: ok(list('#/components/schemas/Collection'), 'Every collection.') } },
+			'/v1/export': {
+				get: {
+					operationId: 'exportItems', summary: 'Export everything', description: 'Every save this token can see, whole, as one download: `jsonl` (one item a line, with text and highlights), `markdown` (a .zip with a Markdown file per save, in a folder per source) or `sql` (a SQLite script: `sqlite3 pile.db < sandpile.sql`). Written as it’s read, so it starts at once.',
+					parameters: [query('format', '`jsonl` (default), `markdown` or `sql`.', { type: 'string', enum: ['jsonl', 'markdown', 'sql'] }), query('source', 'Only one source.')],
+					responses: {
+						200: { description: 'The download.', content: { 'application/x-ndjson': { schema: { $ref: '#/components/schemas/ExportItem' } }, 'application/zip': { schema: { type: 'string', format: 'binary' } }, 'application/sql': { schema: { type: 'string' } } } },
+						400: { $ref: '#/components/responses/Error' }, 401: { $ref: '#/components/responses/Error' }
+					}
+				}
+			},
 			'/v1/connections': { get: { operationId: 'listConnections', summary: 'List connections', description: 'The services you’ve linked, whether each is working, and how much each holds.', responses: ok(list('#/components/schemas/Connection'), 'Every connection.') } }
 		},
 		components: {
@@ -95,6 +119,16 @@ export function openApi(origin: string) {
 							links: { type: 'array', items: { type: 'string' } }, text: str('Its text as Markdown, from `text_offset`.'), text_from: nullable('`source` or `page`: where the text came from.'),
 							text_offset: int('Where this part of the text starts.'), text_next_offset: { type: ['integer', 'null'], description: 'Where the next part starts, or null at the end.' },
 							highlights: { type: 'array', items: { $ref: '#/components/schemas/Highlight' } }
+						}
+					}]
+				},
+				ExportItem: {
+					allOf: [{ $ref: '#/components/schemas/Item' }, {
+						type: 'object', description: 'One line of a `jsonl` export: a save whole.',
+						properties: {
+							summary: nullable('Its summary.'), published: nullable('When it was published.'), updated: nullable('When it last changed at the source.'),
+							text: str('All of its text, as Markdown.'), text_from: nullable('`source` or `page`.'), picture_text: nullable('Words read in its picture.'),
+							links: { type: 'array', items: { type: 'string' } }, highlights: { type: 'array', items: { $ref: '#/components/schemas/Highlight' } }
 						}
 					}]
 				},
