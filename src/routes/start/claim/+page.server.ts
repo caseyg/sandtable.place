@@ -1,11 +1,13 @@
-import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
 export const prerender = false;
 
-/** Where "Sign in and claim my key" lands: the starter key is in the tab, and is claimed from here. */
+/**
+ * Claiming a starter key. Signed out, the page keeps the key on the device and asks to sign in
+ * (an emailed sign-in link can open in another tab); signed in, it claims it.
+ */
 export const load: PageServerLoad = async ({ locals, setHeaders }) => {
-	if (!locals.viewer) redirect(303, '/signin?return=/start/claim');
 	setHeaders({ 'cache-control': 'private, no-store' });
-	return { csrf: locals.viewer.csrf, name: locals.viewer.name || locals.viewer.handle || '' };
+	const viewer = locals.viewer;
+	return viewer ? { signedIn: true as const, csrf: viewer.csrf, name: viewer.name || viewer.handle || '', email: viewer.email } : { signedIn: false as const, csrf: '', name: '', email: '' };
 };

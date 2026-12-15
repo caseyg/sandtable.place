@@ -12,7 +12,8 @@ import { randomToken, sha256 } from '../social/dpop';
 export const TOKEN_PREFIX = 'pile_';
 /** Tokens one person can hold at once. */
 export const MAX_TOKENS = 25;
-export const SCOPES = ['read'] as const;
+/** `read` reads saves; `save` (apps signed in with Sandpile only) adds to the app's own private collection. */
+export const SCOPES = ['read', 'save'] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** What a token may read, once it's known whose it is. */
@@ -22,6 +23,40 @@ export interface TokenGrant {
 	scopes: Scope[];
 	/** Sources whose private saves this token may read; empty for public only. */
 	privateSources: string[];
+	/** Sources whose public saves this token may read; absent or null for every source. */
+	publicSources?: string[] | null;
+	/** An app's token: its client id, and the name its collection goes by. */
+	clientId?: string | null;
+	appName?: string;
+	/** An app's own collection, as the start of its saves' ids (`appTag`): set for apps, so they can read back what they saved. */
+	appTag?: string | null;
+}
+
+/** Which sources a grant opens, as kept in the `private_sources` column. */
+export interface GrantSources { public: string[] | null; private: string[]; /** The app may save into its own collection. */ save?: boolean }
+
+const SOURCE_ID = /^[a-z]{2,20}$/;
+const cleanSources = (list: unknown): string[] => (Array.isArray(list) ? [...new Set(list.filter((source): source is string => typeof source === 'string' && SOURCE_ID.test(source)))].sort() : []);
+
+/**
+ * Kept as a plain list of private sources (every public source allowed: personal tokens, older
+ * grants), or as `{"public":[…],"private":[…]}` when the person picked sites one by one.
+ */
+export function encodeSources(given: string[] | GrantSources): string | null {
+	if (Array.isArray(given)) { const list = cleanSources(given); return list.length ? JSON.stringify(list) : null; }
+	if (given.public === null && !given.save) return encodeSources(given.private);
+	return JSON.stringify({ public: given.public === null ? null : cleanSources(given.public), private: cleanSources(given.private), ...(given.save ? { save: true } : {}) });
+}
+
+export function decodeSources(text: string | null): GrantSources {
+	let value: unknown = null;
+	try { value = text ? JSON.parse(text) : null; } catch { /* nothing granted beyond public */ }
+	if (Array.isArray(value)) return { public: null, private: cleanSources(value) };
+	if (value && typeof value === 'object') {
+		const object = value as Record<string, unknown>;
+		return { public: object.public === null ? null : cleanSources(object.public), private: cleanSources(object.private), ...(object.save === true ? { save: true } : {}) };
+	}
+	return { public: null, private: [] };
 }
 
 /** A token as its owner sees it in the list: never the token itself. */
@@ -32,6 +67,8 @@ export interface TokenView {
 	hint: string;
 	scopes: Scope[];
 	privateSources: string[];
+	/** Null when every source's public saves are open. */
+	publicSources: string[] | null;
 	created: string;
 	lastUsed: string | null;
 	uses: number;
@@ -41,7 +78,7 @@ interface Row { id: string; user_id: string; name: string; hint: string; scopes:
 
 const parse = <T>(text: string | null, fallback: T): T => { try { return text ? (JSON.parse(text) as T) : fallback; } catch { return fallback; } };
 const view = (row: Row): TokenView => ({
-	id: row.id, name: row.name, hint: row.hint, scopes: parse<Scope[]>(row.scopes, ['read']), privateSources: parse<string[]>(row.private_sources, []),
+	id: row.id, name: row.name, hint: row.hint, scopes: parse<Scope[]>(row.scopes, ['read']), privateSources: decodeSources(row.private_sources).private, publicSources: decodeSources(row.private_sources).public,
 	created: row.created, lastUsed: row.last_used, uses: row.uses
 });
 
@@ -84,12 +121,13 @@ export async function revokeToken(db: D1Database, userId: string, id: string): P
 /** Whose a token is and what it may read, or null for an unknown, malformed, revoked or expired one. Counts the use. */
 export async function tokenGrant(db: D1Database, token: string | null | undefined): Promise<TokenGrant | null> {
 	if (!isTokenShape(token)) return null;
-	const row = await db.prepare('SELECT * FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(await sha256(token)).first<Row & { expires?: string | null }>();
+	const row = await db.prepare('SELECT * FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(await sha256(token)).first<Row & { expires?: string | null; client_id?: string | null }>();
 	// App tokens ("Sign in with Sandpile") expire within the hour; personal ones don't.
 	if (!row || (row.expires && row.expires < new Date().toISOString())) return null;
 	await db.prepare('UPDATE api_tokens SET last_used = ?, uses = uses + 1 WHERE id = ?').bind(new Date().toISOString(), row.id).run();
 	const shown = view(row);
-	return { tokenId: row.id, userId: row.user_id, scopes: shown.scopes, privateSources: shown.privateSources };
+	const app = row.client_id ? { clientId: row.client_id, appName: row.name, appTag: await appTag(row.client_id) } : {};
+	return { tokenId: row.id, userId: row.user_id, scopes: shown.scopes, privateSources: shown.privateSources, publicSources: shown.publicSources, ...app };
 }
 
 /** The token in an `Authorization: Bearer …` header. */
@@ -97,4 +135,9 @@ export function bearer(request: Request): string | null {
 	const header = request.headers.get('authorization') ?? '';
 	const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
 	return match ? match[1] : null;
+}
+
+/** The start of every save an app makes: a short hash of its client id, so long client ids (URLs) stay out of keys. */
+export async function appTag(clientId: string): Promise<string> {
+	return `a${(await sha256(`app:${clientId}`)).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}`;
 }

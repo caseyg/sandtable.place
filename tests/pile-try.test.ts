@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { memoryD1, person } from './helpers/d1';
-import { admit, claimKey, cleanUser, DAILY_CAP, estimateAll, noteProcessed, recentPublic, TryError, type ProcessedItem } from '../src/lib/server/pile/try';
+import { tokenGrant, revokeToken, listTokens } from '../src/lib/server/pile/tokens';
+import { admit, claimKey, CLAIMED_ALLOWANCE, cleanUser, DAILY_CAP, estimateAll, KEY_USES, noteProcessed, recentPublic, TryError, type ProcessedItem } from '../src/lib/server/pile/try';
 
 const from = (address: string) => new Request('https://pile.sandtable.place/v1/try', { method: 'POST', headers: { 'cf-connecting-ip': address } });
 
@@ -61,12 +62,13 @@ describe('starter keys and the caps', () => {
 	test('one free request a visitor a day; its key makes one more, then must be claimed', async () => {
 		const db = memoryD1();
 		const first = await admit(db, from('1.2.3.4'), null);
-		expect(first.key).toMatch(/^pile_try_/);
+		expect(first.key).toMatch(/^pile_[A-Za-z0-9_-]{43}$/);
+		expect(first.expires_at).toBeTruthy();
 		expect(first.remaining).toBe(1);
 		await expect(admit(db, from('1.2.3.4'), null)).rejects.toMatchObject({ code: 'rate_limited', status: 429 });
 		expect((await admit(db, from('5.6.7.8'), first.key)).remaining).toBe(0);
 		await expect(admit(db, from('1.2.3.4'), first.key)).rejects.toMatchObject({ code: 'key_used', status: 402 });
-		await expect(admit(db, from('1.2.3.4'), 'pile_try_nonsense')).rejects.toMatchObject({ code: 'key_invalid' });
+		await expect(admit(db, from('1.2.3.4'), 'pile_nonsense')).rejects.toMatchObject({ code: 'key_invalid' });
 		// Nobody's address is kept.
 		const row = await db.prepare('SELECT visitor FROM try_keys').bind().first<{ visitor: string }>();
 		expect(row?.visitor).not.toContain('1.2.3.4');
@@ -78,17 +80,39 @@ describe('starter keys and the caps', () => {
 		await expect(admit(db, from('9.9.9.9'), null)).rejects.toMatchObject({ code: 'daily_cap', status: 429 });
 	});
 
-	test('claiming links the key and what it processed; nobody else can claim it after', async () => {
+	test('an unclaimed key runs out a day after it was made', async () => {
+		const db = memoryD1();
+		const first = await admit(db, from('2.2.2.2'), null, new Date('2026-12-15T00:00:00Z'));
+		await expect(admit(db, from('2.2.2.2'), first.key, new Date('2026-12-16T00:00:01Z'))).rejects.toMatchObject({ code: 'key_expired', status: 410 });
+		expect(await claimKey(db, await person(db, 'u1'), first.key!, new Date('2026-12-16T00:00:01Z'))).toBeNull();
+	});
+
+	test('claiming keeps the same key: it becomes the account’s token and keeps processing on its allowance', async () => {
 		const db = memoryD1();
 		const me = await person(db, 'u1');
 		await person(db, 'u2', 'u2@example.com');
 		const first = await admit(db, from('1.1.1.1'), null);
 		await noteProcessed(db, first.keyId, item(), { site: 'bluesky', user: 'casey.example' });
+		await admit(db, from('1.1.1.1'), first.key); // its second, used before claiming
 		const claimed = await claimKey(db, me, first.key!);
-		expect(claimed).toEqual({ items: [{ url: 'https://example.com/a', title: 'A page' }], site: 'bluesky', username: 'casey.example' });
+		expect(claimed).toEqual({ items: [{ url: 'https://example.com/a', title: 'A page' }], site: 'bluesky', username: 'casey.example', hint: first.key!.slice(-4), remaining: CLAIMED_ALLOWANCE });
 		expect(await claimKey(db, 'u2', first.key!)).toBeNull();
 		expect(await claimKey(db, me, first.key!)).not.toBeNull();
-		await expect(admit(db, from('1.1.1.1'), first.key)).rejects.toMatchObject({ code: 'key_claimed' });
+		// The same key reads /v1 as the account, public saves only…
+		expect(await tokenGrant(db, first.key)).toMatchObject({ userId: me, privateSources: [] });
+		expect((await listTokens(db, me)).map((token) => token.name)).toEqual(['Starter key']);
+		// …and keeps processing links, past the daily cap, until the allowance runs out.
+		await db.prepare('INSERT OR REPLACE INTO try_days (day, count) VALUES (?, ?)').bind(new Date().toISOString().slice(0, 10), DAILY_CAP).run();
+		const next = await admit(db, from('1.1.1.1'), first.key);
+		expect(next).toMatchObject({ claimed: true, remaining: CLAIMED_ALLOWANCE - 1, expires_at: null });
+		await db.prepare('UPDATE try_keys SET uses = ?').bind(KEY_USES + CLAIMED_ALLOWANCE).run();
+		await expect(admit(db, from('1.1.1.1'), first.key)).rejects.toMatchObject({ code: 'credits_needed', status: 402 });
+		// Revoked on the developers page, it stops everywhere.
+		await db.prepare('UPDATE try_keys SET uses = 0').run();
+		const [token] = await listTokens(db, me);
+		await revokeToken(db, me, token.id);
+		await expect(admit(db, from('1.1.1.1'), first.key)).rejects.toMatchObject({ code: 'key_revoked' });
+		expect(await tokenGrant(db, first.key)).toBeNull();
 	});
 });
 
