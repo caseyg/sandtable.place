@@ -21,7 +21,7 @@
 	let revoking = $state<TokenView | null>(null);
 	let revokeOpen = $state(false);
 
-	interface AppView { clientId: string; name: string; privateSources: string[]; publicSources?: string[] | null; allowed: string; lastUsed: string | null }
+	interface AppView { clientId: string; name: string; privateSources: string[]; publicSources?: string[] | null; canSave?: boolean; allowed: string; lastUsed: string | null }
 	let apps = $state<AppView[]>([]);
 	$effect(() => { apps = data.apps; });
 	let removing = $state<AppView | null>(null);
@@ -106,6 +106,7 @@
 		title="Developers"
 		description="Use your saves from your own code and agents with Sandpile’s API and MCP server. Make a token here, then send it with every request."
 	/>
+	<p class="credits-link"><a href="/account/credits">Credits</a>: what your starter key has left, buying more at cost, and gifts.</p>
 
 	{#if problem}<Notice tone="error">{problem}</Notice>{/if}
 
@@ -169,7 +170,7 @@
 						<div>
 							<strong>{app.name}</strong>
 							<div class="muted small">
-								{reach(app)}
+								{reach(app)}{app.canSave ? ' · saves into its own collection' : ''}
 								· allowed {day(app.allowed)} · last used {day(app.lastUsed)}
 							</div>
 						</div>
