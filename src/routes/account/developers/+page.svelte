@@ -106,6 +106,7 @@
 		title="Developers"
 		description="Use your saves from your own code and agents with Sandpile’s API and MCP server. Make a token here, then send it with every request."
 	/>
+	<p class="credits-link"><a href="/account/credits">Credits</a>: what your starter key has left, buying more at cost, and gifts.</p>
 
 	{#if problem}<Notice tone="error">{problem}</Notice>{/if}
 

@@ -14,6 +14,7 @@
  */
 import { randomToken, sha256 } from '../social/dpop';
 import { isTokenShape, TOKEN_PREFIX } from './tokens';
+import { balanceOf } from './billing';
 import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
 import { readPageText, renderedPage } from '../sources/page';
 import { unfurl } from '../net/unfurl';
@@ -260,7 +261,7 @@ export interface Admitted {
 /**
  * Whether this request may run, and the key it runs under. Without a key: one per visitor a day,
  * under the cap, and a new key comes back. With an unclaimed key: its second use, within a day.
- * With a claimed key: the account's allowance (`CLAIMED_ALLOWANCE`, later its credits), and no
+ * With a claimed key: the account's allowance (`CLAIMED_ALLOWANCE`), then its credits, and no
  * daily cap. Counts the use before the work, so a failed page still spends it: retries can't be free.
  */
 export async function admit(db: D1Database, request: Request, key: string | null, now = new Date()): Promise<Admitted> {
@@ -273,8 +274,9 @@ export async function admit(db: D1Database, request: Request, key: string | null
 		if (row.claimed_by) {
 			const live = await db.prepare('SELECT id FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(hash).first();
 			if (!live) throw new TryError('key_revoked', 'This key was revoked.', 401);
-			const most = KEY_USES + CLAIMED_ALLOWANCE;
-			if (row.uses >= most) throw new TryError('credits_needed', 'This key has used its free allowance. Add credits to keep processing links with it.', 402);
+			// The free allowance, then the account's credits: the same key either way.
+			const most = KEY_USES + CLAIMED_ALLOWANCE + (await balanceOf(db, row.claimed_by));
+			if (row.uses >= most) throw new TryError('credits_needed', 'This key has used its free allowance and credits. Add credits at /account/credits to keep processing links with it.', 402);
 			await db.prepare('UPDATE try_keys SET uses = uses + 1 WHERE id = ?').bind(row.id).run();
 			return { key: null, keyId: row.id, remaining: most - row.uses - 1, claimed: true, expires_at: null };
 		}
@@ -333,5 +335,5 @@ export async function claimKey(db: D1Database, userId: string, key: string, now 
 	}
 	const { results } = await db.prepare('SELECT url, title, site, username FROM try_items WHERE key_id = ? ORDER BY created').bind(row.id).all<{ url: string; title: string; site: string | null; username: string | null }>();
 	const from = results.find((one) => one.site);
-	return { items: results.map(({ url, title }) => ({ url, title })), site: from?.site ?? null, username: from?.username ?? null, hint: key.slice(-4), remaining: Math.max(0, KEY_USES + CLAIMED_ALLOWANCE - row.uses) };
+	return { items: results.map(({ url, title }) => ({ url, title })), site: from?.site ?? null, username: from?.username ?? null, hint: key.slice(-4), remaining: Math.max(0, KEY_USES + CLAIMED_ALLOWANCE + (await balanceOf(db, userId)) - row.uses) };
 }

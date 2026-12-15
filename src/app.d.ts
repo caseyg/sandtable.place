@@ -72,6 +72,9 @@ declare global {
 				VOICE_MODEL?: string;
 				VOICE_TEXT_MODEL?: string;
 				ASSETS?: Pick<Fetcher, 'fetch'>;
+				/** Secrets: Stripe, for buying Sandpile credits at cost (`server/pile/billing.ts`). Without both, buying is off. */
+				STRIPE_SECRET_KEY?: string;
+				STRIPE_WEBHOOK_SECRET?: string;
 			};
 		}
 	}
