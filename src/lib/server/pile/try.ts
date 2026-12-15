@@ -32,6 +32,8 @@ export const KEY_HOURS = 24;
 export const CLAIMED_ALLOWANCE = 25;
 const TEXT_MAX = 20_000;
 const USER_AGENT = 'Mozilla/5.0 (compatible; Sandpile/1.0; +https://pile.sandtable.place/docs)';
+/** For APIs: Are.na's turns away anything calling itself Mozilla. */
+const API_AGENT = 'Sandpile/1.0 (+https://pile.sandtable.place/docs)';
 
 export const SITES = ['bluesky', 'mastodon', 'arena', 'raindrop'] as const;
 export type Site = (typeof SITES)[number];
@@ -52,7 +54,7 @@ const clip = (text: string, max: number) => { const flat = text.replace(/\s+/g, 
 const stripHtml = (html: string) => html.replace(/<br\s*\/?>/gi, ' ').replace(/<\/p>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'");
 
 async function json<T>(fetcher: PublicFetcher, url: string): Promise<T> {
-	const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(10_000) });
+	const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': API_AGENT }, signal: AbortSignal.timeout(10_000) });
 	if (response.status === 404 || response.status === 400) throw new TryError('user_not_found', 'No public account by that name there.', 404);
 	if (!response.ok) throw new TryError('site_unavailable', 'That site didn’t answer just now. Try again, or paste a link instead.', 502);
 	return (await response.json()) as T;

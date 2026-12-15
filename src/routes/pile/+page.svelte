@@ -1,6 +1,29 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import Hourglass, { type PileSource } from '$lib/components/pile/Hourglass.svelte';
 	/** Sandpile's own front page: what it is, what it does to each save, and the ways in. */
 	const sources = ['Bluesky', 'Mastodon', 'Are.na', 'Raindrop', 'Readwise and Reader', 'Browser bookmarks', 'Your own website', 'Pictures you upload'];
+
+	/** The hero's pile: a made-up person's sources, poured in one by one, then processed a few at a time. */
+	const DEMO: PileSource[] = [
+		{ id: 'raindrop', name: 'Raindrop', total: 1204, processed: 0 },
+		{ id: 'bluesky', name: 'Bluesky', total: 943, processed: 0 },
+		{ id: 'arena', name: 'Are.na', total: 2310, processed: 0 },
+		{ id: 'readwise', name: 'Readwise', total: 612, processed: 0 },
+		{ id: 'bookmarks', name: 'Bookmarks', total: 3870, processed: 0 },
+		{ id: 'mastodon', name: 'Mastodon', total: 388, processed: 0 }
+	];
+	let demo = $state<PileSource[]>([]);
+	onMount(() => {
+		let at = 0;
+		const timer = setInterval(() => {
+			if (at < DEMO.length) { demo = [...demo, { ...DEMO[at] }]; at++; return; }
+			// All linked: processing, a share of each source at a time, then it starts again.
+			if (demo.every((one) => one.processed >= one.total)) { demo = []; at = 0; return; }
+			demo = demo.map((one) => ({ ...one, processed: Math.min(one.total, one.processed + Math.ceil(one.total / 40)) }));
+		}, 700);
+		return () => clearInterval(timer);
+	});
 
 	const request = `curl -G https://pile.sandtable.place/v1/search \\
   -H "Authorization: Bearer pile_…" \\
@@ -31,6 +54,7 @@
 </svelte:head>
 
 <main class="pile">
+	<div class="top">
 	<header class="hero">
 		<p class="brand">⏳ Sandpile</p>
 		<h1>Everything you’ve saved, in a form you own.</h1>
@@ -42,6 +66,8 @@
 		</div>
 		<p class="muted small">One free request without signing up. Invites only while billing is set up.</p>
 	</header>
+	<div class="demo" aria-label="A pile of saves being processed">{#if demo.length}<Hourglass sources={demo} label="A sample pile" />{/if}</div>
+	</div>
 
 	<section class="uses" aria-label="What it’s for">
 		<article class="use">
@@ -150,6 +176,9 @@
 	.muted { color: var(--text-muted); }
 	.small { font-size: var(--fs-sm); }
 
+	.top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(16rem, 1fr); gap: var(--space-6); align-items: center; }
+	.demo { min-height: 18rem; }
+	@media (max-width: 760px) { .top { grid-template-columns: 1fr; } }
 	.hero { display: grid; gap: var(--space-4); }
 	.brand { font-weight: 600; }
 	.lede { font-size: var(--fs-md); max-width: 40rem; }

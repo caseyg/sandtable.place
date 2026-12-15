@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button, Notice, TextField } from '$lib/components/ui';
+	import Hourglass, { type PileSource } from '$lib/components/pile/Hourglass.svelte';
 
 	type Site = 'bluesky' | 'mastodon' | 'arena' | 'raindrop';
 	interface RecentItem { url: string; title: string; when: string | null; kind: string; image: string | null }
@@ -21,6 +22,15 @@
 	let site = $state<Site | 'link'>('bluesky');
 	let typed = $state('');
 	let recent = $state<Recent | null>(null);
+	/** Every account looked up here, and how many of its saves were processed: the pile grows with each. */
+	let pile = $state<PileSource[]>([]);
+	function addToPile(found: Recent) {
+		const id = found.site;
+		const name = `${SITES.find((one) => one.id === id)?.name ?? id} · ${found.user}`;
+		const total = Math.max(found.total ?? 0, found.items.length);
+		const had = pile.find((one) => one.id === id);
+		pile = had ? pile.map((one) => (one.id === id ? { ...one, name, total: Math.max(one.total, total) } : one)) : [...pile, { id, name, total, processed: 0 }];
+	}
 	let chosen = $state('');
 	let result = $state<Processed | null>(null);
 	let key = $state('');
@@ -54,6 +64,7 @@
 			const answer = (await response.json()) as { error?: { message?: string } };
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			recent = answer as unknown as Recent;
+			addToPile(recent);
 			if (!recent.items.length) problem = 'Nothing public there yet. Try another site, or a link.';
 			chosen = recent.items[0]?.url ?? '';
 		} catch (cause) {
@@ -77,6 +88,7 @@
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			result = answer as unknown as Processed;
 			if (result.starter_key.key) key = result.starter_key.key;
+			if (recent) pile = pile.map((one) => (one.id === recent!.site ? { ...one, processed: Math.min(one.total, one.processed + 1) } : one));
 			// Kept on this device (not just this tab), so signing in by an emailed link in another tab still finds it.
 			localStorage.setItem('pile-try', JSON.stringify({ key, site: recent?.site ?? null, user: recent?.user ?? null, total: recent?.total ?? null, estimate: recent?.estimate_all ?? null, title: result.title, screenshot: result.screenshot_url, expires: result.starter_key.expires_at }));
 			copied = false;
@@ -132,6 +144,12 @@
 
 	{#if problem}<Notice tone="error">{problem}</Notice>{/if}
 
+	{#if pile.length}
+		<section class="pile" aria-label="Your pile so far">
+			<Hourglass sources={pile} label="Your pile so far" />
+			<p class="muted small">Every grain is something you’ve saved, waiting to be processed. Look up another site to add its saves; sign in and they all fall through.</p>
+		</section>
+	{/if}
 	{#if recent?.items.length}
 		<section class="step" aria-labelledby="step-pick">
 			<h2 id="step-pick"><span class="n">2</span> Pick one{recent.name ? `, ${recent.name}` : ''}</h2>
@@ -242,6 +260,7 @@
 	}
 
 	.step { display: grid; gap: var(--space-3); }
+	.pile { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg, 12px); }
 
 	.sites { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 	.sites button {
