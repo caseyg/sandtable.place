@@ -37,6 +37,8 @@ were empty, so they never reveal what others saved. See `src/lib/server/commons.
 
 ## Deploying
 
+To run your own copy on your Cloudflare account, see [docs/self-host.md](docs/self-host.md). What follows is sandtable.place's own setup.
+
 You need a Cloudflare account with `sandtable.place` on it.
 
 1. The D1 database `sandtable` (its id is in `wrangler.jsonc`) and the R2 bucket `sandtable` are made,

@@ -1,0 +1,48 @@
+/**
+ * Your own Sandpile (and Sandtable) on your Cloudflare account. docs/self-host.md walks through it;
+ * `node scripts/self-host.mjs` copies this file to `.self-host/wrangler.jsonc` (kept out of git) and
+ * deploys from that copy, so the ids Cloudflare gives your database and bucket stay on your machine.
+ *
+ * The database and bucket have names but no ids: on the first `wrangler deploy` Cloudflare makes them
+ * if they don't exist yet and writes the database's id back into the copy (automatic provisioning). Durable Objects, Workers AI
+ * and Images need nothing made ahead of time.
+ */
+{
+	"$schema": "../node_modules/wrangler/config-schema.json",
+	"name": "sandpile",
+	"main": "../worker.mjs",
+	"compatibility_date": "2025-01-19",
+	"compatibility_flags": ["nodejs_als", "nodejs_compat"],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "CURSORS", "class_name": "CursorRoom" },
+			{ "name": "TABLE_SYNC", "class_name": "TableRoom" },
+			{ "name": "SOURCES", "class_name": "SourceStore" }
+		]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["CursorRoom", "TableRoom", "SourceStore"] }],
+	"d1_databases": [{ "binding": "DB", "database_name": "sandpile", "migrations_dir": "../migrations" }],
+	/** One bucket under two names: SCREENSHOTS is what the screenshot code reads. */
+	"r2_buckets": [
+		{ "binding": "STATE", "bucket_name": "sandpile" },
+		{ "binding": "SCREENSHOTS", "bucket_name": "sandpile" }
+	],
+	/** Sign-in links. Needs a domain of yours with Email Sending on (docs/self-host.md, step 4). */
+	"send_email": [{ "name": "EMAIL" }],
+	"ai": { "binding": "AI" },
+	"images": { "binding": "IMAGES" },
+	"triggers": { "crons": ["*/5 * * * *"] },
+	"vars": {
+		/** The address sign-in links come from: one on your own domain. */
+		"EMAIL_FROM": "",
+		"SOURCES_SYNC": "true"
+	},
+	"assets": { "binding": "ASSETS", "directory": "../.svelte-kit/cloudflare", "run_worker_first": ["/"] },
+	"observability": { "enabled": true },
+	"ratelimits": [
+		{ "name": "AI_RATE_LIMITER", "namespace_id": "3001", "simple": { "limit": 12, "period": 60 } },
+		{ "name": "FETCH_RATE_LIMITER", "namespace_id": "3002", "simple": { "limit": 30, "period": 60 } },
+		{ "name": "SIGNIN_RATE_LIMITER", "namespace_id": "3003", "simple": { "limit": 5, "period": 60 } }
+	],
+	"workers_dev": true
+}
