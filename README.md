@@ -37,7 +37,11 @@ were empty, so they never reveal what others saved. See `src/lib/server/commons.
 
 ## Deploying
 
-To run your own copy on your Cloudflare account, see [docs/self-host.md](docs/self-host.md). What follows is sandtable.place's own setup.
+To run your own copy on your Cloudflare account, see [docs/self-host.md](docs/self-host.md), or:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/caseyg/sandtable.place)
+
+What follows is sandtable.place's own setup. Its Workers Builds deploy runs `bunx wrangler deploy` with `wrangler.jsonc`; by hand, `bun run deploy:sandtable` (`bun run deploy` is the self-host deploy the button runs).
 
 You need a Cloudflare account with `sandtable.place` on it.
 

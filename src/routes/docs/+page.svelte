@@ -262,9 +262,9 @@ pile export --format markdown</code></pre></div>
 			<div class="text">
 				<h2>Run your own</h2>
 				<p>Sandpile is open source and runs on one Cloudflare Worker, so your saves can live in your own Cloudflare account. One command builds it, makes its database and bucket, applies the migrations and names the first account. Everything on this page then works at your address: change the host and nothing else.</p>
-				<p>Sign-in emails need a domain on the account. Are.na, Raindrop, screenshots and calls each turn on with a secret. <a href="https://github.com/caseyg/sandtable.place/blob/main/docs/self-host.md">Read the guide</a>.</p>
+				<p>Sign-in emails need a domain on the account. Are.na and Raindrop sign in through sandtable.place’s apps until you register your own, and screenshots and calls each turn on with a secret. <a href="https://github.com/caseyg/sandtable.place/blob/main/docs/self-host.md">Read the guide</a>.</p>
 			</div>
-			<div class="side"><pre><code>git clone https://github.com/caseyg/sandtable.place
+			<div class="side"><a class="deploy" href="https://deploy.workers.cloudflare.com/?url=https://github.com/caseyg/sandtable.place"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="32" /></a><pre><code>git clone https://github.com/caseyg/sandtable.place
 cd sandtable.place && npm install
 npx wrangler login
 node scripts/self-host.mjs \
@@ -398,6 +398,7 @@ node scripts/self-host.mjs \
 		color: var(--text-muted);
 	}
 
+	.deploy { display: inline-block; margin-bottom: 1rem; }
 	.version,
 	.muted {
 		color: var(--text-muted);

@@ -18,6 +18,13 @@ are billed by use on top, at Cloudflare's prices.
 
 ## 1. Deploy
 
+The quickest way is the button. It copies this repository to your GitHub, makes the database and
+bucket, asks for the admin's email, and deploys:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/caseyg/sandtable.place)
+
+Then do step 2 below. Or, from a terminal:
+
 ```sh
 git clone https://github.com/caseyg/sandtable.place && cd sandtable.place
 npm install
@@ -61,14 +68,22 @@ it, the feature says it isn't set up yet, and everything else works.
 
 | Secret | What it turns on |
 | --- | --- |
-| `ARENA_CLIENT_ID`, `ARENA_CLIENT_SECRET` | Linking Are.na. Register an app at are.na/oauth/applications with the callback `https://<your host>/api/sources/connect/arena/callback`. |
-| `RAINDROP_CLIENT_ID`, `RAINDROP_CLIENT_SECRET` | Linking Raindrop. Register at app.raindrop.io/settings/integrations, callback `https://<your host>/api/sources/connect/raindrop/callback`. |
+| `ARENA_CLIENT_ID`, `ARENA_CLIENT_SECRET` | Are.na through an app of your own instead of sandtable.place's (below). Register at are.na/oauth/applications with the callback `https://<your host>/api/sources/connect/arena/callback`. |
+| `RAINDROP_CLIENT_ID`, `RAINDROP_CLIENT_SECRET` | The same for Raindrop. Register at app.raindrop.io/settings/integrations, callback `https://<your host>/api/sources/connect/raindrop/callback`. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Screenshots and the text of pages that need a browser (Browser Rendering). The token needs the Browser Rendering permission. |
 | `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | Calls between networks that block direct connections (a Cloudflare Realtime TURN key). |
 | `PUBLIC_TLDRAW_LICENSE_KEY` | Sandtable's canvas on your domain. tldraw needs a licence key for each domain (tldraw.dev/pricing); without one the canvas hides itself after five seconds. Sandpile itself doesn't use tldraw. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Buying credits at cost. Point a Stripe webhook for `checkout.session.completed` at `https://<your host>/api/stripe/webhook`. Leave these out on a copy just for you and your friends. |
 
 Bluesky, Mastodon, Readwise, browser bookmarks and RSS need nothing set up.
+
+**Are.na and Raindrop work without apps of your own.** Until you set the secrets above, people sign
+in to them through sandtable.place's apps: your copy sends them to sandtable.place, which signs them
+in and sends them back with a one-time code. Your server trades that code for the tokens, with a
+secret only it holds, so the tokens never pass through the browser and sandtable.place keeps nothing
+once the code is traded. From then on your copy reads Are.na and Raindrop directly. Raindrop tokens
+are renewed through sandtable.place, because that takes its app's secret. The Are.na and Raindrop
+sign-in pages name the app as Sandtable. To turn this off, set the `CONNECT_BROKER` var to empty.
 
 AI features are off for each person until they turn them on. Embeddings and reading pictures use
 Workers AI, which needs no key.
@@ -85,9 +100,3 @@ R2 client.
 Your copy has the whole API at `https://<your host>/v1`, MCP at `/mcp`, the docs and playground at
 `/docs`, and Sign in with Sandpile at `/oauth`. Apps that work with pile.sandtable.place work with
 yours by changing the address. The `pile` command line takes `--host` or `PILE_HOST`.
-
-## Not yet
-
-- Signing in to Are.na and Raindrop through pile.sandtable.place's apps, so you don't register your
-  own. Until then, register your own (step 3).
-- A Deploy to Cloudflare button. The script does the same steps.
