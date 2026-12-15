@@ -315,6 +315,7 @@
 		<div class="actions">
 			<Button href="/account/data/" variant="secondary">See what we keep</Button>
 			<Button href="/api/sources/export" variant="quiet">Download my data</Button>
+			<Button href="/account/developers/" variant="quiet">API and MCP tokens</Button>
 		</div>
 		<p>Deleting is immediate and can’t be undone. Nothing is held back afterwards.</p>
 		<div class="actions">

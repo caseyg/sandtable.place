@@ -1,0 +1,162 @@
+import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { memoryD1, person } from './helpers/d1';
+import { document, memoryIndex } from './helpers/sources';
+import { localBackend } from '../src/lib/server/sources/access';
+import { bearer, createToken, isTokenShape, listTokens, revokeToken, tokenGrant, type TokenGrant } from '../src/lib/server/pile/tokens';
+import { ApiError, itemId, itemKey, listCollections, listConnections, listItems, retrieveItem, search } from '../src/lib/server/pile/v1';
+import { answerMcp } from '../src/lib/server/pile/mcp';
+import { openApi } from '../src/lib/server/pile/openapi';
+
+const publicOnly: TokenGrant = { tokenId: 'tok_a', userId: 'u1', scopes: ['read'], privateSources: [] };
+const withReadwise: TokenGrant = { ...publicOnly, privateSources: ['readwise'] };
+
+const seeded = () => {
+	const index = memoryIndex();
+	index.upsert([
+		document({ id: 'a', source: 'arena', kind: 'image', title: 'Kettle', private: false, places: ['Kitchen'], tags: ['tea'], text: 'A kettle on a stove.', created: '2026-12-01T12:00:00.000Z' }),
+		document({ id: 'b', source: 'raindrop', kind: 'link', title: 'Calm technology', private: false, places: ['Reading'], created: '2026-11-25T12:00:00.000Z' }),
+		document({ id: 'c', source: 'readwise', kind: 'article', title: 'Secret essay', private: true, places: ['Shortlist'], text: 'x'.repeat(50), created: '2026-11-30T12:00:00.000Z', highlights: [{ id: 'h1', text: 'Keep it quiet', note: 'mine' }] }),
+		document({ id: 'd', source: 'bookmarks', kind: 'link', title: 'Private folder link', private: true, places: ['Bookmarks bar / Job hunt'], created: '2026-11-29T12:00:00.000Z' })
+	]);
+	return localBackend(index);
+};
+
+describe('personal access tokens', () => {
+	test('a token is shown once, kept as a hash, finds its owner, and stops when revoked', async () => {
+		const db = memoryD1();
+		const id = await person(db);
+		const made = await createToken(db, id, { name: 'Obsidian', privateSources: ['readwise'] });
+		if ('refused' in made) throw new Error('refused');
+		expect(isTokenShape(made.token)).toBe(true);
+		expect(made.view.hint).toBe(made.token.slice(-4));
+		const row = await db.prepare('SELECT token_hash FROM api_tokens').bind().first<{ token_hash: string }>();
+		expect(row?.token_hash).not.toContain(made.token);
+		const grant = await tokenGrant(db, made.token);
+		expect(grant).toMatchObject({ userId: id, privateSources: ['readwise'], scopes: ['read'] });
+		expect((await listTokens(db, id))[0]).toMatchObject({ name: 'Obsidian', uses: 1 });
+		expect(JSON.stringify(await listTokens(db, id))).not.toContain(made.token);
+		expect(await revokeToken(db, 'someone-else', made.view.id)).toBe(false);
+		expect(await revokeToken(db, id, made.view.id)).toBe(true);
+		expect(await tokenGrant(db, made.token)).toBeNull();
+		expect(await listTokens(db, id)).toEqual([]);
+	});
+
+	test('nonsense and near misses find nobody', async () => {
+		const db = memoryD1();
+		const id = await person(db);
+		const made = await createToken(db, id, { name: 'x' });
+		if ('refused' in made) throw new Error('refused');
+		expect(await tokenGrant(db, null)).toBeNull();
+		expect(await tokenGrant(db, 'pile_short')).toBeNull();
+		expect(await tokenGrant(db, made.token.slice(0, -1) + (made.token.endsWith('A') ? 'B' : 'A'))).toBeNull();
+	});
+
+	test('bearer header', () => {
+		expect(bearer(new Request('https://x/', { headers: { authorization: 'Bearer pile_abc' } }))).toBe('pile_abc');
+		expect(bearer(new Request('https://x/', { headers: { authorization: 'Basic abc' } }))).toBeNull();
+		expect(bearer(new Request('https://x/'))).toBeNull();
+	});
+});
+
+describe('/v1 reads', () => {
+	test('item ids are stable and reversible', () => {
+		expect(itemKey(itemId('raindrop:123'))).toBe('raindrop:123');
+		expect(itemKey(itemId('readwise:document:01abc'))).toBe('readwise:document:01abc');
+		expect(itemKey('itm_!!')).toBeNull();
+		expect(itemKey('raindrop:123')).toBeNull();
+	});
+
+	test('a public-only token never sees private saves', async () => {
+		const backend = seeded();
+		const page = await listItems(backend, publicOnly, new URLSearchParams());
+		expect(page.data.map((item) => item.title)).toEqual(['Kettle', 'Calm technology']);
+		expect(page.total).toBe(2);
+		expect(page.data[0]).toMatchObject({ object: 'item', source: 'arena', collections: ['Kitchen'], tags: ['tea'], private: false });
+		const words = await search(backend, publicOnly, new URLSearchParams({ q: 'secret' }));
+		expect(words.data).toEqual([]);
+		await expect(retrieveItem(backend, publicOnly, itemId('readwise:c'))).rejects.toMatchObject({ status: 404 });
+	});
+
+	test('consent opens exactly the sources it names', async () => {
+		const backend = seeded();
+		const page = await listItems(backend, withReadwise, new URLSearchParams());
+		expect(page.data.map((item) => item.title)).toEqual(['Kettle', 'Secret essay', 'Calm technology']);
+		expect(page.data.some((item) => item.source === 'bookmarks')).toBe(false);
+		const full = await retrieveItem(backend, withReadwise, itemId('readwise:c'), new URLSearchParams({ text_limit: '20' }));
+		expect(full).toMatchObject({ title: 'Secret essay', private: true, text_offset: 0, text_next_offset: 20 });
+		expect(full.text).toHaveLength(20);
+		expect(full.highlights[0]).toMatchObject({ object: 'highlight', text: 'Keep it quiet', note: 'mine' });
+		await expect(retrieveItem(backend, withReadwise, itemId('bookmarks:d'))).rejects.toMatchObject({ status: 404 });
+	});
+
+	test('pages follow the cursor', async () => {
+		const backend = seeded();
+		const first = await listItems(backend, publicOnly, new URLSearchParams({ limit: '1' }));
+		expect(first).toMatchObject({ has_more: true });
+		const second = await listItems(backend, publicOnly, new URLSearchParams({ limit: '1', cursor: first.next_cursor! }));
+		expect(second.data.map((item) => item.title)).toEqual(['Calm technology']);
+		expect(second).toMatchObject({ has_more: false, next_cursor: null });
+	});
+
+	test('collections name private folders only with consent for their source', async () => {
+		const backend = seeded();
+		const names = async (grant: TokenGrant) => (await listCollections(backend, grant, new URLSearchParams())).data.map((one) => one.name).sort();
+		expect(await names(publicOnly)).toEqual(['Kitchen', 'Reading']);
+		expect(await names(withReadwise)).toEqual(['Kitchen', 'Reading', 'Shortlist']);
+	});
+
+	test('connections hide private counts without consent', async () => {
+		const backend = seeded();
+		const readwise = (await listConnections(backend, publicOnly)).data.find((one) => one.source === 'readwise');
+		expect(readwise).toMatchObject({ item_count: 0, private_item_count: 0 });
+		const opened = (await listConnections(backend, withReadwise)).data.find((one) => one.source === 'readwise');
+		expect(opened).toMatchObject({ item_count: 1, private_item_count: 1 });
+	});
+
+	test('bad parameters are Stripe-style errors', async () => {
+		const backend = seeded();
+		const failure = await listItems(backend, publicOnly, new URLSearchParams({ limit: '500' })).catch((error) => error);
+		expect(failure).toBeInstanceOf(ApiError);
+		expect(failure.body()).toEqual({ error: { type: 'invalid_request_error', code: 'parameter_invalid', message: expect.any(String), param: 'limit' } });
+		await expect(search(backend, publicOnly, new URLSearchParams())).rejects.toMatchObject({ code: 'parameter_missing' });
+		await expect(listItems(backend, publicOnly, new URLSearchParams({ cursor: 'nope' }))).rejects.toMatchObject({ param: 'cursor' });
+	});
+});
+
+describe('MCP server', () => {
+	test('initializes, lists read-only tools, and answers a search as the token sees it', async () => {
+		const backend = seeded();
+		const init = await answerMcp(backend, publicOnly, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+		expect(init).toMatchObject({ result: { protocolVersion: '2025-06-18', serverInfo: { name: 'sandpile' } } });
+		const listed = await answerMcp(backend, publicOnly, { jsonrpc: '2.0', id: 2, method: 'tools/list' }) as { result: { tools: { name: string; annotations: unknown }[] } };
+		expect(listed.result.tools.map((tool) => tool.name)).toEqual(['search', 'get_item', 'similar', 'list_collections', 'list_connections']);
+		expect(listed.result.tools.every((tool) => (tool.annotations as { readOnlyHint: boolean }).readOnlyHint)).toBe(true);
+		const found = await answerMcp(backend, publicOnly, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search', arguments: {} } }) as { result: { structuredContent: { data: { title: string }[] } } };
+		expect(found.result.structuredContent.data.map((item) => item.title)).toEqual(['Kettle', 'Calm technology']);
+		const refused = await answerMcp(backend, publicOnly, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'get_item', arguments: { id: itemId('readwise:c') } } });
+		expect(refused).toMatchObject({ result: { isError: true } });
+		expect(await answerMcp(backend, publicOnly, { jsonrpc: '2.0', method: 'notifications/initialized' })).toBeUndefined();
+	});
+});
+
+describe('OpenAPI', () => {
+	test('every described path has a route', () => {
+		for (const path of Object.keys(openApi('https://pile.sandtable.place').paths)) {
+			const route = join(import.meta.dir, '..', 'src', 'routes', ...path.replace(/^\//, '').split('/').map((part) => part.replace(/^\{(\w+)\}$/, '[$1]')), '+server.ts');
+			expect(existsSync(route)).toBe(true);
+		}
+	});
+});
+
+describe('who a request is for', () => {
+	test('no token and no same-origin session is refused', async () => {
+		const { authorize } = await import('../src/lib/server/pile/auth');
+		const db = memoryD1();
+		const failure = await authorize(new Request('https://pile.sandtable.place/v1/items', { headers: { 'sec-fetch-site': 'cross-site', cookie: '__Host-sandtable-session=x' } }), { DB: db }).catch((error) => error);
+		expect(failure).toMatchObject({ status: 401, code: 'token_missing' });
+		const bad = await authorize(new Request('https://pile.sandtable.place/v1/items', { headers: { authorization: 'Bearer pile_nope' } }), { DB: db }).catch((error) => error);
+		expect(bad).toMatchObject({ status: 401, code: 'token_invalid' });
+	});
+});

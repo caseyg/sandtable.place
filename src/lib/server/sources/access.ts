@@ -33,7 +33,7 @@ import type { NewChannel, SendDestination, SendResult, WhereKept } from './send'
 export interface SourceBackend {
 	search(options: SearchOptions): Promise<SearchResult> | SearchResult;
 	get(wanted: string, options: { owner: boolean; source?: string; from?: number; limit?: number }): Promise<StoredDocument | null> | StoredDocument | null;
-	places(options: { owner: boolean; source?: string }): Promise<{ source: string; place: string; count: number }[]> | { source: string; place: string; count: number }[];
+	places(options: { owner: boolean; source?: string; publicOnly?: boolean }): Promise<{ source: string; place: string; count: number }[]> | { source: string; place: string; count: number }[];
 	similar(options: SimilarOptions): Promise<(SourceHit & { score?: number })[]>;
 	alike(options: AlikeOptions, onpart?: AlikePart): Promise<(SourceHit & { score?: number })[]>;
 	status(): Promise<SourceStatus[]> | SourceStatus[];

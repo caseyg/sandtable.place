@@ -592,7 +592,7 @@ export class SourceStore extends DurableObject<SourceStoreEnv> {
 
 	search(options: SearchOptions): SearchResult { return this.index.search(options); }
 	get(wanted: string, options: { owner: boolean; source?: string; from?: number; limit?: number }): StoredDocument | null { return this.index.get(wanted, options); }
-	places(options: { owner: boolean; source?: string }) { return this.index.places(options); }
+	places(options: { owner: boolean; source?: string; publicOnly?: boolean }) { return this.index.places(options); }
 	status() {
 		// A sync just asked for hasn't begun its first step yet: say so, so the settings page keeps watching.
 		const asked = this.index.state<boolean>(FORCED) === true;
