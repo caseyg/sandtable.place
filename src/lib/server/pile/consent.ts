@@ -15,3 +15,19 @@ export async function privateSources(backend: SourceBackend | null): Promise<Pri
 		source: status.source, name: status.source === UPLOADS ? 'Uploads' : (sourceInfo(status.source)?.name ?? status.name), count: status.private
 	}));
 }
+
+/** A site as the consent screen lists it: how many public and private saves an app could read there. */
+export interface ConsentSource { source: string; name: string; publicCount: number; privateCount: number }
+
+/** Every site the person has saves from, biggest first. Ticked boxes are checked against this list. */
+export async function consentSources(backend: SourceBackend | null): Promise<ConsentSource[]> {
+	if (!backend) return [];
+	const statuses = await Promise.resolve(backend.status()).catch(() => []);
+	return statuses
+		.filter((status) => status.documents > 0)
+		.map((status) => ({
+			source: status.source, name: status.source === UPLOADS ? 'Uploads' : (sourceInfo(status.source)?.name ?? status.name),
+			publicCount: status.documents - status.private, privateCount: status.private
+		}))
+		.sort((a, b) => b.publicCount + b.privateCount - (a.publicCount + a.privateCount) || a.name.localeCompare(b.name));
+}

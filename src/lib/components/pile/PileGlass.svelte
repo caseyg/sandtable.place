@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	/**
 	 * Sandpile's hourglass on its front page: as wide as the page and taller than the window, lying
 	 * in the page like anything else. Scrolling only shows more of it. What moves the sand is
@@ -292,7 +293,7 @@
 				<p class="sum"><strong>{number(done)}</strong> of {number(total)} saves processed</p>
 				<ul class="legend">
 					{#each sources as one, at (one.id)}
-						<li class:on={at < linked}><span class="dot" style:background={GRAIN_COLORS[one.id] ?? '#ccc'}></span><span class="name">{one.name}</span> <span class="count">{number(doneBy[at] ?? 0)} / {number(one.total)}</span></li>
+						<li class:on={at < linked}><span class="dot" style:background={GRAIN_COLORS[one.id] ?? '#ccc'}></span><span class="name"><SourceLogo source={one.id} size={14} /> {one.name}</span> <span class="count">{number(doneBy[at] ?? 0)} / {number(one.total)}</span></li>
 					{/each}
 				</ul>
 			</div>

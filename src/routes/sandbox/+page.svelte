@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	import { onMount } from 'svelte';
 	import { Button } from '$lib/components/ui';
 	import { SANDBOX_KEY } from '$lib/pile-sandbox';
@@ -92,7 +93,7 @@
 	{#if connections.length}
 		<div class="sources" role="group" aria-label="Only one source">
 			{#each connections as one (one.source)}
-				<button type="button" class:on={source === one.source} aria-pressed={source === one.source} onclick={() => pickSource(one.source)}>{NAMES[one.source] ?? one.name} <span class="count">{one.item_count}</span></button>
+				<button type="button" class:on={source === one.source} aria-pressed={source === one.source} onclick={() => pickSource(one.source)}><SourceLogo source={one.source} /> {NAMES[one.source] ?? one.name} <span class="count">{one.item_count}</span></button>
 			{/each}
 		</div>
 	{/if}

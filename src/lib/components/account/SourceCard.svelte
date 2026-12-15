@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	import { Button, Checkbox, Chip, Disclosure, Notice, Switch, TextField } from '$lib/components/ui';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import SegmentedPill from '$lib/components/ui/SegmentedPill.svelte';
@@ -237,7 +238,7 @@
 	<!-- Closed, a card is one row: the source, where it stands, a line of what it holds. Pressed, it opens. -->
 	<h3 class="head">
 		<button type="button" aria-expanded={open} aria-controls="{info.id}-source" onclick={() => (open = !open)}>
-			<span class="name"><span aria-hidden="true">{info.icon}</span> {info.name}</span>
+			<span class="name"><SourceLogo source={info.id} /> {info.name}</span>
 			<span class="chips">
 				{#if info.private}<Chip variant="soft" title="Only you see what this source brings in"><Icon name="lock" size={12} /> Private, only you see it</Chip>{/if}
 				{#if paused}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Needs signing in</Chip>{:else if link?.pending}<Chip variant="soft" class="state-warn"><Icon name="triangle" size={12} /> Waiting for you</Chip>{:else if linked}<Chip variant="soft" class="state-ok"><Icon name="check" size={12} /> Linked</Chip>{/if}
