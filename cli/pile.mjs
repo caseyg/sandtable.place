@@ -311,7 +311,7 @@ export async function run(argv, { out = (text) => process.stdout.write(`${text}\
 		case 'try': {
 			const url = need(words[0], 'link');
 			const result = await api.post('/v1/try', { url });
-			return show(result, (one) => [`${one.title}`, one.url, '', `${one.words} words · ${one.tags?.length ? one.tags.join(', ') : 'no tags'} · ${one.embedding ? `${one.embedding.dimensions}-number vector` : 'no vector'}`, '', clip(one.text?.trim(), 600), '', one.starter_key?.key ? `Starter key, good for ${one.starter_key.remaining} more: ${one.starter_key.key}\nKeep everything: ${one.claim_url}` : `Starter requests left: ${one.starter_key?.remaining ?? 0}`].join('\n'));
+			return show(result, (one) => [`${one.title}`, one.url, '', `${one.words} words · ${one.tags?.length ? one.tags.join(', ') : 'no tags'} · ${one.embedding ? `${one.embedding.dimensions}-number vector` : 'no vector'}`, '', clip(one.text?.trim(), 600), '', one.starter_key?.key ? `Starter key, good for ${one.starter_key.remaining} more today: ${one.starter_key.key}\nClaim it to keep it (the key stays the same): ${one.claim_url}` : `Starter requests left: ${one.starter_key?.remaining ?? 0}`].join('\n'));
 		}
 		case 'api': {
 			const path = need(words[0], 'path, like /v1/items');
