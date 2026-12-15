@@ -1,0 +1,2 @@
+# Secrets the Deploy to Cloudflare button asks for (docs/self-host.md). Copy to .dev.vars for local runs.
+ADMIN_EMAIL=you@example.com

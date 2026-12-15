@@ -2,6 +2,7 @@ import type { RequestHandler } from './$types';
 import { PRIVATE, viewerOf } from '$lib/server/accounts/session';
 import { sourceBackend } from '$lib/server/sources/access';
 import { ConnectError, finishConnect, isConnectSource } from '$lib/server/sources/connect';
+import { finishBroker, isBrokerSource, isBrokerState } from '$lib/server/sources/broker';
 import { aiOf } from '$lib/server/ai-settings';
 
 export const prerender = false;
@@ -15,6 +16,17 @@ const back = (origin: string, query: Record<string, string>) =>
  * and the person is back on their account page to choose what to include.
  */
 export const GET: RequestHandler = async ({ request, platform, params, url }) => {
+	// A sign-in this copy is doing for another copy (`broker.ts`): nobody here is signed in for it.
+	const db = platform?.env?.DB;
+	if (db && isBrokerSource(params.source) && (await isBrokerState(db, url.searchParams.get('state')))) {
+		try {
+			const next = await finishBroker(platform?.env ?? {}, url.origin, params.source, url.searchParams);
+			return new Response(null, { status: 303, headers: { ...PRIVATE, location: next, 'referrer-policy': 'no-referrer' } });
+		} catch (error) {
+			const message = error instanceof ConnectError ? error.message : 'That sign-in didn’t go through. Try again in a moment.';
+			return new Response(message, { status: 400, headers: { ...PRIVATE, 'content-type': 'text/plain; charset=utf-8' } });
+		}
+	}
 	const viewer = await viewerOf(request, platform?.env);
 	if (!viewer) return back(url.origin, { connect_error: 'Sign in to Sandtable first, then connect again.' });
 	if (!isConnectSource(params.source)) return back(url.origin, { connect_error: 'No such source.' });

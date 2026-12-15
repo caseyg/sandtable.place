@@ -4,13 +4,17 @@
  * 1. pick a site and type their username, and see their recent public saves there
  *    (`recentPublic`: Bluesky, Mastodon, Are.na, and Raindrop where its public page answers);
  * 2. have one of them (or any link) processed for free: clean text, a screenshot, tags and a
- *    vector (`processLink`), and get a starter key, `pile_try_…`, good for one more;
- * 3. sign in to claim the key, which links it to their account (`claimKey`).
+ *    vector (`processLink`), and get a starter key, `pile_…`, good for one more;
+ * 3. sign in to claim the key (`claimKey`). The key doesn't change: claiming makes it one of the
+ *    account's API tokens (public saves only), and it keeps processing links on the account's
+ *    allowance, later its credits. Unclaimed keys stop working a day after they're made.
  *
  * Costs are capped twice: one free request per visitor a day (by a hash of their address, never
  * the address), and `DAILY_CAP` free requests a day for everyone together.
  */
 import { randomToken, sha256 } from '../social/dpop';
+import { isTokenShape, TOKEN_PREFIX } from './tokens';
+import { balanceOf } from './billing';
 import { safePublicFetch, type PublicFetcher } from '../net/public-fetch';
 import { readPageText, renderedPage } from '../sources/page';
 import { unfurl } from '../net/unfurl';
@@ -23,9 +27,14 @@ import { PRICES, USUAL } from '../../source-estimate';
 export const DAILY_CAP = 300;
 /** Requests a starter key makes in all: the free one it came with, and one more. */
 export const KEY_USES = 2;
-export const TRY_PREFIX = 'pile_try_';
+/** How long an unclaimed key lasts. */
+export const KEY_HOURS = 24;
+/** Links a claimed key may process beyond its first two, until the account has credits. */
+export const CLAIMED_ALLOWANCE = 25;
 const TEXT_MAX = 20_000;
 const USER_AGENT = 'Mozilla/5.0 (compatible; Sandpile/1.0; +https://pile.sandtable.place/docs)';
+/** For APIs: Are.na's turns away anything calling itself Mozilla. */
+const API_AGENT = 'Sandpile/1.0 (+https://pile.sandtable.place/docs)';
 
 export const SITES = ['bluesky', 'mastodon', 'arena', 'raindrop'] as const;
 export type Site = (typeof SITES)[number];
@@ -46,7 +55,7 @@ const clip = (text: string, max: number) => { const flat = text.replace(/\s+/g, 
 const stripHtml = (html: string) => html.replace(/<br\s*\/?>/gi, ' ').replace(/<\/p>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'");
 
 async function json<T>(fetcher: PublicFetcher, url: string): Promise<T> {
-	const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(10_000) });
+	const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': API_AGENT }, signal: AbortSignal.timeout(10_000) });
 	if (response.status === 404 || response.status === 400) throw new TryError('user_not_found', 'No public account by that name there.', 404);
 	if (!response.ok) throw new TryError('site_unavailable', 'That site didn’t answer just now. Try again, or paste a link instead.', 502);
 	return (await response.json()) as T;
@@ -163,7 +172,7 @@ export interface ProcessedItem {
 	embedding: { model: string; dimensions: number; vector: number[] } | null;
 }
 
-async function tagsFor(env: TryEnv, title: string, text: string): Promise<string[]> {
+export async function tagsFor(env: TryEnv, title: string, text: string): Promise<string[]> {
 	const model = textModel(env);
 	if (!model || !text.trim()) return [];
 	try {
@@ -180,7 +189,7 @@ async function tagsFor(env: TryEnv, title: string, text: string): Promise<string
 	}
 }
 
-async function vectorFor(env: TryEnv, title: string, text: string): Promise<ProcessedItem['embedding']> {
+export async function vectorFor(env: TryEnv, title: string, text: string): Promise<ProcessedItem['embedding']> {
 	if (!env.AI || !text.trim()) return null;
 	try {
 		const answer = (await env.AI.run(EMBED_MODEL, { input: [`title: ${title || 'none'} | text: ${text.slice(0, 6000)}`], dimensions: EMBED_DIMENSIONS })) as { data?: { embedding?: number[] }[] };
@@ -230,42 +239,71 @@ export function estimateAll(total: number | null): { items: number; dollars: num
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** A hash of who is asking, per day, so a visitor's free request can be counted without keeping their address. */
-export async function visitorOf(request: Request): Promise<string> {
-	return sha256(`${today()}:${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
+export async function visitorOf(request: Request, day = today()): Promise<string> {
+	return sha256(`${day}:${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
 }
 
-interface KeyRow { id: string; uses: number; claimed_by: string | null }
+interface KeyRow { id: string; uses: number; claimed_by: string | null; created: string }
+
+/** When an unclaimed key made at `created` stops working. */
+export const expiresAt = (created: string) => new Date(Date.parse(created) + KEY_HOURS * 3_600_000).toISOString();
+
+export interface Admitted {
+	/** The new key, the first time only. */
+	key: string | null;
+	keyId: string;
+	remaining: number;
+	claimed: boolean;
+	/** When an unclaimed key stops working. */
+	expires_at: string | null;
+}
 
 /**
  * Whether this request may run, and the key it runs under. Without a key: one per visitor a day,
- * under the cap, and a new key comes back. With one: its second use, then it must be claimed.
- * Counts the use before the work, so a failed page still spends it: retries can't be free.
+ * under the cap, and a new key comes back. With an unclaimed key: its second use, within a day.
+ * With a claimed key: the account's allowance (`CLAIMED_ALLOWANCE`), then its credits, and no
+ * daily cap. Counts the use before the work, so a failed page still spends it: retries can't be free.
  */
-export async function admit(db: D1Database, request: Request, key: string | null): Promise<{ key: string | null; keyId: string; remaining: number }> {
-	const day = today();
+export async function admit(db: D1Database, request: Request, key: string | null, now = new Date()): Promise<Admitted> {
+	const day = now.toISOString().slice(0, 10);
+	if (key) {
+		if (!isTokenShape(key)) throw new TryError('key_invalid', 'That isn’t a Sandpile key.', 401);
+		const hash = await sha256(key);
+		const row = await db.prepare('SELECT id, uses, claimed_by, created FROM try_keys WHERE key_hash = ?').bind(hash).first<KeyRow>();
+		if (!row) throw new TryError('key_invalid', 'That key isn’t a starter key. Personal tokens read your saves at /v1.', 401);
+		if (row.claimed_by) {
+			const live = await db.prepare('SELECT id FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(hash).first();
+			if (!live) throw new TryError('key_revoked', 'This key was revoked.', 401);
+			// The free allowance, then the account's credits: the same key either way.
+			const most = KEY_USES + CLAIMED_ALLOWANCE + (await balanceOf(db, row.claimed_by));
+			if (row.uses >= most) throw new TryError('credits_needed', 'This key has used its free allowance and credits. Add credits at /account/credits to keep processing links with it.', 402);
+			await db.prepare('UPDATE try_keys SET uses = uses + 1 WHERE id = ?').bind(row.id).run();
+			return { key: null, keyId: row.id, remaining: most - row.uses - 1, claimed: true, expires_at: null };
+		}
+		if (expiresAt(row.created) <= now.toISOString()) throw new TryError('key_expired', 'This starter key ran out a day after it was made. Try again for a new one, or sign in.', 410);
+		if (row.uses >= KEY_USES) throw new TryError('key_used', 'This starter key is used up. Claim it to keep using it: the key stays the same.', 402);
+		await capped(db, day);
+		await db.prepare('UPDATE try_keys SET uses = uses + 1 WHERE id = ?').bind(row.id).run();
+		await counted(db, day);
+		return { key: null, keyId: row.id, remaining: KEY_USES - row.uses - 1, claimed: false, expires_at: expiresAt(row.created) };
+	}
+	await capped(db, day);
+	const visitor = await visitorOf(request, day);
+	const seen = await db.prepare('SELECT id FROM try_keys WHERE visitor = ? AND created >= ?').bind(visitor, `${day}T00:00:00.000Z`).first<{ id: string }>();
+	if (seen) throw new TryError('rate_limited', 'You’ve had today’s free request. Use your starter key for one more, or sign in.', 429);
+	const made = `${TOKEN_PREFIX}${randomToken(32)}`;
+	const id = `try_${randomToken(9)}`;
+	const created = now.toISOString();
+	await db.prepare('INSERT INTO try_keys (id, key_hash, uses, visitor, created) VALUES (?, ?, 1, ?, ?)').bind(id, await sha256(made), visitor, created).run();
+	await counted(db, day);
+	return { key: made, keyId: id, remaining: KEY_USES - 1, claimed: false, expires_at: expiresAt(created) };
+}
+
+async function capped(db: D1Database, day: string) {
 	const used = await db.prepare('SELECT count FROM try_days WHERE day = ?').bind(day).first<{ count: number }>();
 	if ((used?.count ?? 0) >= DAILY_CAP) throw new TryError('daily_cap', 'Today’s free requests are used up. Sign in to keep going, or come back tomorrow.', 429);
-	let answer: { key: string | null; keyId: string; remaining: number };
-	if (key) {
-		if (!key.startsWith(TRY_PREFIX) || key.length > 80) throw new TryError('key_invalid', 'That isn’t a starter key.', 401);
-		const row = await db.prepare('SELECT id, uses, claimed_by FROM try_keys WHERE key_hash = ?').bind(await sha256(key)).first<KeyRow>();
-		if (!row) throw new TryError('key_invalid', 'That starter key isn’t known.', 401);
-		if (row.claimed_by) throw new TryError('key_claimed', 'This key is claimed. Use your account’s tokens now: /account/developers.', 403);
-		if (row.uses >= KEY_USES) throw new TryError('key_used', 'This starter key is used up. Sign in to claim it and keep going.', 402);
-		await db.prepare('UPDATE try_keys SET uses = uses + 1 WHERE id = ?').bind(row.id).run();
-		answer = { key: null, keyId: row.id, remaining: KEY_USES - row.uses - 1 };
-	} else {
-		const visitor = await visitorOf(request);
-		const seen = await db.prepare('SELECT id FROM try_keys WHERE visitor = ? AND created >= ?').bind(visitor, `${day}T00:00:00.000Z`).first<{ id: string }>();
-		if (seen) throw new TryError('rate_limited', 'You’ve had today’s free request. Use your starter key for one more, or sign in.', 429);
-		const made = `${TRY_PREFIX}${randomToken(24)}`;
-		const id = `try_${randomToken(9)}`;
-		await db.prepare('INSERT INTO try_keys (id, key_hash, uses, visitor, created) VALUES (?, ?, 1, ?, ?)').bind(id, await sha256(made), visitor, new Date().toISOString()).run();
-		answer = { key: made, keyId: id, remaining: KEY_USES - 1 };
-	}
-	await db.prepare('INSERT INTO try_days (day, count) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1').bind(day).run();
-	return answer;
 }
+const counted = (db: D1Database, day: string) => db.prepare('INSERT INTO try_days (day, count) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1').bind(day).run();
 
 /** Remembers which links a key processed, so claiming it brings them along. */
 export async function noteProcessed(db: D1Database, keyId: string, item: ProcessedItem, from: { site?: string; user?: string } = {}): Promise<void> {
@@ -273,13 +311,29 @@ export async function noteProcessed(db: D1Database, keyId: string, item: Process
 		.bind(keyId, item.url, item.title.slice(0, 200), from.site ?? null, from.user ?? null, new Date().toISOString()).run();
 }
 
-/** Links a starter key to an account. Answers what it processed and which site and username it was used with. */
-export async function claimKey(db: D1Database, userId: string, key: string): Promise<{ items: { url: string; title: string }[]; site: string | null; username: string | null } | null> {
-	if (!key.startsWith(TRY_PREFIX) || key.length > 80) return null;
-	const row = await db.prepare('SELECT id, claimed_by FROM try_keys WHERE key_hash = ?').bind(await sha256(key)).first<{ id: string; claimed_by: string | null }>();
+export interface Claimed { items: { url: string; title: string }[]; site: string | null; username: string | null; hint: string; remaining: number }
+
+/**
+ * Claims a starter key for an account. The key itself doesn't change: it becomes one of the
+ * account's API tokens (public saves only), and keeps processing links on the account's allowance.
+ * Answers what it processed and the site and username it was used with; null when the key isn't
+ * known, ran out unclaimed, or is someone else's.
+ */
+export async function claimKey(db: D1Database, userId: string, key: string, now = new Date()): Promise<Claimed | null> {
+	if (!isTokenShape(key)) return null;
+	const hash = await sha256(key);
+	const row = await db.prepare('SELECT id, uses, claimed_by, created FROM try_keys WHERE key_hash = ?').bind(hash).first<KeyRow>();
 	if (!row || (row.claimed_by && row.claimed_by !== userId)) return null;
-	if (!row.claimed_by) await db.prepare('UPDATE try_keys SET claimed_by = ?, claimed_at = ? WHERE id = ?').bind(userId, new Date().toISOString(), row.id).run();
+	if (!row.claimed_by) {
+		if (expiresAt(row.created) <= now.toISOString()) return null;
+		const at = now.toISOString();
+		await db.batch([
+			db.prepare('UPDATE try_keys SET claimed_by = ?, claimed_at = ? WHERE id = ? AND claimed_by IS NULL').bind(userId, at, row.id),
+			db.prepare('INSERT OR IGNORE INTO api_tokens (id, user_id, token_hash, name, hint, scopes, created) VALUES (?, ?, ?, ?, ?, ?, ?)')
+				.bind(`tok_${randomToken(9)}`, userId, hash, 'Starter key', key.slice(-4), JSON.stringify(['read']), at)
+		]);
+	}
 	const { results } = await db.prepare('SELECT url, title, site, username FROM try_items WHERE key_id = ? ORDER BY created').bind(row.id).all<{ url: string; title: string; site: string | null; username: string | null }>();
 	const from = results.find((one) => one.site);
-	return { items: results.map(({ url, title }) => ({ url, title })), site: from?.site ?? null, username: from?.username ?? null };
+	return { items: results.map(({ url, title }) => ({ url, title })), site: from?.site ?? null, username: from?.username ?? null, hint: key.slice(-4), remaining: Math.max(0, KEY_USES + CLAIMED_ALLOWANCE + (await balanceOf(db, userId)) - row.uses) };
 }

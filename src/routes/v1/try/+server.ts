@@ -9,8 +9,8 @@ const TRY_HEADERS = { ...API_HEADERS, 'access-control-allow-methods': 'POST, OPT
 
 /**
  * `POST /v1/try` with `{ url }`: Sandpile processes one link the way it processes every save, with
- * no account. The first answers a starter key (`pile_try_…`) good for one more request; send it as
- * `Authorization: Bearer`. Sign in to claim it and keep going.
+ * no account. The first answers a starter key (`pile_…`) good for one more request within a day; send
+ * it as `Authorization: Bearer`. Claiming it keeps the same key, on your account.
  */
 export const POST: RequestHandler = async ({ request, platform, url }) => {
 	try {
@@ -26,8 +26,8 @@ export const POST: RequestHandler = async ({ request, platform, url }) => {
 		await noteProcessed(db, admitted.keyId, item, { site, user });
 		return Response.json({
 			...item,
-			starter_key: admitted.key ? { key: admitted.key, remaining: admitted.remaining } : { remaining: admitted.remaining },
-			claim_url: `${url.origin}/start/claim`
+			starter_key: { ...(admitted.key ? { key: admitted.key } : {}), remaining: admitted.remaining, claimed: admitted.claimed, expires_at: admitted.expires_at },
+			...(admitted.claimed ? {} : { claim_url: admitted.key ? `${url.origin}/start/claim#key=${admitted.key}` : `${url.origin}/start/claim` })
 		}, { headers: TRY_HEADERS });
 	} catch (error) {
 		if (error instanceof TryError) return Response.json(error.body(), { status: error.status, headers: TRY_HEADERS });
