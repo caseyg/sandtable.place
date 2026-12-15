@@ -35,7 +35,9 @@
 	"vars": {
 		/** The address sign-in links come from: one on your own domain. */
 		"EMAIL_FROM": "",
-		"SOURCES_SYNC": "true"
+		"SOURCES_SYNC": "true",
+		/** Are.na and Raindrop sign in through sandtable.place's apps until you set ARENA_* / RAINDROP_* secrets of your own. Empty to turn off. */
+		"CONNECT_BROKER": "https://sandtable.place"
 	},
 	"assets": { "binding": "ASSETS", "directory": "../.svelte-kit/cloudflare", "run_worker_first": ["/"] },
 	"observability": { "enabled": true },
