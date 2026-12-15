@@ -4,8 +4,8 @@ import { viewerOf } from '$lib/server/accounts/session';
 import { withSecurityHeaders } from '$lib/server/security-headers';
 
 export const handle: Handle = async ({ event, resolve }) => {
-	// pile.sandtable.place is Sandpile: its front door is the API docs.
-	if (event.url.hostname.startsWith('pile.') && event.url.pathname === '/') return Response.redirect(new URL('/docs/', event.url).href, 302);
+	// pile.sandtable.place is Sandpile: its front door is trying it, with no account.
+	if (event.url.hostname.startsWith('pile.') && event.url.pathname === '/') return Response.redirect(new URL('/start', event.url).href, 302);
 	if (forbiddenForm(event.request, event.route.id)) {
 		return new Response('Cross-site form submissions are forbidden', { status: 403 });
 	}
