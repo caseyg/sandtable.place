@@ -1,4 +1,6 @@
 <script lang="ts">
+	import PileGlass from '$lib/components/pile/PileGlass.svelte';
+	import { PILE_SAMPLES, SAMPLE_SOURCES } from '$lib/pile-samples';
 	/** Sandpile's own front page: what it is, what it does to each save, and the ways in. */
 	const sources = ['Bluesky', 'Mastodon', 'Are.na', 'Raindrop', 'Readwise and Reader', 'Browser bookmarks', 'Your own website', 'Pictures you upload'];
 
@@ -43,7 +45,9 @@
 		<p class="muted small">One free request without signing up. Invites only while billing is set up.</p>
 	</header>
 
-	<section class="uses" aria-label="What it’s for">
+	<PileGlass sources={SAMPLE_SOURCES} items={PILE_SAMPLES} after="uses" />
+
+	<section class="uses" id="uses" aria-label="What it’s for">
 		<article class="use">
 			<div class="words">
 				<p class="kicker">Order</p>
@@ -111,7 +115,7 @@
 
 	<section class="grid two" aria-labelledby="ways">
 		<h2 id="ways" class="span">Ways in</h2>
-		<article><h3>API</h3><p>One small REST API at <code>/v1</code>: items, search, similar, collections. Read-only tokens to start.</p><a href="/docs">Reference and playground</a></article>
+		<article><h3>API</h3><p>One small REST API at <code>/v1</code>: items, search, similar, collections, and saving for apps you allow.</p><a href="/docs">Reference and playground</a></article>
 		<article><h3>MCP</h3><p>Give Claude or any agent your saves with one URL. It signs in and asks you first.</p><a href="/docs#mcp">Connect an agent</a></article>
 		<article><h3>Command line</h3><p><code>pile search</code>, <code>pile export</code> and the rest, as tables or JSON for <code>jq</code>. One file, Node 20.</p><a href="/docs#cli">Install pile</a></article>
 		<article><h3>Sign in with Sandpile</h3><p>Apps ask for access with OAuth, and you choose whether they see anything private.</p><a href="/docs#sign-in">How apps sign in</a></article>
@@ -122,7 +126,7 @@
 		<h2 id="yours" class="span">Yours, not ours</h2>
 		<article><h3>Take it with you</h3><p>Download everything at any time, as JSON, Markdown files or a SQLite database. Or delete it.</p></article>
 		<article><h3>Pay what it costs</h3><p>Reading and embedding are billed at cost, with an estimate before anything runs. A friend can cover you, and sees totals, never your saves.</p></article>
-		<article><h3>Run your own</h3><p>Open source, and it deploys to your own Cloudflare account. Sign in through ours or register your own apps.</p></article>
+		<article><h3>Run your own</h3><p>Open source, and one command deploys it to your own Cloudflare account, so your saves never leave it.</p><a href="/docs#self-host">How to deploy it</a></article>
 	</section>
 
 	<footer>

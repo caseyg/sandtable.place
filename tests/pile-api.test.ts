@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { memoryD1, person } from './helpers/d1';
 import { document, memoryIndex } from './helpers/sources';
 import { localBackend } from '../src/lib/server/sources/access';
-import { bearer, createToken, isTokenShape, listTokens, revokeToken, tokenGrant, type TokenGrant } from '../src/lib/server/pile/tokens';
+import { bearer, createToken, decodeSources, encodeSources, isTokenShape, listTokens, revokeToken, tokenGrant, type TokenGrant } from '../src/lib/server/pile/tokens';
 import { ApiError, itemId, itemKey, listCollections, listConnections, listItems, retrieveItem, search } from '../src/lib/server/pile/v1';
 import { answerMcp } from '../src/lib/server/pile/mcp';
 import { openApi } from '../src/lib/server/pile/openapi';
@@ -158,5 +158,98 @@ describe('who a request is for', () => {
 		expect(failure).toMatchObject({ status: 401, code: 'token_missing' });
 		const bad = await authorize(new Request('https://pile.sandtable.place/v1/items', { headers: { authorization: 'Bearer pile_nope' } }), { DB: db }).catch((error) => error);
 		expect(bad).toMatchObject({ status: 401, code: 'token_invalid' });
+	});
+});
+
+describe('sites picked one by one', () => {
+	const picked: TokenGrant = { ...publicOnly, publicSources: ['arena'], privateSources: ['readwise'] };
+
+	test('only the ticked public and private sites are read', async () => {
+		const backend = seeded();
+		const items = await listItems(backend, picked, new URLSearchParams());
+		expect(items.data.map((item) => item.title).sort()).toEqual(['Kettle', 'Secret essay']);
+		const raindrop = await listItems(backend, picked, new URLSearchParams({ source: 'raindrop' }));
+		expect(raindrop.data).toEqual([]);
+		const connections = await listConnections(backend, picked);
+		expect(connections.data.map((connection) => connection.source).sort()).toEqual(['arena', 'readwise']);
+		const collections = await listCollections(backend, picked, new URLSearchParams());
+		expect(collections.data.some((collection) => collection.source === 'raindrop')).toBe(false);
+	});
+
+	test('kept beside older grants in one column', () => {
+		expect(encodeSources(['readwise'])).toBe('["readwise"]');
+		expect(encodeSources([])).toBeNull();
+		expect(decodeSources('["readwise"]')).toEqual({ public: null, private: ['readwise'] });
+		expect(decodeSources(null)).toEqual({ public: null, private: [] });
+		const both = encodeSources({ public: ['bluesky', 'arena', 'BAD!'], private: [] });
+		expect(decodeSources(both)).toEqual({ public: ['arena', 'bluesky'], private: [] });
+		expect(encodeSources({ public: null, private: ['uploads'] })).toBe('["uploads"]');
+	});
+
+	test('a token made from a picked grant keeps it', async () => {
+		const { approve, checkAuthorize, exchangeCode, registerClient, listApps } = await import('../src/lib/server/pile/oauth');
+		const { sha256 } = await import('../src/lib/server/social/dpop');
+		const db = memoryD1();
+		const user = await person(db);
+		const client = await registerClient(db, { client_name: 'Notes app', redirect_uris: ['https://notes.example/cb'] });
+		const verifier = 'v'.repeat(43);
+		const params = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: 'https://notes.example/cb', code_challenge: await sha256(verifier), code_challenge_method: 'S256' });
+		const checked = await checkAuthorize(db, params, 'https://pile.sandtable.place');
+		if (!('ok' in checked)) throw new Error('not ok');
+		const back = await approve(db, checked.ok, user, { public: ['arena'], private: ['readwise'] }, 'https://pile.sandtable.place');
+		const tokens = await exchangeCode(db, { code: new URL(back).searchParams.get('code')!, code_verifier: verifier, client_id: client.client_id });
+		expect(await tokenGrant(db, tokens.access_token)).toMatchObject({ publicSources: ['arena'], privateSources: ['readwise'] });
+		expect(await listApps(db, user)).toMatchObject([{ publicSources: ['arena'], privateSources: ['readwise'] }]);
+	});
+});
+
+describe('apps saving into their own collection', () => {
+	test('text and files are kept privately, read back only by the app that saved them', async () => {
+		const { saveForApp, forgetForApp } = await import('../src/lib/server/pile/app-saves');
+		const { appTag } = await import('../src/lib/server/pile/tokens');
+		const backend = seeded();
+		const tag = await appTag('cli_notes');
+		const notes: TokenGrant = { ...publicOnly, scopes: ['read', 'save'], clientId: 'cli_notes', appName: 'Notes app', appTag: tag };
+		const other: TokenGrant = { ...publicOnly, scopes: ['read', 'save'], clientId: 'cli_other', appName: 'Other', appTag: await appTag('cli_other') };
+
+		const saved = await saveForApp({}, backend, notes, { text: '# Garden plan\nTomatoes by the fence.', tags: ['Garden'] }, 'https://pile.sandtable.place');
+		expect(saved).toMatchObject({ title: 'Garden plan', collection: 'Notes app', source: 'apps', private: true });
+		expect(saved.tags).toContain('garden');
+		expect(saved.processed.words).toBe(7);
+		const file = await saveForApp({}, backend, notes, { file: { name: 'list.md', type: 'text/markdown', bytes: new TextEncoder().encode('milk eggs') } }, 'https://pile.sandtable.place');
+		expect(file.processed.file).toMatchObject({ name: 'list.md', read: true, bytes: 9 });
+
+		const mine = await listItems(backend, notes, new URLSearchParams());
+		expect(mine.data.map((item) => item.title)).toEqual(expect.arrayContaining(['Garden plan', 'list']));
+		const theirs = await listItems(backend, other, new URLSearchParams());
+		expect(theirs.data.some((item) => item.source === 'apps')).toBe(false);
+		await expect(retrieveItem(backend, other, saved.id)).rejects.toMatchObject({ status: 404 });
+		expect((await retrieveItem(backend, notes, saved.id)).title).toBe('Garden plan');
+
+		await expect(forgetForApp(backend, other, itemKey(saved.id))).rejects.toMatchObject({ status: 404 });
+		expect(await forgetForApp(backend, notes, itemKey(saved.id))).toMatchObject({ deleted: true });
+		await expect(retrieveItem(backend, notes, saved.id)).rejects.toMatchObject({ status: 404 });
+	});
+
+	test('tokens without save can’t', async () => {
+		const { saveForApp } = await import('../src/lib/server/pile/app-saves');
+		await expect(saveForApp({}, seeded(), publicOnly, { text: 'hi' }, 'https://x')).rejects.toMatchObject({ code: 'scope_missing' });
+	});
+
+	test('save is granted only when asked for and left ticked', async () => {
+		const { approve, checkAuthorize, exchangeCode, registerClient } = await import('../src/lib/server/pile/oauth');
+		const { sha256 } = await import('../src/lib/server/social/dpop');
+		const db = memoryD1();
+		const user = await person(db);
+		const client = await registerClient(db, { client_name: 'Notes app', redirect_uris: ['https://notes.example/cb'] });
+		const verifier = 'v'.repeat(43);
+		const params = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: 'https://notes.example/cb', code_challenge: await sha256(verifier), code_challenge_method: 'S256', scope: 'read save' });
+		const checked = await checkAuthorize(db, params, 'https://pile.sandtable.place');
+		if (!('ok' in checked)) throw new Error('not ok');
+		expect(checked.ok.scope).toBe('read save');
+		const back = await approve(db, checked.ok, user, { public: [], private: [], save: true }, 'https://pile.sandtable.place');
+		const tokens = await exchangeCode(db, { code: new URL(back).searchParams.get('code')!, code_verifier: verifier, client_id: client.client_id });
+		expect(tokens.scope).toBe('read save');
+		expect(await tokenGrant(db, tokens.access_token)).toMatchObject({ scopes: ['read', 'save'], clientId: client.client_id, appName: 'Notes app' });
 	});
 });

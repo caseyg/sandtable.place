@@ -41,6 +41,14 @@ export default {
       const table = new URL(request.url).searchParams.get('table');
       return !!viewer && !!table && (await aiAllowed(env.DB, viewer.id, 'voice', table));
     });
+    // Apps send files to /v1 as multipart forms, often with no Origin (servers, scripts). SvelteKit
+    // turns such forms away as cross-site; these carry a bearer token and no cookie counts for them
+    // (`pile/auth.ts`), so they are let through as the same site.
+    if (pathname.startsWith('/v1/') && request.method === 'POST' && !request.headers.get('origin') && /^Bearer\s/i.test(request.headers.get('authorization') ?? '')) {
+      const headers = new Headers(request.headers);
+      headers.set('origin', new URL(request.url).origin);
+      return application.fetch(new Request(request, { headers }), env, context);
+    }
     return application.fetch(request, env, context);
   },
   async scheduled(event, env, _context) {
