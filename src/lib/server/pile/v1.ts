@@ -35,7 +35,8 @@ export const API_HEADERS = {
 	'sandpile-version': API_VERSION,
 	'access-control-allow-origin': '*',
 	'access-control-allow-headers': 'Authorization, Content-Type',
-	'access-control-allow-methods': 'GET, OPTIONS'
+	'access-control-allow-methods': 'GET, OPTIONS',
+	'access-control-expose-headers': 'WWW-Authenticate, Sandpile-Version'
 };
 
 export const apiJson = (body: unknown, status = 200) => Response.json(body, { status, headers: API_HEADERS });

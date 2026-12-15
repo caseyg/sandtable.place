@@ -97,5 +97,9 @@
 	],
 	"workers_dev": true,
 	"preview_urls": true,
-	"routes": [{ "pattern": "sandtable.place", "custom_domain": true }]
+	/** pile.sandtable.place is Sandpile, the content API: the same Worker for now (`/v1`, `/mcp`, `/docs`, `/oauth`). */
+	"routes": [
+		{ "pattern": "sandtable.place", "custom_domain": true },
+		{ "pattern": "pile.sandtable.place", "custom_domain": true }
+	]
 }

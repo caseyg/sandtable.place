@@ -137,6 +137,8 @@ export async function serveMcp(request: Request, backend: SourceBackend, grant: 
 }
 
 /** What a client without a usable token is told. */
-export function mcpUnauthorized(message: string): Response {
-	return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message } }, { status: 401, headers: { ...MCP_HEADERS, 'www-authenticate': 'Bearer error="invalid_token"' } });
+export function mcpUnauthorized(message: string, origin: string): Response {
+	// RFC 9728: points an MCP client at "Sign in with Sandpile", so it can ask the person instead of wanting a pasted token.
+	const challenge = `Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="read"`;
+	return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message } }, { status: 401, headers: { ...MCP_HEADERS, 'www-authenticate': challenge } });
 }

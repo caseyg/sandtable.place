@@ -20,6 +20,21 @@
 	let revoking = $state<TokenView | null>(null);
 	let revokeOpen = $state(false);
 
+	interface AppView { clientId: string; name: string; privateSources: string[]; allowed: string; lastUsed: string | null }
+	let apps = $state<AppView[]>([]);
+	$effect(() => { apps = data.apps; });
+	let removing = $state<AppView | null>(null);
+	let removeOpen = $state(false);
+
+	async function removeApp() {
+		const app = removing;
+		if (!app) return;
+		problem = '';
+		const response = await fetch('/api/account/apps', { method: 'DELETE', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': data.csrf }, body: JSON.stringify({ clientId: app.clientId }) });
+		if (response.ok || response.status === 404) apps = apps.filter((one) => one.clientId !== app.clientId);
+		else problem = 'That didn’t go through. Try again in a moment.';
+	}
+
 	const sourceName = (id: string) => data.privateSources.find((source) => source.source === id)?.name ?? id;
 	const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'never');
 	const shown = $derived(made?.token ?? 'pile_…');
@@ -137,6 +152,27 @@
 		{/if}
 	</Section>
 
+	<Section title="Apps you let in">
+		{#if apps.length}
+			<ul class="tokens">
+				{#each apps as app (app.clientId)}
+					<li>
+						<div>
+							<strong>{app.name}</strong>
+							<div class="muted small">
+								{app.privateSources.length ? `Public saves, and private saves from ${app.privateSources.map(sourceName).join(', ')}` : 'Public saves only'}
+								· allowed {day(app.allowed)} · last used {day(app.lastUsed)}
+							</div>
+						</div>
+						<Button variant="quiet" onclick={() => { removing = app; removeOpen = true; }}>Remove</Button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="muted">No apps yet. When an app or MCP client asks you to “Sign in with Sandpile” and you allow it, it shows here.</p>
+		{/if}
+	</Section>
+
 	<Section title="Try it">
 		<p>List your newest saves:</p>
 		<pre><code>curl {data.origin}/v1/items \
@@ -144,12 +180,18 @@
 		<p>Search by meaning:</p>
 		<pre><code>curl "{data.origin}/v1/search?q=calm+technology&mode=meaning" \
   -H "Authorization: Bearer {shown}"</code></pre>
-		<p>Add the MCP server to Claude Code:</p>
+		<p>Add the MCP server to Claude Code. It asks you to sign in with Sandpile, so no token is needed:</p>
+		<pre><code>claude mcp add --transport http sandpile {data.origin}/mcp</code></pre>
+		<p>Or with a token, for scripts and clients that can’t sign in:</p>
 		<pre><code>claude mcp add --transport http sandpile {data.origin}/mcp \
   --header "Authorization: Bearer {shown}"</code></pre>
 		<p class="muted">Every endpoint is described in <a href="/v1/openapi.json">/v1/openapi.json</a>: items, search, similar, collections and connections. Read-only for now.</p>
 	</Section>
 </Page>
+
+<ConfirmDialog bind:open={removeOpen} title="Remove this app?" confirm="Remove" onconfirm={removeApp}>
+	<p>“{removing?.name}” loses access to your saves at once. It can ask again, and you can say no.</p>
+</ConfirmDialog>
 
 <ConfirmDialog bind:open={revokeOpen} title="Revoke this token?" confirm="Revoke" onconfirm={revoke}>
 	<p>Anything using “{revoking?.name}” stops working at once. This can’t be undone.</p>

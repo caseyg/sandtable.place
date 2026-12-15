@@ -56,7 +56,7 @@ export function tokenName(value: unknown): string | null {
 
 /** Makes a token. Answers the token itself, which is never shown again, and how it is listed. */
 export async function createToken(db: D1Database, userId: string, given: { name: string; privateSources?: string[] }): Promise<{ token: string; view: TokenView } | { refused: 'too_many' }> {
-	const count = await db.prepare('SELECT count(*) AS n FROM api_tokens WHERE user_id = ? AND revoked IS NULL').bind(userId).first<{ n: number }>();
+	const count = await db.prepare('SELECT count(*) AS n FROM api_tokens WHERE user_id = ? AND client_id IS NULL AND revoked IS NULL').bind(userId).first<{ n: number }>();
 	if ((count?.n ?? 0) >= MAX_TOKENS) return { refused: 'too_many' };
 	const token = `${TOKEN_PREFIX}${randomToken(32)}`;
 	const id = `tok_${randomToken(9)}`;
@@ -71,21 +71,22 @@ export async function createToken(db: D1Database, userId: string, given: { name:
 }
 
 export async function listTokens(db: D1Database, userId: string): Promise<TokenView[]> {
-	const { results } = await db.prepare('SELECT * FROM api_tokens WHERE user_id = ? AND revoked IS NULL ORDER BY created DESC').bind(userId).all<Row>();
+	const { results } = await db.prepare('SELECT * FROM api_tokens WHERE user_id = ? AND client_id IS NULL AND revoked IS NULL ORDER BY created DESC').bind(userId).all<Row>();
 	return results.map(view);
 }
 
 /** Revokes one of the person's own tokens. Answers whether there was one to revoke. */
 export async function revokeToken(db: D1Database, userId: string, id: string): Promise<boolean> {
-	const result = await db.prepare('UPDATE api_tokens SET revoked = ? WHERE id = ? AND user_id = ? AND revoked IS NULL').bind(new Date().toISOString(), id, userId).run();
+	const result = await db.prepare('UPDATE api_tokens SET revoked = ? WHERE id = ? AND user_id = ? AND client_id IS NULL AND revoked IS NULL').bind(new Date().toISOString(), id, userId).run();
 	return (result.meta?.changes ?? 0) > 0;
 }
 
-/** Whose a token is and what it may read, or null for an unknown, malformed or revoked one. Counts the use. */
+/** Whose a token is and what it may read, or null for an unknown, malformed, revoked or expired one. Counts the use. */
 export async function tokenGrant(db: D1Database, token: string | null | undefined): Promise<TokenGrant | null> {
 	if (!isTokenShape(token)) return null;
-	const row = await db.prepare('SELECT * FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(await sha256(token)).first<Row>();
-	if (!row) return null;
+	const row = await db.prepare('SELECT * FROM api_tokens WHERE token_hash = ? AND revoked IS NULL').bind(await sha256(token)).first<Row & { expires?: string | null }>();
+	// App tokens ("Sign in with Sandpile") expire within the hour; personal ones don't.
+	if (!row || (row.expires && row.expires < new Date().toISOString())) return null;
 	await db.prepare('UPDATE api_tokens SET last_used = ?, uses = uses + 1 WHERE id = ?').bind(new Date().toISOString(), row.id).run();
 	const shown = view(row);
 	return { tokenId: row.id, userId: row.user_id, scopes: shown.scopes, privateSources: shown.privateSources };

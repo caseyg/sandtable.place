@@ -23,6 +23,61 @@
 	$effect(() => { token = sessionStorage.getItem('pile-token') ?? ''; });
 	$effect(() => { if (token) sessionStorage.setItem('pile-token', token); else sessionStorage.removeItem('pile-token'); });
 
+	/**
+	 * "Sign in with Sandpile" for the playground: the docs page is an OAuth app like any other
+	 * (`/docs/client.json`), with PKCE, so people see the same consent screen their apps will show.
+	 */
+	let signedInWith = $state<{ expires: number; private: boolean } | null>(null);
+	let signInProblem = $state('');
+	const clientId = $derived(`${spec.servers[0].url}/docs/client.json`);
+	const redirectUri = $derived(`${spec.servers[0].url}/docs`);
+	const b64url = (bytes: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+	async function signIn() {
+		const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+		const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+		sessionStorage.setItem('pile-oauth', JSON.stringify({ verifier, state }));
+		const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+		const target = new URL('/oauth/authorize', spec.servers[0].url);
+		for (const [key, value] of Object.entries({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', state, scope: 'read' })) target.searchParams.set(key, value);
+		location.assign(target.href);
+	}
+
+	async function finishSignIn(params: URLSearchParams) {
+		const saved = JSON.parse(sessionStorage.getItem('pile-oauth') ?? 'null') as { verifier: string; state: string } | null;
+		sessionStorage.removeItem('pile-oauth');
+		history.replaceState(history.state, '', location.pathname + location.hash);
+		if (params.get('error')) { signInProblem = params.get('error') === 'access_denied' ? 'You said not now, so the examples still use your session.' : (params.get('error_description') ?? 'Signing in didn’t work.'); return; }
+		if (!saved || saved.state !== params.get('state')) { signInProblem = 'That sign-in didn’t start on this page, so it was ignored.'; return; }
+		const response = await fetch('/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ grant_type: 'authorization_code', code: params.get('code') ?? '', code_verifier: saved.verifier, client_id: clientId, redirect_uri: redirectUri }) });
+		const result = (await response.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; refresh_token?: string; error_description?: string };
+		if (!response.ok || !result.access_token) { signInProblem = result.error_description ?? 'Signing in didn’t work.'; return; }
+		token = result.access_token;
+		if (result.refresh_token) sessionStorage.setItem('pile-refresh', result.refresh_token);
+		const probe = await fetch('/v1/connections', { headers: { authorization: `Bearer ${result.access_token}` }, credentials: 'omit' }).then((r) => r.json()).catch(() => null) as { data?: { private_count?: number | null }[] } | null;
+		signedInWith = { expires: Date.now() + (result.expires_in ?? 3600) * 1000, private: !!probe?.data?.some((one) => (one.private_count ?? 0) > 0) };
+		sessionStorage.setItem('pile-signed-in', JSON.stringify(signedInWith));
+	}
+
+	async function signOut() {
+		const refresh = sessionStorage.getItem('pile-refresh');
+		for (const one of [token, refresh]) if (one) await fetch('/oauth/revoke', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: one }) }).catch(() => {});
+		sessionStorage.removeItem('pile-refresh');
+		sessionStorage.removeItem('pile-signed-in');
+		signedInWith = null;
+		token = '';
+	}
+
+	$effect(() => {
+		const params = new URLSearchParams(location.search);
+		if (params.has('code') || params.has('error')) void finishSignIn(params);
+		else {
+			const kept = JSON.parse(sessionStorage.getItem('pile-signed-in') ?? 'null') as { expires: number; private: boolean } | null;
+			if (kept && kept.expires > Date.now() && token) signedInWith = kept;
+		}
+	});
+
 	/** What has been typed into each endpoint's parameters, and its last answer. */
 	let values = $state<Record<string, Record<string, string>>>({});
 	let answers = $state<Record<string, { status: number; ms: number; body: string } | { error: string }>>({});
@@ -80,6 +135,7 @@
 	<nav class="toc" aria-label="Contents">
 		<p class="brand">Sandpile API</p>
 		<a href="#start">Getting started</a>
+		<a href="#sign-in">Sign in with Sandpile</a>
 		<a href="#errors">Errors</a>
 		<a href="#pagination">Pagination</a>
 		<a href="#mcp">MCP</a>
@@ -97,17 +153,53 @@
 				<p class="version">Version {spec.info.version} · read-only</p>
 				<p>{#each spans(spec.info.description) as part}{#if part.code}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</p>
 				<h2>Authentication</h2>
-				<p>Send a personal token with every request as <code>Authorization: Bearer pile_…</code>. {#if data.signedIn}<a href="/account/developers/">Make a token</a>.{:else}<a href="/signin?return=/account/developers/">Sign in</a> to make one.{/if}</p>
-				<p>A token reads your public saves. It reads private ones only from the sources you agreed to when you made it.</p>
+				<p>Every request carries a token as <code>Authorization: Bearer pile_…</code>. There are two ways to get one.</p>
+				<p><strong>Sign in with Sandpile</strong>, for apps and MCP clients that act for someone: send the person to Sandpile, they say yes, and your app gets a token. See <a href="#sign-in">Sign in with Sandpile</a>.</p>
+				<p><strong>A personal token</strong>, for your own scripts: {#if data.signedIn}<a href="/account/developers/">make one</a>{:else}<a href="/signin?return=/account/developers/">sign in</a> and make one{/if}, then paste it wherever your script reads secrets.</p>
+				<p>Either way, a token reads your public saves. It reads private ones only from the sources you agreed to when it was made.</p>
 			</div>
 			<div class="side">
+				<div class="signin">
+					{#if signedInWith}
+						<p>Signed in with Sandpile. Every example below uses that token{signedInWith.private ? ', with the private saves you allowed' : ', public saves only'}.</p>
+						<Button variant="quiet" onclick={signOut}>Sign out</Button>
+					{:else}
+						<Button variant="primary" onclick={signIn}>Sign in with Sandpile</Button>
+						<span class="muted small">See the consent screen your app’s users will see, then try every example as that app.</span>
+					{/if}
+					{#if signInProblem}<p class="small" role="status">{signInProblem}</p>{/if}
+				</div>
+				{#if !signedInWith}
 				<label class="token">
 					<span>{data.signedIn ? 'You’re signed in, so every example below runs on your own public saves.' : 'Sign in to try every example on your own saves, or paste a token.'}</span>
 					<input type="password" placeholder={data.signedIn ? 'Or paste a token to try it as that token' : 'pile_…'} autocomplete="off" spellcheck="false" bind:value={token} />
 					<small>A pasted token is kept in this tab only.</small>
 				</label>
+				{/if}
 				<pre><code>curl {spec.servers[0].url}/v1/items \
   -H "Authorization: Bearer pile_…"</code></pre>
+			</div>
+		</section>
+
+		<section id="sign-in" class="row">
+			<div class="text">
+				<h2>Sign in with Sandpile</h2>
+				<p>OAuth 2.1 with PKCE, for public clients: no client secret. Discovery is at <code>/.well-known/oauth-authorization-server</code>.</p>
+				<ol>
+					<li><strong>Name your app.</strong> Register it with <code>POST /oauth/register</code> (send <code>client_name</code> and <code>redirect_uris</code>), or use the URL of a JSON file that describes it as your <code>client_id</code>.</li>
+					<li><strong>Send the person to</strong> <code>/oauth/authorize</code> with <code>response_type=code</code>, your <code>client_id</code> and <code>redirect_uri</code>, a <code>state</code>, and a <code>code_challenge</code> (S256). They see what your app can read, and choose whether it may read their private saves too.</li>
+					<li><strong>Trade the code</strong> at <code>POST /oauth/token</code> with your <code>code_verifier</code>. You get an access token for an hour and a refresh token. Each refresh token works once and comes back new.</li>
+				</ol>
+				<p>MCP clients do all of this by themselves: <code>/mcp</code> answers <code>401</code> with a <code>WWW-Authenticate</code> header that points at <code>/.well-known/oauth-protected-resource/mcp</code>. People can take an app’s access away at any time on their Developers page.</p>
+			</div>
+			<div class="side">
+				<pre><code>{`curl -X POST ${spec.servers[0].url}/oauth/token \\
+  -d grant_type=authorization_code \\
+  -d code=pilc_… \\
+  -d code_verifier=… \\
+  -d client_id=… \\
+  -d redirect_uri=https://yourapp.example/callback`}</code></pre>
+				<pre><code>{JSON.stringify({ access_token: 'pile_…', token_type: 'Bearer', expires_in: 3600, refresh_token: 'pilr_…', scope: 'read' }, null, 2)}</code></pre>
 			</div>
 		</section>
 
@@ -132,10 +224,9 @@
 		<section id="mcp" class="row">
 			<div class="text">
 				<h2>MCP</h2>
-				<p>The same reads, as tools for agents: <code>search</code>, <code>get_item</code>, <code>similar</code>, <code>list_collections</code> and <code>list_connections</code>. The server is at <code>/mcp</code> and takes the same token.</p>
+				<p>The same reads, as tools for agents: <code>search</code>, <code>get_item</code>, <code>similar</code>, <code>list_collections</code> and <code>list_connections</code>. The server is at <code>/mcp</code>. Clients that support it sign in with Sandpile by themselves; others take a personal token in a header.</p>
 			</div>
-			<div class="side"><pre><code>claude mcp add --transport http sandpile {spec.servers[0].url}/mcp \
-  --header "Authorization: Bearer pile_…"</code></pre></div>
+			<div class="side"><pre><code>claude mcp add --transport http sandpile {spec.servers[0].url}/mcp</code></pre></div>
 		</section>
 
 		{#each endpoints as { path, op } (op.operationId)}
@@ -317,6 +408,18 @@
 		background: var(--bg-primary);
 		color: inherit;
 		max-width: 22rem;
+	}
+
+	.signin {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-bottom: var(--space-4);
+	}
+
+	.signin p {
+		margin: 0;
 	}
 
 	.token {
