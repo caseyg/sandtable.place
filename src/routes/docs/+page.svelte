@@ -2,6 +2,7 @@
 	import type { PageData } from './$types';
 	import Nav from '$lib/components/Nav.svelte';
 	import { Button } from '$lib/components/ui';
+	import { SANDBOX_KEY } from '$lib/pile-sandbox';
 
 	let { data }: { data: PageData } = $props();
 
@@ -100,7 +101,9 @@
 		return rest ? `${out}?${rest}` : out;
 	}
 
-	const curl = (path: string, op: Operation) => `curl "${spec.servers[0].url}${requestPath(path, op)}" \\\n  -H "Authorization: Bearer ${token ? token.slice(0, 9) + '…' : 'pile_…'}"`;
+	/** Whether an endpoint answers a file to keep rather than JSON to read. */
+	const isDownload = (op: Operation) => op.operationId === 'exportItems';
+	const curl = (path: string, op: Operation) => `curl "${spec.servers[0].url}${requestPath(path, op)}" \\\n  -H "Authorization: Bearer ${token ? token.slice(0, 9) + '…' : 'pile_…'}"${isDownload(op) ? ' \\\n  -OJ' : ''}`;
 
 	async function send(path: string, op: Operation) {
 		sending = op.operationId;
@@ -110,6 +113,17 @@
 			const response = token.trim()
 				? await fetch(requestPath(path, op), { headers: { authorization: `Bearer ${token.trim()}` }, credentials: 'omit' })
 				: await fetch(requestPath(path, op), { credentials: 'same-origin' });
+			const disposition = response.headers.get('content-disposition') ?? '';
+			if (response.ok && disposition.startsWith('attachment')) {
+				// A download: keep it as a file, and say what came.
+				const blob = await response.blob();
+				const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'sandpile-export';
+				const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+				answers[op.operationId] = { status: response.status, ms: Math.round(performance.now() - started), body: `Downloaded ${name}, ${(blob.size / 1024).toFixed(1)} KB.` };
+				return;
+			}
 			const text = await response.text();
 			let body = text;
 			try { body = JSON.stringify(JSON.parse(text), null, 2); } catch { /* not JSON */ }
@@ -139,6 +153,8 @@
 		<a href="#errors">Errors</a>
 		<a href="#pagination">Pagination</a>
 		<a href="#mcp">MCP</a>
+		<a href="#cli">Command line</a>
+		<a href="#self-host">Run your own</a>
 		<p class="group">Endpoints</p>
 		{#each endpoints as { op } (op.operationId)}
 			<a href="#{anchor(op)}">{op.summary}</a>
@@ -150,7 +166,7 @@
 		<section id="start" class="row">
 			<div class="text">
 				<h1>Sandpile API</h1>
-				<p class="version">Version {spec.info.version} · read-only</p>
+				<p class="version">Version {spec.info.version}</p>
 				<p>{#each spans(spec.info.description) as part}{#if part.code}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</p>
 				<h2>Authentication</h2>
 				<p>Every request carries a token as <code>Authorization: Bearer pile_…</code>. There are two ways to get one.</p>
@@ -175,6 +191,7 @@
 					<input type="password" placeholder={data.signedIn ? 'Or paste a token to try it as that token' : 'pile_…'} autocomplete="off" spellcheck="false" bind:value={token} />
 					<small>A pasted token is kept in this tab only.</small>
 				</label>
+				<p class="small">No saves of your own yet? <button type="button" class="linklike" onclick={() => (token = SANDBOX_KEY)}>Use the sandbox key</button> to run every example on sample saves from eight sites. It’s public: <code>{SANDBOX_KEY}</code></p>
 				{/if}
 				<pre><code>curl {spec.servers[0].url}/v1/items \
   -H "Authorization: Bearer pile_…"</code></pre>
@@ -224,9 +241,36 @@
 		<section id="mcp" class="row">
 			<div class="text">
 				<h2>MCP</h2>
-				<p>The same reads, as tools for agents: <code>search</code>, <code>get_item</code>, <code>similar</code>, <code>list_collections</code> and <code>list_connections</code>. The server is at <code>/mcp</code>. Clients that support it sign in with Sandpile by themselves; others take a personal token in a header.</p>
+				<p>The same API, as tools for agents: <code>search</code>, <code>get_item</code>, <code>similar</code>, <code>list_collections</code> and <code>list_connections</code>, and <code>save</code> for apps allowed to save. The server is at <code>/mcp</code>. Clients that support it sign in with Sandpile by themselves; others take a personal token in a header.</p>
 			</div>
 			<div class="side"><pre><code>claude mcp add --transport http sandpile {spec.servers[0].url}/mcp</code></pre></div>
+		</section>
+
+		<section id="cli" class="row">
+			<div class="text">
+				<h2>Command line</h2>
+				<p><code>pile</code> is the API from a terminal, in one file that needs only Node 20. <code>pile login</code> opens your browser to sign in with Sandpile. Then <code>items</code>, <code>search</code>, <code>get</code>, <code>similar</code>, <code>collections</code>, <code>connections</code> and <code>export</code> do what their endpoints do. Output is a table on a terminal and JSON when piped. <code>PILE_TOKEN</code> works in place of signing in.</p>
+			</div>
+			<div class="side"><pre><code>curl -fsSL {spec.servers[0].url}/pile.mjs -o ~/.local/bin/pile
+chmod +x ~/.local/bin/pile
+pile login
+pile search "calm technology" --meaning
+pile export --format markdown</code></pre></div>
+		</section>
+
+		<section id="self-host" class="row">
+			<div class="text">
+				<h2>Run your own</h2>
+				<p>Sandpile is open source and runs on one Cloudflare Worker, so your saves can live in your own Cloudflare account. One command builds it, makes its database and bucket, applies the migrations and names the first account. Everything on this page then works at your address: change the host and nothing else.</p>
+				<p>Sign-in emails need a domain on the account. Are.na and Raindrop sign in through sandtable.place’s apps until you register your own, and screenshots and calls each turn on with a secret. <a href="https://github.com/caseyg/sandtable.place/blob/main/docs/self-host.md">Read the guide</a>.</p>
+			</div>
+			<div class="side"><a class="deploy" href="https://deploy.workers.cloudflare.com/?url=https://github.com/caseyg/sandtable.place"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="32" /></a><pre><code>git clone https://github.com/caseyg/sandtable.place
+cd sandtable.place && npm install
+npx wrangler login
+node scripts/self-host.mjs \
+  --admin you@example.com \
+  --from hello@example.com \
+  --domain pile.example.com</code></pre></div>
 		</section>
 
 		{#each endpoints as { path, op } (op.operationId)}
@@ -354,6 +398,7 @@
 		color: var(--text-muted);
 	}
 
+	.deploy { display: inline-block; margin-bottom: 1rem; }
 	.version,
 	.muted {
 		color: var(--text-muted);
@@ -429,6 +474,7 @@
 		margin-bottom: var(--space-3);
 	}
 
+	.linklike { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 	.token input {
 		max-width: none;
 	}

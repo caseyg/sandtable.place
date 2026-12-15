@@ -1,5 +1,8 @@
 <script lang="ts">
+	import SourceLogo from '$lib/components/SourceLogo.svelte';
 	import { Button, Notice, TextField } from '$lib/components/ui';
+	import type { PileSource } from '$lib/components/pile/Hourglass.svelte';
+	import PileLive, { type LiveSave } from '$lib/components/pile/PileLive.svelte';
 
 	type Site = 'bluesky' | 'mastodon' | 'arena' | 'raindrop';
 	interface RecentItem { url: string; title: string; when: string | null; kind: string; image: string | null }
@@ -7,7 +10,7 @@
 	interface Processed {
 		url: string; title: string; site: string | null; description: string | null; image: string | null; text: string; words: number;
 		screenshot_url: string | null; tags: string[]; embedding: { model: string; dimensions: number; vector: number[] } | null;
-		starter_key: { key?: string; remaining: number };
+		starter_key: { key?: string; remaining: number; claimed: boolean; expires_at: string | null };
 	}
 
 	const SITES: { id: Site | 'link'; name: string; hint: string; placeholder: string }[] = [
@@ -21,6 +24,18 @@
 	let site = $state<Site | 'link'>('bluesky');
 	let typed = $state('');
 	let recent = $state<Recent | null>(null);
+	/** Every account looked up here, and how many of its saves were processed: the pile grows with each. */
+	let pile = $state<PileSource[]>([]);
+	function addToPile(found: Recent) {
+		const id = found.site;
+		const name = `${SITES.find((one) => one.id === id)?.name ?? id} · ${found.user}`;
+		const total = Math.max(found.total ?? 0, found.items.length);
+		const had = pile.find((one) => one.id === id);
+		pile = had ? pile.map((one) => (one.id === id ? { ...one, name, total: Math.max(one.total, total) } : one)) : [...pile, { id, name, total, processed: 0 }];
+	}
+	/** The source of each save sent off to be processed, and the one going through the neck now. */
+	let runs = $state<string[]>([]);
+	let through = $state<LiveSave | null>(null);
 	let chosen = $state('');
 	let result = $state<Processed | null>(null);
 	let key = $state('');
@@ -54,6 +69,7 @@
 			const answer = (await response.json()) as { error?: { message?: string } };
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			recent = answer as unknown as Recent;
+			addToPile(recent);
 			if (!recent.items.length) problem = 'Nothing public there yet. Try another site, or a link.';
 			chosen = recent.items[0]?.url ?? '';
 		} catch (cause) {
@@ -67,6 +83,11 @@
 		if (!chosen) return;
 		problem = '';
 		busy = 'processing';
+		const mine = recent && pile.some((one) => one.id === recent!.site) ? recent : null;
+		if (mine) {
+			runs = [...runs, mine.site];
+			through = { title: mine.items.find((one) => one.url === chosen)?.title ?? chosen, url: chosen, facts: null };
+		}
 		try {
 			const response = await fetch('/v1/try', {
 				method: 'POST',
@@ -77,14 +98,28 @@
 			if (!response.ok) throw new Error(answer?.error?.message ?? 'That didn’t work.');
 			result = answer as unknown as Processed;
 			if (result.starter_key.key) key = result.starter_key.key;
-			sessionStorage.setItem('pile-try', JSON.stringify({ key, site: recent?.site ?? null, user: recent?.user ?? null, total: recent?.total ?? null, estimate: recent?.estimate_all ?? null }));
+			if (mine) through = { title: result.title || through!.title, url: result.url, facts: { words: result.words, screenshot: result.screenshot_url, tags: result.tags, dimensions: result.embedding?.dimensions ?? null, vector: result.embedding?.vector.slice(0, 28) ?? [] } };
+			if (recent) pile = pile.map((one) => (one.id === recent!.site ? { ...one, processed: Math.min(one.total, one.processed + 1) } : one));
+			// Kept on this device (not just this tab), so signing in by an emailed link in another tab still finds it.
+			localStorage.setItem('pile-try', JSON.stringify({ key, site: recent?.site ?? null, user: recent?.user ?? null, total: recent?.total ?? null, estimate: recent?.estimate_all ?? null, title: result.title, screenshot: result.screenshot_url, expires: result.starter_key.expires_at }));
 			copied = false;
 		} catch (cause) {
 			problem = (cause as Error).message;
+			// It never went through: its grain goes back in the pile.
+			if (mine) { runs = runs.slice(0, -1); through = null; }
 		} finally {
 			busy = '';
 		}
 	}
+
+	/** "23 h", "40 min": how long an unclaimed key has left. */
+	function left(iso: string | null): string {
+		if (!iso) return '';
+		const minutes = Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 60_000));
+		return minutes >= 90 ? `${Math.round(minutes / 60)} h` : `${minutes} min`;
+	}
+	const masked = (value: string) => `${value.slice(0, 9)}…${value.slice(-4)}`;
+	const dollars = (value: number) => (value < 0.01 ? '0.01' : value.toFixed(2));
 
 	async function copyKey() {
 		await navigator.clipboard.writeText(key).catch(() => {});
@@ -104,13 +139,14 @@
 		<p class="brand">⏳ Sandpile</p>
 		<h1>Try it on something you’ve saved</h1>
 		<p class="lede">Pick a site and type your username, then choose one of your recent public saves. Sandpile turns it into clean text, a screenshot, tags and a vector. No account needed.</p>
+		<p class="small">No saves handy? <a href="/sandbox">Explore the sandbox</a>: sample saves from eight sites, to search and poke at.</p>
 	</header>
 
 	<section class="step" aria-labelledby="step-site">
 		<h2 id="step-site"><span class="n">1</span> Where do you save things?</h2>
 		<div class="sites" role="radiogroup" aria-label="Site">
 			{#each SITES as one (one.id)}
-				<button type="button" role="radio" aria-checked={site === one.id} class:on={site === one.id} onclick={() => pick(one.id)}>{one.name}</button>
+				<button type="button" role="radio" aria-checked={site === one.id} class:on={site === one.id} onclick={() => pick(one.id)}>{#if one.id !== 'link'}<SourceLogo source={one.id} />{' '}{/if}{one.name}</button>
 			{/each}
 		</div>
 		<form class="who" onsubmit={look}>
@@ -121,6 +157,12 @@
 
 	{#if problem}<Notice tone="error">{problem}</Notice>{/if}
 
+	{#if pile.length}
+		<section class="pile" aria-label="Your pile so far">
+			<PileLive sources={pile} {runs} busy={busy === 'processing'} save={through} label="Your pile so far" />
+			<p class="muted small">Every grain is something you’ve saved, waiting to be processed. Look up another site to add its saves, pick one below to send it through the neck, and sign in for them all to fall through.</p>
+		</section>
+	{/if}
 	{#if recent?.items.length}
 		<section class="step" aria-labelledby="step-pick">
 			<h2 id="step-pick"><span class="n">2</span> Pick one{recent.name ? `, ${recent.name}` : ''}</h2>
@@ -163,33 +205,36 @@
 			{#if showJson}<pre class="json">{json}</pre>{/if}
 		</section>
 
-		<section class="next">
-			{#if key && result.starter_key.remaining > 0}
-				<div class="key">
-					<h2>Your starter key</h2>
-					<p>Good for {result.starter_key.remaining === 1 ? 'one more request' : `${result.starter_key.remaining} more requests`}, from here or your own code:</p>
-					<p class="token"><code>{key}</code> <Button size="sm" onclick={copyKey}>{copied ? 'Copied' : 'Copy'}</Button></p>
-					<pre><code>{`curl -X POST ${origin}/v1/try \\
-  -H "Authorization: Bearer ${key.slice(0, 13)}…" \\
-  -H "Content-Type: application/json" \\
-  -d '{"url":"https://…"}'`}</code></pre>
+		{#if key}
+			<section class="keycard" aria-labelledby="key-title">
+				<div class="keyrow">
+					{#if result.screenshot_url}<img class="thumb" src={result.screenshot_url} alt="" />{/if}
+					<div class="keytext">
+						<div class="keyhead">
+							<h2 id="key-title">Your starter key</h2>
+							{#if result.starter_key.expires_at}<span class="pill">Expires in {left(result.starter_key.expires_at)}</span>{/if}
+						</div>
+						<p class="token"><code title={key}>{masked(key)}</code> <Button size="sm" onclick={copyKey}>{copied ? 'Copied' : 'Copy key'}</Button></p>
+						<p class="muted small">{result.starter_key.remaining > 0 ? `${result.starter_key.remaining === 1 ? 'One more request' : `${result.starter_key.remaining} more requests`} before it needs claiming.` : 'Used up until you claim it.'}</p>
+					</div>
 				</div>
-			{/if}
-			<div class="claim">
-				<h2>Claim it, and bring everything</h2>
-				{#if recent?.estimate_all}
-					<p>Sign in and Sandpile processes <strong>all {recent.estimate_all.items.toLocaleString('en-US')}</strong> of your {siteName} saves, not just this one. That costs about <strong>${recent.estimate_all.dollars < 0.01 ? '0.01' : recent.estimate_all.dollars.toFixed(2)}</strong>, at cost, and you see the estimate before anything runs.</p>
-				{:else}
-					<p>Sign in and Sandpile processes everything you’ve saved, from every site you link, with a cost estimate before anything runs.</p>
-				{/if}
-				<ul>
-					<li><strong>It’s yours.</strong> Download all of it at any time, as JSON, Markdown or a database file, or delete it.</li>
-					<li><strong>Private stays private.</strong> Only public saves are read unless you say otherwise, one site at a time.</li>
-					<li><strong>Use it anywhere.</strong> The same API, MCP server for agents, and your own Sandpile if you’d rather run it yourself.</li>
-				</ul>
-				<Button variant="primary" href="/signin?return=/start/claim">Sign in and claim my key</Button>
-			</div>
-		</section>
+				<details>
+					<summary>Use it from your code</summary>
+					<pre><code>{`curl -X POST ${origin}/v1/try \
+  -H "Authorization: Bearer ${masked(key)}" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://…"}'`}</code></pre>
+				</details>
+				<div class="claimrow">
+					<div>
+						<h3>Claim it to keep it</h3>
+						<p>Sign in and this key is yours: the same key, on your account, topped up with credits as you go.{#if recent?.estimate_all}{' '}Then bring all <strong>{recent.estimate_all.items.toLocaleString('en-US')}</strong> of your {siteName} saves, for about <strong>${dollars(recent.estimate_all.dollars)}</strong> at cost.{/if}</p>
+					</div>
+					<Button variant="primary" href="/start/claim">Claim key</Button>
+				</div>
+				<p class="fine muted small">Yours to download or delete at any time. Public saves only, unless you say otherwise, one site at a time.</p>
+			</section>
+		{/if}
 	{/if}
 
 	<footer class="muted small">
@@ -215,6 +260,7 @@
 	h3 { margin: 0; font-size: var(--fs-lg); line-height: 1.3; }
 	p { margin: 0; }
 	.lede { font-size: var(--fs-md); }
+	header a { color: inherit; }
 
 	.n {
 		display: inline-grid;
@@ -227,6 +273,7 @@
 	}
 
 	.step { display: grid; gap: var(--space-3); }
+	.pile { display: grid; gap: var(--space-2); }
 
 	.sites { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 	.sites button {
@@ -270,7 +317,7 @@
 	.facts div { display: flex; gap: var(--space-2); }
 	.facts dt { min-width: 6rem; color: var(--text-muted); }
 	.facts dd { margin: 0; }
-	.text, .json, .key pre {
+	.text, .json {
 		margin: 0;
 		max-height: 14rem;
 		overflow: auto;
@@ -283,13 +330,19 @@
 	}
 	.link { justify-self: start; font: inherit; font-size: var(--fs-sm); color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 
-	.next { display: grid; gap: var(--space-4); }
-	.key, .claim { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg, 12px); }
-	.claim { border-color: var(--accent); }
-	.claim ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-1); }
-	.claim :global(a) { justify-self: start; }
+	.keycard { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-lg, 12px); }
+	.keyrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); align-items: center; }
+	.thumb { width: 7rem; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid var(--border-subtle); }
+	.keytext { display: grid; gap: var(--space-1); min-width: 0; }
+	.keyhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+	.pill { font-size: var(--fs-xs); padding: 0 var(--space-2); border-radius: 999px; border: 1px solid var(--border-strong); white-space: nowrap; }
 	.token { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-	.token code { overflow-wrap: anywhere; user-select: all; }
+	.token code { font-size: var(--fs-md); user-select: all; }
+	details summary { cursor: pointer; font-size: var(--fs-sm); }
+	details pre { margin: var(--space-2) 0 0; padding: var(--space-3); border-radius: var(--radius-md, 8px); background: rgb(255 255 255 / 0.08); font-size: var(--fs-sm); overflow: auto; }
+	.claimrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
+	.claimrow > div { display: grid; gap: var(--space-1); }
+	.fine { margin-top: calc(var(--space-1) * -1); }
 
 	.muted { color: var(--text-muted); }
 	.small { font-size: var(--fs-sm); }
@@ -297,6 +350,8 @@
 
 	@media (max-width: 600px) {
 		.start { padding: var(--space-6) var(--space-4); }
+		.keyrow, .claimrow { grid-template-columns: 1fr; }
+		.thumb { width: 100%; }
 		h1 { font-size: var(--fs-2xl); }
 	}
 </style>

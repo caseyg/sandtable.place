@@ -10,6 +10,7 @@ import { viewerOf } from '../accounts/session';
 import { sourceBackend, type SourceBackend, type SourcesEnv } from '../sources/access';
 import { ApiError } from './v1';
 import { bearer, tokenGrant, type TokenGrant } from './tokens';
+import { SANDBOX_DOCS, SANDBOX_KEY, SANDBOX_OWNER, SANDBOX_SOURCES, SANDBOX_VERSION } from './sandbox';
 
 export interface PileEnv extends SourcesEnv { DB?: D1Database }
 
@@ -20,6 +21,13 @@ export async function authorize(request: Request, env: PileEnv | undefined): Pro
 		const viewer = await viewerOf(request, env);
 		const backend = viewer ? sourceBackend(env, viewer.id) : null;
 		if (viewer && backend) return { grant: { tokenId: 'session', userId: viewer.id, scopes: ['read'], privateSources: [] }, backend };
+	}
+	// The shared sandbox key reads the sample saves, and nothing else (`./sandbox`).
+	if (given === SANDBOX_KEY) {
+		const backend = sourceBackend(env, SANDBOX_OWNER);
+		if (!backend?.seedSandbox) throw new ApiError(503, 'api_error', 'unavailable', 'The sandbox isn’t available here.');
+		await backend.seedSandbox(SANDBOX_VERSION, SANDBOX_DOCS);
+		return { grant: { tokenId: 'sandbox', userId: SANDBOX_OWNER, scopes: ['read'], privateSources: SANDBOX_SOURCES }, backend };
 	}
 	if (!given) throw new ApiError(401, 'authentication_error', 'token_missing', 'Send your token as `Authorization: Bearer pile_…`. Make one at /account/developers.');
 	if (!env?.DB) throw new ApiError(503, 'api_error', 'unavailable', 'The API isn’t available here.');
