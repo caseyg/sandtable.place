@@ -152,6 +152,7 @@
 		<a href="#errors">Errors</a>
 		<a href="#pagination">Pagination</a>
 		<a href="#mcp">MCP</a>
+		<a href="#cli">Command line</a>
 		<p class="group">Endpoints</p>
 		{#each endpoints as { op } (op.operationId)}
 			<a href="#{anchor(op)}">{op.summary}</a>
@@ -240,6 +241,18 @@
 				<p>The same reads, as tools for agents: <code>search</code>, <code>get_item</code>, <code>similar</code>, <code>list_collections</code> and <code>list_connections</code>. The server is at <code>/mcp</code>. Clients that support it sign in with Sandpile by themselves; others take a personal token in a header.</p>
 			</div>
 			<div class="side"><pre><code>claude mcp add --transport http sandpile {spec.servers[0].url}/mcp</code></pre></div>
+		</section>
+
+		<section id="cli" class="row">
+			<div class="text">
+				<h2>Command line</h2>
+				<p><code>pile</code> is the API from a terminal, in one file that needs only Node 20. <code>pile login</code> opens your browser to sign in with Sandpile. Then <code>items</code>, <code>search</code>, <code>get</code>, <code>similar</code>, <code>collections</code>, <code>connections</code> and <code>export</code> do what their endpoints do. Output is a table on a terminal and JSON when piped. <code>PILE_TOKEN</code> works in place of signing in.</p>
+			</div>
+			<div class="side"><pre><code>curl -fsSL {spec.servers[0].url}/pile.mjs -o ~/.local/bin/pile
+chmod +x ~/.local/bin/pile
+pile login
+pile search "calm technology" --meaning
+pile export --format markdown</code></pre></div>
 		</section>
 
 		{#each endpoints as { path, op } (op.operationId)}

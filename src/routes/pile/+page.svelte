@@ -72,6 +72,7 @@
 		<h2 id="ways" class="span">Ways in</h2>
 		<article><h3>API</h3><p>One small REST API at <code>/v1</code>: items, search, similar, collections. Read-only tokens to start.</p><a href="/docs">Reference and playground</a></article>
 		<article><h3>MCP</h3><p>Give Claude or any agent your saves with one URL. It signs in and asks you first.</p><a href="/docs#mcp">Connect an agent</a></article>
+		<article><h3>Command line</h3><p><code>pile search</code>, <code>pile export</code> and the rest, as tables or JSON for <code>jq</code>. One file, Node 20.</p><a href="/docs#cli">Install pile</a></article>
 		<article><h3>Sign in with Sandpile</h3><p>Apps ask for access with OAuth, and you choose whether they see anything private.</p><a href="/docs#sign-in">How apps sign in</a></article>
 		<article><h3>Sandtable</h3><p>A canvas for thinking with your saves, alone or on a call. It’s built on Sandpile, like any other app.</p><a href="https://sandtable.place">Open Sandtable</a></article>
 	</section>
