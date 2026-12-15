@@ -41,12 +41,26 @@ export function openApi(origin: string) {
 		servers: [{ url: origin }],
 		security: [{ token: [] }],
 		paths: {
-			'/v1/items': { get: { operationId: 'listItems', summary: 'List saves', description: 'Newest first; best match first with `q`.', parameters: [query('q', 'Words to search for.'), ...FILTERS, ...PAGE], responses: ok(list('#/components/schemas/Item'), 'A page of saves.') } },
+			'/v1/items': { get: { operationId: 'listItems', summary: 'List saves', description: 'Newest first; best match first with `q`.', parameters: [query('q', 'Words to search for.'), ...FILTERS, ...PAGE], responses: ok(list('#/components/schemas/Item'), 'A page of saves.') },
+				post: {
+					operationId: 'saveItem', summary: 'Save into this app’s collection',
+					description: 'Apps signed in with `scope=read save` only. Keeps a link, some text or a file in the app’s own private collection among the person’s saves, processes it, and answers it with what processing found (`processed`: words, screenshot, tags, embedding). Send JSON `{ "url" }` or `{ "text" }` (with optional `title` and `tags`), or `multipart/form-data` with `file` (up to 10 MB; text, Markdown, HTML and JSON are read).',
+					requestBody: { required: true, content: {
+						'application/json': { schema: { type: 'object', properties: { url: { type: 'string' }, text: { type: 'string' }, title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } } } },
+						'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' }, title: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } } } }
+					} },
+					responses: { 201: { description: 'The save, processed.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ItemFull' } } } }, 403: { $ref: '#/components/responses/Error' } }
+				} },
 			'/v1/items/{id}': {
 				get: {
 					operationId: 'retrieveItem', summary: 'Retrieve a save', description: 'With its text, highlights and links. Long text comes in parts: follow `text_next_offset`.',
 					parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }, query('text_offset', 'Where in the text to start.', { type: 'integer', minimum: 0 }), query('text_limit', 'Characters of text, 1 to 100000. Default 20000.', { type: 'integer', minimum: 1, maximum: 100000 })],
 					responses: { ...ok({ $ref: '#/components/schemas/ItemFull' }, 'The save.'), 404: { $ref: '#/components/responses/Error' } }
+				},
+				delete: {
+					operationId: 'deleteItem', summary: 'Delete one of this app’s saves', description: 'Apps with `save` only, and only saves they made.',
+					parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+					responses: { ...ok({ type: 'object', properties: { id: { type: 'string' }, object: { const: 'item' }, deleted: { const: true } } }, 'Gone.'), 404: { $ref: '#/components/responses/Error' } }
 				}
 			},
 			'/v1/items/{id}/similar': {

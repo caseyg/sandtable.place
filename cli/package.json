@@ -1,0 +1,11 @@
+{
+	"name": "sandpile",
+	"version": "0.1.0",
+	"description": "pile: Sandpile from your terminal. Everything you've saved, by API.",
+	"type": "module",
+	"bin": { "pile": "./pile.mjs" },
+	"files": ["pile.mjs", "README.md"],
+	"engines": { "node": ">=20" },
+	"homepage": "https://pile.sandtable.place",
+	"repository": { "type": "git", "url": "https://github.com/caseyg/sandtable.place", "directory": "cli" }
+}

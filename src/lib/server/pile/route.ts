@@ -22,3 +22,12 @@ export function apiRead(read: (backend: SourceBackend, grant: TokenGrant, event:
 }
 
 export const apiOptions = () => new Response(null, { status: 204, headers: API_HEADERS });
+
+/** One `/v1` write: like `apiRead`, answered with `status` (201 for something made). */
+export function apiWrite(write: (backend: SourceBackend, grant: TokenGrant, event: RequestEvent) => Promise<unknown>, status = 200) {
+	const read = apiRead(write);
+	return async (event: RequestEvent) => {
+		const answer = await read(event);
+		return answer.ok && status !== 200 ? new Response(answer.body, { status, headers: answer.headers }) : answer;
+	};
+}
