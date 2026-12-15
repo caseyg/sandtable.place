@@ -1,62 +1,56 @@
 /**
- * The wide hourglass: where every grain is, worked out from two numbers alone. `pour` (0 to 1) is
- * how far the saves have collected in the top; `progress` (0 to 1) is how far processing has got.
- * Nothing here keeps time or remembers the last frame, so scrolling back runs it in reverse.
+ * The wide hourglass. Saves collect in the top, a layer for each source. A save falls because it
+ * is processed, never because the page is scrolled: `Sand` keeps the time, and is told when a save
+ * starts being processed (`feature`), how far it has got (`goal`), and when plain grains follow
+ * it down (`send`).
  *
- * The sand sits in a grid of cells. The top empties as a crater that widens from the middle, the
- * bottom fills as a heap, and each grain has a fixed seat in both. A few grains are "featured":
- * they go through the neck slowly, one at a time, past a mark for each thing done to a save;
- * between them the rest of their batch streams through.
+ * The sand sits in a grid of whole pixels. The top empties as a crater that widens from the
+ * middle, and the bottom fills as a heap. Grains at rest are painted once, on one canvas, and
+ * touched again only when they leave or land; grains on the move are painted on a second canvas,
+ * of which only the part that changed is cleared. So a frame costs what is moving, not the pile.
  */
 
 export interface GlassSource { id: string; total: number; color: string }
 
 export interface GlassOptions {
-	/** The canvas, in CSS pixels. */
+	/** The glass, in CSS pixels. */
 	width: number;
 	height: number;
 	/** The sources in the order they pour in: the first lies at the bottom of the top bulb. */
 	sources: GlassSource[];
-	/** The source of each featured save, in the order they go through. */
-	featured: string[];
-	/** Whether the rest of the pile follows the featured grains through. Without it, only they fall. */
-	batch?: boolean;
 	/** How many marks the neck has: the steps of processing one save. */
 	stations?: number;
+	/** How much of the height the neck takes. The bulbs share the rest. */
+	neck?: number;
 }
 
 export interface Glass {
 	width: number;
 	height: number;
 	cell: number;
-	/** How many grains there are, and how many saves one stands for. */
+	/** How many grains there are, and how many saves one stands for (less than one in a large glass). */
 	count: number;
 	per: number;
 	sources: GlassSource[];
-	featuredCount: number;
 	stations: number;
 	/** Geometry, in CSS pixels. */
 	cx: number; rimTop: number; neckTop: number; neckBottom: number; floor: number; tubeHalf: number; rimHalf: number; bulb: number;
 	/** Per grain, in the order they leave the top. */
-	topX: Float32Array; topY: Float32Array; bottomX: Float32Array; bottomY: Float32Array;
-	craterY: Float32Array; heapY: Float32Array; offset: Float32Array;
-	start: Float32Array; length: Float32Array; pourAt: Float32Array;
-	source: Uint8Array; isFeatured: Uint8Array;
-	/** Grains by colour and shade, so each colour is set once a frame. */
-	buckets: Uint32Array[];
+	topX: Float32Array; topY: Float32Array; craterY: Float32Array; offset: Float32Array; pourAt: Float32Array;
+	source: Uint8Array; tone: Uint8Array;
+	/** The grains in the order they pour in. */
+	pourOrder: Uint32Array;
+	/** The seats of the heap, in the order they fill, and how high the heap's side is above each. */
+	heapX: Float32Array; heapY: Float32Array; heapTop: Float32Array;
+	/** A colour for each source and shade: `tone` is an index into it. */
 	palette: string[];
-	/** Where each featured grain is in the order, and when (in `progress`) its turn starts and how long it is. */
-	featuredAt: number[];
-	turn: number;
-	/** When each source starts pouring in (in `pour`). */
+	/** When each source starts pouring in, 0 to 1. */
 	linkedAt: number[];
 }
 
-/** Of a featured grain's turn: when it has left the pile, entered the neck, left it, and landed. */
-export const FEATURED = { length: 0.8, lift: 0.1, enter: 0.16, leave: 0.84, fall: 0.96 } as const;
-const BATCH = { from: 0.7, spread: 0.2, length: 0.1 } as const;
 const SHADES = [-0.1, 0, 0.08];
 const FILL = 0.88;
+/** Of the pour: how long one grain takes to drop into place. */
 export const POUR_LENGTH = 0.16;
 
 /** A steady number from 0 to 1 for `n`: the same sand every time. */
@@ -84,15 +78,16 @@ export function halfWidth(glass: Pick<Glass, 'tubeHalf' | 'rimHalf' | 'bulb'>, u
 }
 
 export function createGlass(options: GlassOptions): Glass {
-	const { width, height, sources } = options;
-	const batch = options.batch ?? true;
+	const { sources } = options;
+	const width = Math.floor(options.width);
+	const height = Math.floor(options.height);
 	const stations = options.stations ?? 5;
-	const cell = width < 520 ? 4 : width < 1000 ? 5 : width < 2000 ? 6 : 8;
+	const cell = width < 520 ? 4 : width < 1000 ? 6 : width < 2000 ? 8 : 10;
 	const pad = 12;
 	const rimTop = pad;
 	const floor = height - pad;
 	const inner = floor - rimTop;
-	const bulb = Math.floor((inner * (width > height ? 0.34 : 0.385)) / cell) * cell;
+	const bulb = Math.floor((inner * (1 - (options.neck ?? 0.27))) / 2 / cell) * cell;
 	const neckTop = rimTop + bulb;
 	const neckBottom = floor - bulb;
 	const cx = Math.round(width / 2);
@@ -146,24 +141,6 @@ export function createGlass(options: GlassOptions): Glass {
 	const craterKey = (seat: number) => seatUp[seat] - slope * Math.abs(seatX[seat]) + noise(seat + 31) * cell * 1.5;
 	const order = top.slice().sort((a, b) => craterKey(b) - craterKey(a));
 
-	// The featured grains: one of the right colour, moved to the head of its turn.
-	const wanted = options.featured.filter((id) => sources.some((one) => one.id === id && one.total > 0));
-	const featuredCount = Math.min(wanted.length, count);
-	const each = batch && featuredCount ? Math.floor((count - featuredCount) / featuredCount) : 0;
-	const featuredAt: number[] = [];
-	for (let turn = 0; turn < featuredCount; turn++) {
-		const at = batch ? turn * (each + 1) : turn;
-		const want = sources.findIndex((one) => one.id === wanted[turn]);
-		for (let reach = 0; reach < count; reach++) {
-			const candidates = [at + reach, at - reach];
-			const found = candidates.find((k) => k >= 0 && k < count && sourceOf[order[k]] === want && !featuredAt.includes(k) && (batch || k >= turn));
-			if (found === undefined) continue;
-			[order[at], order[found]] = [order[found], order[at]];
-			break;
-		}
-		featuredAt.push(at);
-	}
-
 	// The bottom: a heap, as steep as fits under the neck.
 	let heap: number[] = [];
 	let heapSlope = 0.5;
@@ -176,219 +153,370 @@ export function createGlass(options: GlassOptions): Glass {
 	heapSlope = Math.max(0, heapSlope);
 
 	const glass: Glass = {
-		width, height, cell, count, per: Math.max(1, all / Math.max(1, count)), sources, featuredCount, stations,
+		width, height, cell, count, per: all / Math.max(1, count), sources, stations,
 		cx, rimTop, neckTop, neckBottom, floor, tubeHalf, rimHalf, bulb,
-		topX: new Float32Array(count), topY: new Float32Array(count), bottomX: new Float32Array(count), bottomY: new Float32Array(count),
-		craterY: new Float32Array(count), heapY: new Float32Array(count), offset: new Float32Array(count),
-		start: new Float32Array(count), length: new Float32Array(count), pourAt: new Float32Array(count),
-		source: new Uint8Array(count), isFeatured: new Uint8Array(count),
-		buckets: [], palette: [], featuredAt, turn: featuredCount ? 1 / featuredCount : 1, linkedAt
+		topX: new Float32Array(count), topY: new Float32Array(count), craterY: new Float32Array(count),
+		offset: new Float32Array(count), pourAt: new Float32Array(count),
+		source: new Uint8Array(count), tone: new Uint8Array(count), pourOrder: new Uint32Array(count),
+		heapX: new Float32Array(count), heapY: new Float32Array(count), heapTop: new Float32Array(count),
+		palette: sources.flatMap((one) => SHADES.map((amount) => shade(one.color, amount))),
+		linkedAt
 	};
-
-	const members: number[][] = sources.flatMap(() => SHADES.map(() => []));
-	glass.palette = sources.flatMap((one) => SHADES.map((amount) => shade(one.color, amount)));
 	for (let k = 0; k < count; k++) {
 		const from = order[k];
 		const to = heap[k];
 		glass.topX[k] = cx + seatX[from];
 		glass.topY[k] = neckTop - seatUp[from];
-		glass.bottomX[k] = cx + seatX[to];
-		glass.bottomY[k] = neckBottom + seatUp[to];
-		// Down the side of the crater to the middle, and from the top of the heap down its side.
+		// Down the side of the crater to the middle.
 		glass.craterY[k] = neckTop - Math.max(0, seatUp[from] - slope * Math.abs(seatX[from]));
-		glass.heapY[k] = Math.max(neckBottom, floor - (bulb - seatUp[to] + heapSlope * Math.abs(seatX[to])));
-		glass.offset[k] = (noise(from + 97) * 2 - 1) * (tubeHalf - cell * 0.75);
+		glass.offset[k] = Math.round((noise(from + 97) * 2 - 1) * (tubeHalf - cell * 0.75));
 		glass.pourAt[k] = pourOf[from];
 		glass.source[k] = sourceOf[from];
-		glass.start[k] = Infinity;
-		glass.length[k] = 1;
-		members[sourceOf[from] * SHADES.length + Math.floor(noise(from + 11) * SHADES.length)].push(k);
+		glass.tone[k] = sourceOf[from] * SHADES.length + Math.floor(noise(from + 11) * SHADES.length);
+		glass.heapX[k] = cx + seatX[to];
+		glass.heapY[k] = neckBottom + seatUp[to];
+		// And from the top of the heap down its side.
+		glass.heapTop[k] = Math.max(neckBottom, floor - (bulb - seatUp[to] + heapSlope * Math.abs(seatX[to])));
+		glass.pourOrder[k] = k;
 	}
-	featuredAt.forEach((k, turn) => {
-		glass.isFeatured[k] = 1;
-		glass.offset[k] = 0;
-		glass.start[k] = turn * glass.turn;
-		glass.length[k] = FEATURED.length * glass.turn;
-		if (!batch) return;
-		const last = turn === featuredCount - 1 ? count - 1 : k + each;
-		for (let j = k + 1; j <= last; j++) {
-			glass.start[j] = (turn + BATCH.from + (BATCH.spread * (j - k - 1)) / Math.max(1, last - k)) * glass.turn;
-			glass.length[j] = BATCH.length * glass.turn;
-		}
-	});
-	glass.buckets = members.map((list) => Uint32Array.from(list));
+	glass.pourOrder.sort((a, b) => glass.pourAt[a] - glass.pourAt[b]);
 	return glass;
 }
 
-/** Where a grain is, `u` (0 to 1) of the way through its fall. Writes to `out`. */
-const out = { x: 0, y: 0 };
-function place(glass: Glass, k: number, u: number, featured: boolean) {
-	const middle = glass.cx + glass.offset[k];
-	// The stretches of the trip: down the crater, down to the neck, through it, the drop, down the heap.
-	const a = featured ? FEATURED.lift : 0.2;
-	const b = featured ? FEATURED.enter : 0.32;
-	const c = featured ? FEATURED.leave : 0.52;
-	const d = featured ? FEATURED.fall : 0.82;
-	if (u < a) {
-		const t = ease(u / a);
-		out.x = glass.topX[k] + (middle - glass.topX[k]) * t;
-		out.y = glass.topY[k] + (glass.craterY[k] - glass.topY[k]) * t;
-	} else if (u < b) {
-		out.x = middle;
-		out.y = glass.craterY[k] + (glass.neckTop - glass.craterY[k]) * ((u - a) / (b - a));
-	} else if (u < c) {
-		out.x = middle;
-		out.y = glass.neckTop + (glass.neckBottom - glass.neckTop) * ((u - b) / (c - b));
-	} else if (u < d) {
-		const t = (u - c) / (d - c);
-		out.x = middle;
-		out.y = glass.neckBottom + (glass.heapY[k] - glass.neckBottom) * (featured ? t * t : t * (0.5 + 0.5 * t));
-	} else {
-		const t = (u - d) / (1 - d);
-		const eased = 1 - (1 - t) * (1 - t);
-		out.x = middle + (glass.bottomX[k] - middle) * eased;
-		out.y = glass.heapY[k] + (glass.bottomY[k] - glass.heapY[k]) * eased;
-	}
-}
-
-export interface FeaturedState {
-	/** Which featured save has the neck, how many steps are done to it, and whether it has landed. */
-	index: number;
-	steps: number;
-	landed: boolean;
-	/** How far through its fall it is, 0 to 1. */
-	u: number;
-}
-
-/** The featured save at `progress`: which one, and how far along. */
-export function featuredState(glass: Glass, progress: number): FeaturedState {
-	if (!glass.featuredCount) return { index: -1, steps: 0, landed: false, u: 0 };
-	const index = Math.min(glass.featuredCount - 1, Math.max(0, Math.floor(progress / glass.turn)));
-	const u = clamp((progress - index * glass.turn) / (FEATURED.length * glass.turn));
-	const along = (u - FEATURED.enter) / (FEATURED.leave - FEATURED.enter);
-	const steps = Math.max(0, Math.min(glass.stations, Math.floor(along * (glass.stations + 1) + 1e-6)));
-	return { index, steps: u >= FEATURED.leave ? glass.stations : steps, landed: u >= 1, u };
-}
-
-/** The progress at which featured save `index` has had `steps` done to it (past the last step: landed). */
-export function progressAt(glass: Glass, index: number, steps: number): number {
-	const along = steps > glass.stations ? 1.2 : steps / (glass.stations + 1);
-	const u = steps > glass.stations ? 1 : FEATURED.enter + (FEATURED.leave - FEATURED.enter) * along;
-	return (index + u * FEATURED.length) * glass.turn;
-}
-
-export interface GlassFrame {
-	progress: number;
-	pour: number;
-	/** Device pixels per CSS pixel. */
-	ratio: number;
-	/** Where a line from the featured grain should end: the near edge of its card. */
-	lead?: { x: number; top: number; bottom: number } | null;
-	/** Whether to mark the featured grain at all. */
-	mark?: boolean;
-}
-
-export interface GlassCounts { done: number; bySource: number[] }
-
-/** Draws the glass and its sand. Answers how many grains have landed, in all and by source. */
-export function drawGlass(context: CanvasRenderingContext2D, glass: Glass, frame: GlassFrame): GlassCounts {
-	const { cell, cx, rimTop, neckTop, neckBottom, floor } = glass;
-	const { progress, pour, ratio } = frame;
-	context.setTransform(ratio, 0, 0, ratio, 0, 0);
-	context.clearRect(0, 0, glass.width, glass.height);
-
-	// The glass: two bulbs and a neck between them.
+/** The outline of the glass as an SVG path, and where the marks on its neck are. */
+export function glassOutline(glass: Glass): { path: string; marks: number[] } {
+	const { cx, rimTop, neckTop, neckBottom, floor } = glass;
 	const edge = 2;
-	context.beginPath();
-	context.moveTo(cx - glass.rimHalf - edge, rimTop);
-	for (let up = glass.bulb; up >= 0; up -= 3) context.lineTo(cx - halfWidth(glass, up) - edge, neckTop - up);
-	for (let up = 0; up <= glass.bulb; up += 3) context.lineTo(cx - halfWidth(glass, up) - edge, neckBottom + up);
-	context.lineTo(cx - glass.rimHalf - edge, floor);
-	context.lineTo(cx + glass.rimHalf + edge, floor);
-	for (let up = glass.bulb; up >= 0; up -= 3) context.lineTo(cx + halfWidth(glass, up) + edge, neckBottom + up);
-	for (let up = 0; up <= glass.bulb; up += 3) context.lineTo(cx + halfWidth(glass, up) + edge, neckTop - up);
-	context.lineTo(cx + glass.rimHalf + edge, rimTop);
-	context.closePath();
-	context.fillStyle = 'rgba(255,255,255,0.07)';
-	context.fill();
-	context.strokeStyle = 'rgba(255,255,255,0.5)';
-	context.lineWidth = 1.5;
-	context.lineJoin = 'round';
-	context.stroke();
-	context.fillStyle = 'rgba(255,255,255,0.6)';
-	context.fillRect(cx - glass.rimHalf - edge - 4, rimTop - 6, (glass.rimHalf + edge + 4) * 2, 6);
-	context.fillRect(cx - glass.rimHalf - edge - 4, floor, (glass.rimHalf + edge + 4) * 2, 6);
+	const points: string[] = [];
+	const add = (x: number, y: number) => points.push(`${x.toFixed(1)} ${y.toFixed(1)}`);
+	add(cx - glass.rimHalf - edge, rimTop);
+	for (let up = glass.bulb; up >= 0; up -= 3) add(cx - halfWidth(glass, up) - edge, neckTop - up);
+	for (let up = 0; up <= glass.bulb; up += 3) add(cx - halfWidth(glass, up) - edge, neckBottom + up);
+	add(cx - glass.rimHalf - edge, floor);
+	add(cx + glass.rimHalf + edge, floor);
+	for (let up = glass.bulb; up >= 0; up -= 3) add(cx + halfWidth(glass, up) + edge, neckBottom + up);
+	for (let up = 0; up <= glass.bulb; up += 3) add(cx + halfWidth(glass, up) + edge, neckTop - up);
+	add(cx + glass.rimHalf + edge, rimTop);
+	const marks = Array.from({ length: glass.stations }, (_, at) => neckTop + ((neckBottom - neckTop) * (at + 1)) / (glass.stations + 1));
+	return { path: `M${points.join('L')}Z`, marks };
+}
 
-	// A mark on the neck for each step.
-	const state = featuredState(glass, progress);
-	const showMark = frame.mark !== false && state.index >= 0 && pour >= 1;
-	for (let station = 1; station <= glass.stations; station++) {
-		const y = neckTop + ((neckBottom - neckTop) * station) / (glass.stations + 1);
-		const done = showMark && state.steps >= station;
-		context.fillStyle = done ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.4)';
-		const reach = done ? 7 : 4;
-		context.fillRect(cx - glass.tubeHalf - edge - reach, y - 0.75, reach, 1.5);
-		context.fillRect(cx + glass.tubeHalf + edge, y - 0.75, reach, 1.5);
+/** How long a plain grain takes from its seat in the top to its seat in the heap, in seconds. */
+const PLAIN = 2.5;
+/** Of that trip: down the crater, down to the neck, through it, the drop; the rest is down the heap. */
+const TRIP = { slide: 0.2, sink: 0.32, neck: 0.55, drop: 0.85 } as const;
+/** The featured grain: seconds to reach the neck from its seat, to drop from the neck, and to settle. */
+const LIFT = 1;
+const DROP = 0.95;
+const SETTLE = 0.5;
+
+/** The featured grain is on its way to the neck, in it, or falling from it. */
+export type Stage = 'lift' | 'neck' | 'fall';
+
+/** The sand in a glass, over time. */
+export class Sand {
+	/** How far the saves have collected in the top, 0 to 1, and how fast that grows a second. */
+	pour = 1;
+	pouring = 0;
+	/** How far down the neck the featured grain may go, in marks (one past the last is out), and how fast. */
+	goal = 0;
+	rate = 1;
+	/** With reduced motion: nothing travels, things are where they are going. */
+	instant = false;
+	/** The featured grain: where it is, and how many marks it has passed. Null when there is none. */
+	stage: Stage | null = null;
+	x = 0;
+	y = 0;
+	steps = 0;
+	featuredSource = -1;
+	/** Grains at rest in the heap, in all and by source. */
+	landed = 0;
+	landedBy: number[];
+	/** Grains that have left the top, on the move or landed. */
+	left = 0;
+
+	private time = 0;
+	private head = 0;
+	private gone: Uint8Array;
+	private inTop: Uint8Array;
+	private poured = 0;
+	private seats = 0;
+	private seatTone: Uint8Array;
+	private movers: { k: number; seat: number; from: number; length: number }[] = [];
+	private trickle = { left: 0, every: 0, next: 0 };
+	private k = -1;
+	private seat = -1;
+	private along = 0;
+	private box: [number, number, number, number] | null = null;
+	private at = { x: 0, y: 0 };
+
+	constructor(readonly glass: Glass, private rest: CanvasRenderingContext2D, private moving: CanvasRenderingContext2D) {
+		this.gone = new Uint8Array(glass.count);
+		this.inTop = new Uint8Array(glass.count);
+		this.seatTone = new Uint8Array(glass.count);
+		this.landedBy = glass.sources.map(() => 0);
+		this.paint();
 	}
 
-	// The sand.
-	const bySource = glass.sources.map(() => 0);
-	let done = 0;
-	const half = cell / 2;
-	const size = cell + 0.25;
-	for (let bucket = 0; bucket < glass.buckets.length; bucket++) {
-		const list = glass.buckets[bucket];
-		context.fillStyle = glass.palette[bucket];
-		for (let n = 0; n < list.length; n++) {
-			const k = list[n];
-			if (pour < 1) {
-				const arriving = (pour - glass.pourAt[k]) / POUR_LENGTH;
-				if (arriving <= 0) continue;
-				if (arriving < 1) {
-					context.fillRect(glass.topX[k] - half, -cell + (glass.topY[k] + cell) * arriving * arriving - half, size, size);
-					continue;
+	/** Whether every grain has left the top and come to rest. */
+	get empty(): boolean { return this.left >= this.glass.count && this.landed >= this.glass.count; }
+	/** Whether anything is on the move, or about to be. */
+	get busy(): boolean {
+		return this.pour < 1 || this.movers.length > 0 || this.trickle.left > 0 || (this.stage !== null && (this.stage !== 'neck' || this.along < this.goal));
+	}
+
+	/** Paints everything at rest, from nothing. */
+	paint() {
+		const { glass, rest, moving } = this;
+		const { cell } = glass;
+		const half = cell / 2;
+		rest.clearRect(0, 0, glass.width, glass.height);
+		moving.clearRect(0, 0, glass.width, glass.height);
+		this.box = null;
+		this.poured = 0;
+		let tone = -1;
+		for (let n = 0; n < glass.count; n++) {
+			const k = glass.pourOrder[n];
+			const here = this.pour >= 1 || glass.pourAt[k] + POUR_LENGTH <= this.pour;
+			if (here && n === this.poured) this.poured = n + 1;
+			this.inTop[k] = here && !this.gone[k] ? 1 : 0;
+			if (!this.inTop[k]) continue;
+			if (glass.tone[k] !== tone) rest.fillStyle = glass.palette[(tone = glass.tone[k])];
+			rest.fillRect(glass.topX[k] - half, glass.topY[k] - half, cell, cell);
+		}
+		for (let seat = 0; seat < this.seats; seat++) {
+			if (this.seatTone[seat] === 255) continue;
+			if (this.seatTone[seat] !== tone) rest.fillStyle = glass.palette[(tone = this.seatTone[seat])];
+			rest.fillRect(glass.heapX[seat] - half, glass.heapY[seat] - half, cell, cell);
+		}
+	}
+
+	/** The next grain to leave the top; -1 when none is left. */
+	private next(): number {
+		while (this.head < this.glass.count && this.gone[this.head]) this.head++;
+		return this.head < this.glass.count ? this.head : -1;
+	}
+
+	private leave(k: number) {
+		const { glass } = this;
+		this.gone[k] = 1;
+		this.left++;
+		if (this.inTop[k]) {
+			this.inTop[k] = 0;
+			this.rest.clearRect(glass.topX[k] - glass.cell / 2, glass.topY[k] - glass.cell / 2, glass.cell, glass.cell);
+		}
+	}
+
+	private land(k: number, seat: number, draw: boolean) {
+		const { glass } = this;
+		this.seatTone[seat] = glass.tone[k];
+		this.landed++;
+		this.landedBy[glass.source[k]]++;
+		if (!draw) return;
+		this.rest.fillStyle = glass.palette[glass.tone[k]];
+		this.rest.fillRect(glass.heapX[seat] - glass.cell / 2, glass.heapY[seat] - glass.cell / 2, glass.cell, glass.cell);
+	}
+
+	/** Sends `n` plain grains down, a stream that lasts `over` seconds. */
+	send(n: number, over: number) {
+		const more = Math.min(n, this.glass.count - this.left - this.trickle.left);
+		if (more <= 0) return;
+		if (!this.trickle.left) this.trickle.next = this.time;
+		this.trickle.left += more;
+		this.trickle.every = over / this.trickle.left;
+	}
+
+	/** Puts `n` plain grains in the heap at once, with nothing to see on the way. Call `paint` after. */
+	settle(n: number) {
+		for (let done = 0; done < n; done++) {
+			const k = this.next();
+			if (k < 0) return;
+			this.gone[k] = 1;
+			this.left++;
+			this.seatTone[this.seats] = 255;
+			this.land(k, this.seats++, false);
+		}
+	}
+
+	/**
+	 * Starts processing a save from `source`: its grain leaves the surface of the pile for the neck.
+	 * The grain is the next one due to leave, whatever its colour was: it trades colours with the
+	 * nearest grain of that source. False when the top is empty.
+	 */
+	feature(source: number): boolean {
+		const { glass } = this;
+		const k = this.next();
+		if (k < 0) return false;
+		if (glass.source[k] !== source) {
+			for (let j = k + 1; j < glass.count; j++) {
+				if (this.gone[j] || glass.source[j] !== source) continue;
+				glass.source[j] = glass.source[k];
+				const tone = glass.tone[j] % SHADES.length;
+				glass.tone[j] = glass.source[k] * SHADES.length + tone;
+				if (this.inTop[j]) {
+					this.rest.fillStyle = glass.palette[glass.tone[j]];
+					this.rest.fillRect(glass.topX[j] - glass.cell / 2, glass.topY[j] - glass.cell / 2, glass.cell, glass.cell);
+				}
+				break;
+			}
+			glass.source[k] = source;
+			glass.tone[k] = source * SHADES.length + 1;
+		}
+		this.leave(k);
+		this.k = k;
+		this.seat = -1;
+		this.stage = 'lift';
+		this.along = 0;
+		this.steps = 0;
+		this.featuredSource = source;
+		this.x = glass.topX[k];
+		this.y = glass.topY[k];
+		return true;
+	}
+
+	/** Moves everything on by `passed` seconds. */
+	advance(passed: number) {
+		const { glass, moving } = this;
+		const { cell } = glass;
+		const half = cell / 2;
+		this.time += passed;
+		const box = this.box;
+		if (box) moving.clearRect(box[0] - 1, box[1] - 1, box[2] - box[0] + 2, box[3] - box[1] + 2);
+		let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+		let tone = -1;
+		const draw = (k: number, x: number, y: number) => {
+			x = Math.round(x - half);
+			y = Math.round(y - half);
+			if (glass.tone[k] !== tone) moving.fillStyle = glass.palette[(tone = glass.tone[k])];
+			moving.fillRect(x, y, cell, cell);
+			if (x < x0) x0 = x;
+			if (y < y0) y0 = y;
+			if (x + cell > x1) x1 = x + cell;
+			if (y + cell > y1) y1 = y + cell;
+		};
+
+		// The saves collecting in the top.
+		if (this.pour < 1) {
+			this.pour = this.instant ? 1 : Math.min(1, this.pour + this.pouring * passed);
+			for (let n = this.poured; n < glass.count; n++) {
+				const k = glass.pourOrder[n];
+				const arriving = this.pour >= 1 ? 1 : (this.pour - glass.pourAt[k]) / POUR_LENGTH;
+				if (arriving <= 0) break;
+				if (this.gone[k] || this.inTop[k]) { if (n === this.poured) this.poured++; continue; }
+				if (arriving >= 1) {
+					this.inTop[k] = 1;
+					this.rest.fillStyle = glass.palette[glass.tone[k]];
+					this.rest.fillRect(glass.topX[k] - half, glass.topY[k] - half, cell, cell);
+					if (n === this.poured) this.poured++;
+				} else draw(k, glass.topX[k], -cell + (glass.topY[k] + cell) * arriving * arriving);
+			}
+		}
+
+		// Plain grains setting off.
+		while (this.trickle.left > 0 && this.trickle.next <= this.time) {
+			const k = this.next();
+			if (k < 0) { this.trickle.left = 0; break; }
+			this.leave(k);
+			this.trickle.left--;
+			const seat = this.seats++;
+			this.seatTone[seat] = 255;
+			if (this.instant) this.land(k, seat, true);
+			else this.movers.push({ k, seat, from: this.trickle.next, length: PLAIN * (0.9 + noise(k + 5) * 0.3) });
+			this.trickle.next += this.trickle.every;
+		}
+
+		// And on their way.
+		const head = this.next();
+		const surface = head < 0 ? glass.neckTop : glass.craterY[head] + cell;
+		let kept = 0;
+		for (const one of this.movers) {
+			const u = (this.time - one.from) / one.length;
+			if (u >= 1) { this.land(one.k, one.seat, true); continue; }
+			this.movers[kept++] = one;
+			this.place(one.k, one.seat, u);
+			// Under the surface of the pile it is out of sight, until it comes out at the neck.
+			if (u >= TRIP.slide && u < TRIP.sink && this.at.y > surface) continue;
+			draw(one.k, this.at.x, this.at.y);
+		}
+		this.movers.length = kept;
+		this.box = x1 > x0 ? [x0, y0, x1, y1] : null;
+
+		// The featured grain. It is not painted here: whoever shows the glass puts a mark at `x`, `y`.
+		if (this.stage) {
+			const k = this.k;
+			const step = this.instant ? 1e3 : passed;
+			if (this.stage === 'lift') {
+				this.along += step / LIFT;
+				if (this.along >= 1) { this.stage = 'neck'; this.along = 0; }
+				else {
+					const middle = glass.cx;
+					const u = this.along;
+					if (u < 0.6) {
+						const t = ease(u / 0.6);
+						this.x = glass.topX[k] + (middle - glass.topX[k]) * t;
+						this.y = glass.topY[k] + (glass.craterY[k] - glass.topY[k]) * t;
+					} else {
+						this.x = middle;
+						this.y = glass.craterY[k] + (glass.neckTop - glass.craterY[k]) * ease((u - 0.6) / 0.4);
+					}
 				}
 			}
-			const u = (progress - glass.start[k]) / glass.length[k];
-			if (u <= 0) context.fillRect(glass.topX[k] - half, glass.topY[k] - half, size, size);
-			else if (u >= 1) {
-				context.fillRect(glass.bottomX[k] - half, glass.bottomY[k] - half, size, size);
-				done++;
-				bySource[glass.source[k]]++;
-			} else if (!glass.isFeatured[k]) {
-				place(glass, k, u, false);
-				context.fillRect(out.x - half, out.y - half, size, size);
+			if (this.stage === 'neck') {
+				const out = glass.stations + 1;
+				this.along = Math.min(Math.min(this.goal, out), this.along + step * this.rate);
+				this.steps = Math.min(glass.stations, Math.floor(this.along + 1e-6));
+				this.x = glass.cx;
+				this.y = glass.neckTop + ((glass.neckBottom - glass.neckTop) * this.along) / out;
+				if (this.along >= out) {
+					this.stage = 'fall';
+					this.along = 0;
+					this.seat = this.seats++;
+					this.seatTone[this.seat] = 255;
+				}
+			} else if (this.stage === 'fall') {
+				this.along += step;
+				const seat = this.seat;
+				if (this.along >= DROP + SETTLE) {
+					this.land(k, seat, true);
+					this.stage = null;
+					this.k = -1;
+				} else if (this.along < DROP) {
+					const t = this.along / DROP;
+					this.x = glass.cx;
+					this.y = glass.neckBottom + (glass.heapTop[seat] - glass.neckBottom) * t * t;
+				} else {
+					const t = (this.along - DROP) / SETTLE;
+					const eased = 1 - (1 - t) * (1 - t);
+					this.x = glass.cx + (glass.heapX[seat] - glass.cx) * eased;
+					this.y = glass.heapTop[seat] + (glass.heapY[seat] - glass.heapTop[seat]) * eased;
+				}
 			}
 		}
 	}
 
-	// The featured grain, larger, with a ring, and a line to its card.
-	if (showMark && !state.landed) {
-		const k = glass.featuredAt[state.index];
-		place(glass, k, state.u, true);
-		const { x, y } = out;
-		const big = cell * 1.9;
-		if (frame.lead && state.u > 0.02) {
-			const to = Math.min(frame.lead.bottom, Math.max(frame.lead.top, y));
-			context.strokeStyle = 'rgba(255,255,255,0.75)';
-			context.lineWidth = 1;
-			context.beginPath();
-			context.moveTo(x, y);
-			context.lineTo(frame.lead.x, to);
-			context.stroke();
+	/** Where a plain grain is, `u` (0 to 1) of the way from its seat in the top to `seat` in the heap. */
+	private place(k: number, seat: number, u: number) {
+		const { glass, at } = this;
+		const middle = glass.cx + glass.offset[k];
+		if (u < TRIP.slide) {
+			const t = ease(u / TRIP.slide);
+			at.x = glass.topX[k] + (middle - glass.topX[k]) * t;
+			at.y = glass.topY[k] + (glass.craterY[k] - glass.topY[k]) * t;
+		} else if (u < TRIP.sink) {
+			at.x = middle;
+			at.y = glass.craterY[k] + (glass.neckTop - glass.craterY[k]) * ((u - TRIP.slide) / (TRIP.sink - TRIP.slide));
+		} else if (u < TRIP.neck) {
+			at.x = middle;
+			at.y = glass.neckTop + (glass.neckBottom - glass.neckTop) * ((u - TRIP.sink) / (TRIP.neck - TRIP.sink));
+		} else if (u < TRIP.drop) {
+			const t = (u - TRIP.neck) / (TRIP.drop - TRIP.neck);
+			at.x = middle;
+			at.y = glass.neckBottom + (glass.heapTop[seat] - glass.neckBottom) * t * (0.5 + 0.5 * t);
+		} else {
+			const t = (u - TRIP.drop) / (1 - TRIP.drop);
+			const eased = 1 - (1 - t) * (1 - t);
+			at.x = middle + (glass.heapX[seat] - middle) * eased;
+			at.y = glass.heapTop[seat] + (glass.heapY[seat] - glass.heapTop[seat]) * eased;
 		}
-		context.fillStyle = 'rgba(0,0,0,0.28)';
-		context.beginPath();
-		context.arc(x, y, big * 1.5, 0, Math.PI * 2);
-		context.fill();
-		context.strokeStyle = 'rgba(255,255,255,0.95)';
-		context.lineWidth = 1.5;
-		context.stroke();
-		context.fillStyle = glass.sources[glass.source[k]].color;
-		context.fillRect(x - big / 2, y - big / 2, big, big);
-		context.strokeStyle = 'rgba(255,255,255,0.9)';
-		context.lineWidth = 1;
-		context.strokeRect(x - big / 2, y - big / 2, big, big);
 	}
-	return { done, bySource };
 }

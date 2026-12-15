@@ -1,5 +1,5 @@
 <script lang="ts">
-	import PileScroll from '$lib/components/pile/PileScroll.svelte';
+	import PileGlass from '$lib/components/pile/PileGlass.svelte';
 	import { PILE_SAMPLES, SAMPLE_SOURCES } from '$lib/pile-samples';
 	/** Sandpile's own front page: what it is, what it does to each save, and the ways in. */
 	const sources = ['Bluesky', 'Mastodon', 'Are.na', 'Raindrop', 'Readwise and Reader', 'Browser bookmarks', 'Your own website', 'Pictures you upload'];
@@ -45,7 +45,7 @@
 		<p class="muted small">One free request without signing up. Invites only while billing is set up.</p>
 	</header>
 
-	<PileScroll sources={SAMPLE_SOURCES} items={PILE_SAMPLES} after="uses" />
+	<PileGlass sources={SAMPLE_SOURCES} items={PILE_SAMPLES} after="uses" />
 
 	<section class="uses" id="uses" aria-label="What it’s for">
 		<article class="use">

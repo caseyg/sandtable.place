@@ -1,5 +1,5 @@
 /**
- * The saves the landing page's hourglass processes as it is scrolled: a few of the sandbox's
+ * The saves the landing page’s hourglass processes, one after another: a few of the sandbox's
  * samples (`$lib/pile-sandbox-docs`), with what processing adds to each written out beside them.
  */
 import { SANDBOX_DOCS } from './pile-sandbox-docs';

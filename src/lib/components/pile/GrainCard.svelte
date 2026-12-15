@@ -99,6 +99,9 @@
 	.tags { display: flex; gap: var(--space-1); overflow: hidden; }
 	.tags span { padding: 0 var(--space-2); border-radius: 999px; background: rgb(255 255 255 / 0.16); white-space: nowrap; }
 	@media (max-width: 900px) {
+		.thumb { width: 3.6em; padding: 4px; gap: 2px; }
+		.thumb i:first-child { height: 6px; }
+		dl div { padding: 0.2em 0; }
 		dl div.long { min-height: 2.8em; }
 		.long dd { -webkit-line-clamp: 2; line-clamp: 2; }
 	}
